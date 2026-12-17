@@ -2,6 +2,39 @@
 
 [Zurück zur App](../README.md) · [Sicherheit](../SECURITY.md) · [Tests](testing.md)
 
+## Schnellstart mit GPT-Live
+
+Du hast T3 Code, mindestens ein Projekt, Codex CLI und einen systemd-Benutzerdienst auf Linux? Melde dich auf diesem Rechner mit dem Linux-Konto an, unter dem T3 läuft. Aktiviere in T3 Code unter **Settings → Sharing & access** den eingebauten MCP-Zugang. **Wir empfehlen [Tailscale](https://tailscale.com/download) auf Handy und Rechner.** Verbinde beide mit demselben Tailnet. T3 Talk kann dann eine private HTTPS-Adresse über [Tailscale Serve](https://tailscale.com/kb/1312/serve) einrichten. Der T3-MCP-Port bleibt lokal.
+
+```sh
+curl -fL https://github.com/ssalentin/t3talk/releases/latest/download/T3-Talk-linux.tar.gz -o T3-Talk-linux.tar.gz &&
+tar -xzf T3-Talk-linux.tar.gz &&
+cd T3-Talk &&
+./install.sh
+```
+
+1. Der Installer prüft das Paket, T3 und die Codex-Anmeldung. Falls erforderlich bietet er die Geräteanmeldung für ChatGPT an. Bestätige die vorgeschlagene private Adresse und die T3-Rechte. Die Vorgabe ist `full-access` für jedes gekoppelte Gerät.
+2. Nach dem Start prüft der Installer die T3-Projekte, den lokalen Dienst, die HTTPS-Weiterleitung und den APK-Download. Bei einem Fehler erklärt er den nächsten Schritt. Ein fehlgeschlagenes Update stellt die vorherige Dienstversion wieder her.
+3. Scanne den QR-Code mit der Handykamera. Lade die APK, installiere sie und kehre zu dieser Seite zurück. Wähle **T3 Talk öffnen**, prüfe die Adresse und bestätige. Alternativ kopiere den Link und wähle in der App **T3 Talk einrichten → Kopplungslink einfügen**.
+4. Wähle dein Projekt aus und tippe auf das Mikrofon. Erlaube den Zugriff und frage „Welche Projekte habe ich in T3?“. Die Android-Assistenzrolle ist optional.
+
+| Im entpackten Ordner | Zweck |
+| --- | --- |
+| `./install.sh --check` | Voraussetzungen und laufende Installation prüfen. Ändert keine Einstellungen und öffnet keinen Sprachanruf. |
+| `./install.sh --pair` | Einen weiteren einmaligen Link und QR-Code für zehn Minuten erzeugen. Beides vertraulich halten. |
+| `./install.sh --help` | Alle Optionen, unter anderem `--url` für einen vorhandenen privaten HTTPS-Proxy und `--access` für andere T3-Rechte. |
+| `./install.sh` aus einem neuen Paket | Dienst aktualisieren und die vorhandene Konfiguration samt Kopplungen behalten. Danach die gleich signierte APK über der alten installieren. |
+
+Damit ist die Einrichtung abgeschlossen. Die folgenden Abschnitte erklären die Optionen und die manuelle Installation. [Projekte und Gesprächsverlauf](#projekte-und-gesprächsverlauf) · [Fehlersuche](#wenn-etwas-hakt)
+
+## Android-Stimme als Alternative
+
+**Mit bestehender Kopplung** wählst du zwischen Gesprächen **Einstellungen → Sprachmodus → Android-Stimme**. Damit übernimmt Android das Hören und Sprechen, während der erreichbare Talk-Dienst weiterhin die Aufträge an T3 übergibt. Die Kopplung und die gespeicherten Hauptthreads bleiben erhalten. Im selben Menü wechselst du zu **GPT-Live** zurück.
+
+**Ohne Talk-Dienst** installierst du die [signierte APK](https://github.com/ssalentin/t3talk/releases/latest/download/T3-Talk.apk). Kopiere in T3 Code unter **Settings → Sharing & access** die vom Handy erreichbare **MCP URL** mit HTTPS und `/mcp` am Ende. Ein HTTPS-Endpunkt im Tailnet oder eine T3-Connect-Adresse ist geeignet. Wähle in der App **T3 Talk einrichten → MCP-Adresse einfügen → Im Browser anmelden**. Prüfe Adresse und Rechte und bestätige sie im Browser. Der Direktzugang ersetzt eine bisherige Kopplung auf diesem Gerät und verwaltet eigene Hauptthread-Zuordnungen. Er braucht keinen GPT-Live-Zugang.
+
+Android hört nach jeder Antwort erneut zu. Jeder gesprochene Auftrag geht an T3, auch im Modus „No Project“. Der installierte Android-Sprachdienst kann Anfragen online verarbeiten. Bei Problemen mit der Live-Verbindung wechselt die App nicht selbstständig den Sprachanbieter.
+
 ## Was wo läuft
 
 | Komponente | Aufgabe | Verbindung |
@@ -13,7 +46,7 @@
 
 Die beiden Loopback-Adressen beziehen sich auf den Server. Das Handy braucht nur den privaten HTTPS-Namen des Talk-Dienstes und Internet für GPT-Live. Der offizielle [MCP-Zugang von T3 Code](https://t3.codes/docs/outside-agents) liefert Projekte und Thread-Operationen. Ein eigener T3-Connect-Client ist dafür nicht nötig.
 
-## Server vorbereiten
+## Manuelle Installation aus dem Quellcode
 
 Die folgenden Schritte gehen von einer Linux-Installation aus. Starte T3 Code, öffne seine MCP-Einstellungen und aktiviere den Zugriff für externe Clients. Führe die Befehle im Stammverzeichnis des Klons als derselbe Benutzer aus, der T3 startet.
 
@@ -54,9 +87,10 @@ T3_PROJECT_HINTS='{"infra":["Server","Deployment"],"web-shop":["Checkout","Websh
 | `T3_MCP_URL` und `T3_MCP_TOKEN` | Am lokalen Standardendpunkt werden die OAuth-Zugangsdaten automatisch ausgehandelt. Ein anderer Endpunkt muss HTTPS und ein passendes Bearer-Token verwenden. |
 | `TALK_STATE` | Standardmäßig `~/.local/state/t3talk`. Das Verzeichnis muss dem Dienstbenutzer gehören und darf kein symbolischer Link sein. |
 | `TALK_APK` | Absoluter Pfad zu einer signierten APK. Ist er gesetzt, bietet die private Einrichtungsseite sie zum Download an. |
+| `TALK_PREWARM` | Mit `0` die Vorbereitung des Codex-Hilfsprozesses ausschalten. Die Vorbereitung startet kein Gespräch. |
 | `TALK_VOICE` | `chatgpt` für Codex oder `api` für die [OpenAI Live API](https://developers.openai.com/api/docs/guides/live-conversations). Nur im Modus `api` zusätzlich `OPENAI_API_KEY` auf dem Server setzen. |
 
-## Dauerhafter Betrieb
+## Dauerhafter Betrieb bei manueller Installation
 
 Mit systemd und Node.js unter `/usr/bin/node` kopiert der Installer den gebauten Dienst ins Benutzerverzeichnis und aktiviert ihn.
 
@@ -125,6 +159,8 @@ Für eine bereits bekannte Serveradresse kannst du beim Build `-PtalkServer=http
 
 ## Koppeln und aktualisieren
 
+Mit dem Linux-Paket genügt `./install.sh --pair`. Für die manuelle Installation aus dem gebauten Quellcode gilt der folgende Befehl.
+
 ```sh
 node --env-file="$HOME/.config/t3talk/env" server/dist/src/admin.js pair
 ```
@@ -133,9 +169,11 @@ Der Link ist zehn Minuten gültig und kann einmal verwendet werden. Öffne ihn a
 
 Starte ein Gespräch und frage „Welche Projekte gibt es in T3?“. Wähle anschließend unter **Einstellungen → Digitaler Assistent** die Android-Assistenzrolle. Einige Hersteller haben eine zusätzliche Einstellung für den langen Druck auf die Einschalttaste. Die App bietet eine kompakte Ansicht über dem aktuellen Bildschirm. Für die schwebende Karte beim Wechsel zwischen Apps braucht Android die gesonderte Erlaubnis „Über anderen Apps einblenden“.
 
-Für ein Update baust du den Dienst erneut, führst `deploy/install-user.sh` aus und installierst die neue, gleich signierte APK über die bisherige App. Die Kopplung bleibt so erhalten. Laufende Auto-Settle-Beobachtungen werden im Arbeitsspeicher gehalten. Bei einem Dienstneustart bleiben noch nicht abgelegte Threads in T3 sichtbar.
+Bei einer manuellen Installation baust du für ein Update den Dienst erneut, führst `deploy/install-user.sh` aus und installierst die neue, gleich signierte APK über die bisherige App. Die Kopplung bleibt so erhalten. Laufende Auto-Settle-Beobachtungen werden im Arbeitsspeicher gehalten. Bei einem Dienstneustart bleiben noch nicht abgelegte Threads in T3 sichtbar.
 
 ## Projekte und Gesprächsverlauf
+
+Über **Offene Threads** oben auf der Startseite siehst du die offenen Verläufe aller Projekte. Der Projektfilter ist optional. Tippe auf den Titel zum Auswählen oder rechts auf das Mikrofon, um direkt weiterzusprechen. Die Auswahl ändert deinen Hauptthread nicht. Während eines Gesprächs öffnest du über das Symbol rechts den Verlauf.
 
 <p align="center">
   <img src="../assets/screens/default.webp" width="31%" alt="Ein Standardprojekt wählen">
@@ -176,6 +214,12 @@ Die Startseite bezieht sich auf das aktuelle oder zuletzt geführte Gespräch. Z
 
 Unter **Einstellungen → Auto-Settle** kannst du nur kurze Auskünfte, alle abgeschlossenen Einzelaufträge oder keine auswählen. Betroffen sind neu gestartete Nebenaufträge und Aufträge aus No Project. Hauptthreads und bestehende Verläufe bleiben erhalten. Vor dem Ablegen prüft der Dienst unter anderem auf Fehler, Rückfragen, weitere Beiträge und offene Hintergrundarbeit. Die Erkennung kurzer Auskünfte verwendet Sprachmuster. Bei unklaren Formulierungen kann ein Thread offen bleiben. Abgelegte Threads sind in T3 weiterhin vorhanden.
 
+Der Sprachdienst merkt sich die Kennungen offener Prüfungen bis zu 24 Stunden, sodass er nach einem Neustart weiterprüfen kann. Im direkten Android-Zugang läuft diese Prüfung auf dem Handy und wird bei erneuter Verbindung fortgesetzt. Die ursprüngliche Frist bleibt erhalten.
+
+### Titel und T3-Einstellungen
+
+Der Hauptthread heißt dauerhaft „T3 Talk · Projektname“. Bei separaten Aufträgen fordert T3 Talk die automatische Titelvergabe über `t3_thread_launch` mit `generateTitle: true` an. Bis der Titel vorliegt, siehst du eine kurze Themenbezeichnung. Eine Änderung an T3 ist dafür nicht nötig. Für eine bestimmte Sprache kannst du in T3 Code 0.1.15 unter **Settings → Threads → Thread title instructions** optional „Schreibe den Titel in der Sprache der Anfrage. Verwende drei bis acht Wörter. Nenne Thema und Aufgabe ohne Anrede und Füllwörter.“ eintragen. Das kann auch andere Threads betreffen. T3 Talk ändert diese Einstellung nicht.
+
 ### Stimme und Audio
 
 Die Sprache ist anfangs Deutsch. Unter **Stimme & Gespräch** kannst du die Begrüßung und die Reaktionen beim Zuhören einstellen. Für Stil, Tempo und Stimmlage erhält das Modell Sprachvorgaben. Der genaue Klang variiert. Eine Vorschau einer Stimme ändert noch keine Einstellung. Im ChatGPT-Modus gilt die übernommene Stimme für das ganze ChatGPT-Konto. Beim API-Zugang wählst du Stimme und Live-Modell pro Sprachsitzung.
@@ -185,6 +229,8 @@ Die Sprache ist anfangs Deutsch. Unter **Stimme & Gespräch** kannst du die Begr
 „Tschüss“ schließt das Mikrofon und lässt den gesprochenen Abschied ausklingen. „Leg auf“ und die rote Taste beenden die Verbindung sofort. T3 arbeitet nach dem Auflegen weiter.
 
 ## Wenn etwas hakt
+
+Starte mit `./install.sh --check`. Bei „T3 sign-in available“ mit einem Fehler teste als Dienstbenutzer `t3 auth pairing list --json >/dev/null`. Kann die CLI den Pfad zur Richtliniendatei nicht prüfen, lass den Administrator gezielt das Durchquerungsrecht auf dem Verzeichnis und gegebenenfalls das Leserecht für die Richtliniendatei prüfen. Schlüsseldateien müssen privat bleiben.
 
 | Symptom | Erste Prüfung |
 | --- | --- |

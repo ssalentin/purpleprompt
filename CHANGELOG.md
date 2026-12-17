@@ -2,6 +2,17 @@
 
 [Einrichtung und Aktualisierung](docs/setup.md#koppeln-und-aktualisieren) · [English overview](README.md)
 
+## 0.5.1 · First public release
+
+- GPT-Live is the recommended setup. The Linux kit contains a signed Android APK, compiled service and guided installer. It checks systemd, T3, Codex sign-in and HTTPS, offers private Tailscale Serve and creates a one-time QR code.
+- Android voice is available between calls with the current pairing. For a service-free fallback, connect to a phone-reachable T3 MCP URL and choose permissions in the browser.
+- Open threads across projects from the main screen. Select a thread for this call or tap its microphone to start immediately, keeping the project’s main thread intact.
+- See task progress, model and pending questions while speaking. Read replies and history with formatted Markdown, scrollable tables and copyable code.
+- The microphone can capture the first words during WebRTC negotiation. A single-use Codex helper and T3 event notifications reduce waiting. [Measurements and limitations](docs/latency.md).
+- Short metadata questions use MCP directly. T3 generates titles for new side tasks. Pending Auto-Settle checks can resume after a restart.
+
+This release includes the 0.4 development builds and 0.5.0 private preview. Install over an existing app signed with the same certificate. Run `./install.sh` from the new [Linux kit](https://github.com/ssalentin/t3talk/releases/latest) to update the service.
+
 ## 0.3.0
 
 - **Standardprojekt** bestimmt, wo ein neues Gespräch beginnt. Die optionale Erkennung von Projektnamen verwendet das gewählte Projekt auch als Vorgabe bei unklaren Anfragen. Ein Wechsel während des Gesprächs verändert den nächsten Start nicht.

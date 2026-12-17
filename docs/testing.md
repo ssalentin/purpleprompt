@@ -10,6 +10,7 @@ Starte im Stammverzeichnis mit Node.js ab 22.18, JDK 21, Android-Plattform 36, B
 
 ```sh
 (cd server && npm ci --ignore-scripts && npm test)
+node --test deploy/setup.test.mjs
 (cd android && ./gradlew :app:testDebugUnitTest :app:lintDebug :app:assembleDebug)
 python3 scripts/verify-apk.py android/app/build/outputs/apk/debug/app-debug.apk
 ```
@@ -20,7 +21,11 @@ python3 scripts/verify-apk.py android/app/build/outputs/apk/debug/app-debug.apk
 | [Android](../android/app/src/test/java/dev/t3talk) | Gesprächsablauf, falsche und doppelte Ereignisse, Sprachprotokolle, Standardprojekt, Jobzählung, Abschied, Mikrofon, Audiofokus, Gerätewechsel und Android-Oberfläche mit Robolectric. |
 | [APK-Prüfung](../scripts/verify-apk.py) | Manifest, Assistenzrolle, Dienste, Sicherungsregeln, Netzwerkrichtlinien, native WebRTC-Bibliotheken für vier Architekturen, JNI-Symbole, 16-KiB-Alignment und Signatur. `--release` verlangt zusätzlich eine Release-Identität. |
 
-Die Android-Testberichte stehen unter `android/app/build/reports/tests/testDebugUnitTest/`. Zwei Tests laufen nur bei ausdrücklicher Auswahl. Einer verbraucht echtes Sprachkontingent, der andere rendert 420 Bilder für die Demo. Die übrigen Oberflächentests erzeugen bereits Einzelbilder mit Beispieldaten unter `android/app/build/screens/`.
+Die Android-Testberichte stehen unter `android/app/build/reports/tests/testDebugUnitTest/`. Drei Tests laufen nur bei ausdrücklicher Auswahl. Einer verbraucht echtes Sprachkontingent, einer prüft den realen T3-Direktzugang und einer rendert die Demo. Die übrigen Oberflächentests erzeugen bereits Einzelbilder mit Beispieldaten unter `android/app/build/screens/`.
+
+## Installer und fertiges Paket
+
+`node --test deploy/setup.test.mjs` testet Erstinstallation, Update, Konflikte, Prüfmodus und Rückkehr zur vorherigen Version mit simulierten Systemdiensten. Mit `node scripts/verify-kit.mjs /pfad/zum/entpackten/T3-Talk` prüfst du ein erstelltes Linux-Paket. Dieser Test verwendet einen eigenen temporären Benutzerordner, einen lokalen HTTP-Dienst und simulierte Systembefehle. Er prüft die APK, den QR-Code, die Einmalkopplung, die Aktualisierung und den Widerruf eines Testzugangs. Die [Paketbauanleitung](voice-service.md#package-a-portable-release) beschreibt die Voraussetzungen.
 
 ## Android 15 mit nativem WebRTC
 
@@ -36,7 +41,13 @@ python -m pip install --only-binary=:all: aiortc==1.17.2 numpy==2.5.5 aiohttp
 scripts/run-emulator.sh
 ```
 
-[Der Ablauf](../scripts/emulator-test.py) koppelt die App, wählt ein vom Serverstandard abweichendes Projekt, startet per Mikrofon und wiederholt den Start über die Android-Tastenfunktion. Er prüft das Umschalten zwischen Vollbild und schwebender Karte, die Zahl der Android-Instanzen, Stummschalten, die Empfangsverstärkung, die Zuordnung zum Hauptthread und eine erneute APK-Installation mit derselben Signatur. Im letzten Anruf wird die Wiedergabe absichtlich verzögert. Der Test misst die Zeit zwischen dem Ende des Tons und dem Auflegen. Ergebnisse liegen unter `android/app/build/emulator/`. Nur der Debug-Build mit `-PtalkUiProbe` stellt dem Test den Signalpegel bereit.
+[Der Ablauf](../scripts/emulator-test.py) koppelt die App, wählt ein vom Serverstandard abweichendes Projekt, startet per Mikrofon und wiederholt den Start über die Android-Tastenfunktion. Er prüft das Umschalten zwischen Vollbild und schwebender Karte, die Zahl der Android-Instanzen, Stummschalten, die Empfangsverstärkung, die Zuordnung zum Hauptthread und eine erneute APK-Installation mit derselben Signatur. Bei der Verabschiedung wird die Wiedergabe absichtlich verzögert. Der Test misst die Zeit zwischen dem Ende des Tons und dem Auflegen. Ergebnisse liegen unter `android/app/build/emulator/`. Nur der Debug-Build mit `-PtalkUiProbe` stellt dem Test den Signalpegel bereit.
+
+Das Skript prüft außerdem die Auswahl offener Threads sowie die formatierte Antwort und den Verlauf. Für die Android-Stimme übernimmt die getrennte Test-App die Rollen des Browsers, der Erkennung und der Sprachausgabe. Die MCP-Gegenstelle und alle Inhalte sind simuliert. Die App verbindet sich über Androids echte Dienstschnittstellen.
+
+## Optional mit lokalem T3
+
+Mit `(cd android && TALK_DIRECT_TEST=1 ./gradlew :app:testDebugUnitTest --tests dev.t3talk.direct.DirectIntegrationTest)` prüfst du als T3-Benutzer einen echten OAuth-Ablauf gegen die lokale T3-Installation. Der Test benötigt die T3-CLI. Er erstellt dafür eine eigene temporäre Freigabe, liest Metadaten und widerruft den Zugang anschließend. Es wird kein Agent gestartet.
 
 ## Optional mit echter Sprache
 

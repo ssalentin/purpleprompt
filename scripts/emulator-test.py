@@ -367,6 +367,9 @@ def direct_voice(apk):
     shell("pm", "grant", probe, "android.permission.RECORD_AUDIO")
     shell("settings", "put", "secure", "voice_recognition_service", probe + "/.Recognition")
     shell("settings", "put", "secure", "tts_default_synth", probe)
+    assert shell("settings", "get", "secure", "tts_default_synth") == probe
+    assert probe in shell("cmd", "package", "query-services", "--brief", "--query-flags", "65536",
+                          "-a", "android.intent.action.TTS_SERVICE"), "Missing selectable Android TTS provider"
     shell("am", "start", "-W", "-n", probe + "/.Setup", "-a", probe + ".COPY")
     start_launcher()
     activate("T3 Talk einrichten")

@@ -1,6 +1,8 @@
 package dev.t3talk.probe;
 
 import android.content.Intent;
+import android.content.ContextParams;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -17,6 +19,12 @@ public final class Recognition extends RecognitionService {
     private final Handler h = new Handler(Looper.getMainLooper());
 
     @Override protected void onStartListening(Intent intent, Callback callback) {
+        // The probe provides scripted text. Use the same caller identity a device
+        // recognizer would use to attribute an AudioRecord, without opening a microphone.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            createContext(new ContextParams.Builder()
+                .setNextAttributionSource(callback.getCallingAttributionSource()).build());
+        }
         int n = count.get();
         Setup.event("listening");
         try { callback.readyForSpeech(new Bundle()); }

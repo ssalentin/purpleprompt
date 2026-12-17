@@ -1,3 +1,17 @@
+# Security and privacy
+
+[Setup](docs/voice-service.md) · [Deutsch](#datenschutz-und-zugriff)
+
+T3 Talk is for a personal T3 environment. Keep the service on loopback behind private HTTPS. We recommend [Tailscale Serve](https://tailscale.com/kb/1312/serve). The installer does not publish your T3 MCP endpoint. Every paired phone shares the service’s T3 identity. The guided installer defaults to `full-access`. Choose `--access auto` or `--access approval-required` on the initial installation if preferred.
+
+- **Pairing** uses a private, single-use, ten-minute link. The QR code is generated locally. A small script on the pairing page reads the URL fragment on the phone and prepares an explicit app link. The fragment is not sent by the browser in the HTTP request. The Android app confirms the server before exchanging the code over HTTPS. Treat the entire link and screenshots of the QR code like a password.
+- **GPT-Live** receives call audio from Android over WebRTC. Audio captured while the call is connecting stays briefly in memory and is discarded on mute or hangup. The Talk service brokers session setup and receives task transcripts, project selections and results. Codex manages ChatGPT credentials. The optional OpenAI API key belongs in the server’s private settings file.
+- **Android voice** uses the recognition and text-to-speech services configured on the phone. Depending on the provider and language packs they can process speech online. With a paired service, text requests keep using that service. With direct T3 access the phone is its own OAuth client and sends requests to your selected MCP server.
+- **Stored data** includes encrypted Android credentials, an encrypted project catalog cache for up to 24 hours, device preferences and main-thread references. T3 retains its usual messages, activity and project history. Auto-Settle keeps thread and run identifiers, mode and start time for up to 24 hours to resume pending checks. Settling preserves thread history. T3 Talk saves no call recordings.
+- **Lost phone**. [Revoke the device](docs/voice-service.md#updates-and-device-access) on the voice service, or revoke a direct OAuth session in T3 Code under **Settings → Sharing & access**. Remove the phone from your private network. Revocation prevents new requests. A previously negotiated call or running T3 job can continue until stopped.
+
+For a security report, use a private reporting channel. Keep credentials, actual conversation text, server addresses and device identifiers out of public issues and screenshots.
+
 # Datenschutz und Zugriff
 
 [Einrichtung](docs/setup.md) · [Testverfahren](docs/testing.md)
@@ -19,6 +33,10 @@ T3 Talk schreibt keine eigenen Audioaufnahmen und kein dauerhaftes Gesprächspro
 
 Die App nutzt die Assistenzrolle ohne den Inhalt des Vordergrundfensters oder Screenshots anzufordern. Die optionale Einblendung über anderen Apps zeigt Gesprächs- und Auftragsinformationen. Text aus der Zwischenablage wird ausschließlich nach Antippen einer Einfügen-Schaltfläche gelesen.
 
+Der verschlüsselte Projektkatalog auf dem Handy ist bis zu 24 Stunden nutzbar. Der Puffer für die ersten gesprochenen Worte liegt nur im Arbeitsspeicher. Auto-Settle speichert für ausstehende Prüfungen bis zu 24 Stunden lang Thread-ID, Lauf-ID, Modus und Startzeit. Der Installer erzeugt QR-Codes lokal. Ein kleines Skript auf der Kopplungsseite liest das URL-Fragment ausschließlich im Browser aus.
+
+Im Modus **Android-Stimme** können die eingerichteten Android-Sprachdienste Sprache online verarbeiten. Bei vorhandener Kopplung laufen Textaufträge weiterhin über den Dienst. Im Direktmodus meldet sich das Handy selbst bei T3 an. Widerrufe diesen OAuth-Zugang bei Geräteverlust unter **Settings → Sharing & access** in T3 Code.
+
 ## Drei getrennte Anmeldungen
 
 1. **Handy am Talk-Dienst.** Ein zufälliger Einmallink ist zehn Minuten gültig. Die App zeigt den Zielserver vor der Kopplung an. Der dauerhafte Gerätezugang wird auf dem Handy mit AES-GCM und einem Schlüssel aus dem Android Keystore verschlüsselt. Der Server speichert einen Hash für die Prüfung. Wer den gültigen Gerätezugang besitzt, kann den Dienst als dieses Gerät nutzen.
@@ -33,7 +51,7 @@ Ein erkannter Sprachbefehl kann Dateien ändern und externe Aktionen anstoßen. 
 
 ## Vertrauensgrenze am Proxy
 
-Lasse Talk auf Loopback lauschen und stelle nur die private HTTPS-Route bereit. Die Standardkonfiguration entfernt den Header `X-Talk-Handset` vor der Weiterleitung. Den Standard-MCP-Port brauchst du für das Handy nicht zu veröffentlichen.
+Lasse Talk auf Loopback lauschen und stelle nur die private HTTPS-Route bereit. Wir empfehlen Tailscale. Die Caddy-Vorlage entfernt den Header `X-Talk-Handset` vor der Weiterleitung. Den Standard-MCP-Port brauchst du für das Handy nicht zu veröffentlichen.
 
 Optional kann ein vertrauenswürdiger Proxy genau ein vorab identifiziertes Gerät für die erste Kopplung freischalten. Aktiviere `TALK_HANDSET_CLAIM=1` nur mit einer passenden Proxy-Regel und einem eigenen zufälligen `TALK_HANDSET_PROOF`. Der Proxy muss einen vom Client angelieferten Header immer verwerfen, die Geräteidentität am privaten Netzzugang verifizieren und nur bei Übereinstimmung den eigenen Wert setzen. Verwende keine vom Browser frei gesetzten IP-Header als Identitätsnachweis. Ein Client mit Zugang zum Loopback-Port befindet sich innerhalb dieser Vertrauensgrenze.
 

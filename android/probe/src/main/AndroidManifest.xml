@@ -2,6 +2,8 @@
     <!-- Disposable AVD only. This package is never included in the Talk APK. -->
     <uses-permission android:name="android.permission.INTERNET"/>
     <uses-permission android:name="android.permission.RECORD_AUDIO"/>
+    <!-- The test speech provider needs package visibility to attribute requests to its caller. -->
+    <queries><package android:name="dev.t3talk.debug"/></queries>
     <application android:allowBackup="false" android:label="Talk CI probe" android:networkSecurityConfig="@xml/loopback">
         <activity android:name=".Setup" android:exported="true" android:excludeFromRecents="true">
             <intent-filter>
@@ -16,7 +18,10 @@
             <meta-data android:name="android.speech" android:resource="@xml/recognition"/>
         </service>
         <service android:name=".Playback" android:exported="true">
-            <intent-filter><action android:name="android.intent.action.TTS_SERVICE"/></intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.TTS_SERVICE"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+            </intent-filter>
             <meta-data android:name="android.speech.tts" android:resource="@xml/tts"/>
         </service>
     </application>
