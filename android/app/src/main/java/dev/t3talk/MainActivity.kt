@@ -227,7 +227,7 @@ class MainActivity : Activity() {
                 render()
             } else {
                 val p = open("Mikrofon freigeben")
-                p.column.add(label("Damit GPT-Live dich hören kann, erlaube T3 Talk den Mikrofonzugriff während der Nutzung.", 16, soft))
+                p.column.add(label("Erlaube T3 Talk den Mikrofonzugriff während der Nutzung, um ein Gespräch zu starten.", 16, soft))
                 p.column.add(button("App-Berechtigungen öffnen") {
                     p.dismiss()
                     startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
@@ -257,35 +257,38 @@ class MainActivity : Activity() {
             toast(ui("Beende vor dem Wechsel das Gespräch.", "End this call before switching connections."))
             return
         }
-        val p = open(ui("Mit T3 Code verbinden", "Connect to T3 Code"))
+        val p = open(ui("GPT-Live einrichten", "Set up GPT-Live"))
         val box = p.column
-        box.add(label(ui("Kopiere deine MCP-Adresse aus T3 Code. Die Anmeldung öffnet sich im Browser.",
-            "Copy your MCP URL from T3 Code. You’ll approve access in your browser."), 16, light))
-        box.add(label("https://…/mcp", 15, lilac, true), top = 12)
+        if (BuildConfig.DEFAULT_SERVER.isNotBlank()) {
+            box.add(label(ui("Öffne die Einrichtungsseite in deinem privaten Netz und bestätige die Kopplung.",
+                "Open the setup page on your private network and confirm pairing."), 16, light))
+            box.add(button(ui("Einrichtungsseite öffnen", "Open pairing page")) { openSetup() }, top = 18)
+        } else {
+            box.add(label(ui("Starte den T3 Talk-Installer einmal auf dem Rechner mit T3 Code. Scanne dann den QR-Code mit der Handykamera.",
+                "Run the T3 Talk installer once on the computer running T3 Code. Then scan its QR code with your phone’s camera."), 16, light))
+            box.add(label(ui("Tailscale empfohlen · Handy und Rechner im selben privaten Netz",
+                "Tailscale recommended · Connect both devices to the same private network"), 14, soft), top = 12)
+        }
         val error = box.add(label("", 14, pink), top = 8)
         error.visibility = View.GONE
-        box.add(button(ui("MCP-Adresse einfügen", "Paste MCP URL")) {
-            runCatching { T3Login.canonical(pastedText()) }.fold(::confirmLogin) {
-                error.visibility = View.VISIBLE
-                error.text = ui("Kopiere die vollständige HTTPS-Adresse mit /mcp am Ende.",
-                    "Copy the full HTTPS URL ending in /mcp.")
-            }
-        }, top = 14)
-        box.add(label(ui("Android übernimmt Sprachein- und -ausgabe. Dafür brauchst du nur T3 Code.",
-            "Uses Android speech recognition and text-to-speech. All you need is T3 Code."), 14, soft), top = 12)
-        box.add(label(ui("Optional · GPT-Live", "Optional · GPT-Live"), 15, lilac, true), top = 28)
-        box.add(label(ui("Mit dem T3 Talk-Sprachdienst nutzt du dein ChatGPT-Abo oder die OpenAI API.",
-            "Pair a T3 Talk voice service to use a ChatGPT subscription or the OpenAI API."), 14, soft), top = 8)
-        if (BuildConfig.DEFAULT_SERVER.isNotBlank()) {
-            box.add(row(R.drawable.link, ui("Einrichtungsseite öffnen", "Open pairing page"),
-                ui("Im privaten Netz · Tailscale", "Private network · Tailscale"), action = ::openSetup), top = 8)
-        }
-        box.add(button(ui("Kopplungslink einfügen", "Paste pairing link"), false) {
+        box.add(button(ui("Kopplungslink einfügen", "Paste pairing link"), BuildConfig.DEFAULT_SERVER.isBlank()) {
             runCatching { PairingInput.parse(pastedText()) }.fold(::confirmPair) {
                 error.visibility = View.VISIBLE
-                error.text = ui("Bitte kopiere den ganzen Kopplungslink.", "Copy the entire pairing link.")
+                error.text = ui("Kopiere den vollständigen Link, den der Installer anzeigt.",
+                    "Copy the complete pairing link from the installer.")
             }
-        }, top = 14)
+        }, top = 16)
+        // The isolated Android speech experiment is reachable only from the CI probe APK.
+        // A normal installation never asks for an MCP URL or falls back to local dictation.
+        if (BuildConfig.TEST_TONE) {
+            box.add(button(ui("MCP-Adresse einfügen", "Paste MCP URL"), false) {
+                runCatching { T3Login.canonical(pastedText()) }.fold(::confirmLogin) {
+                    error.visibility = View.VISIBLE
+                    error.text = ui("Kopiere die vollständige HTTPS-Adresse mit /mcp am Ende.",
+                        "Copy the full HTTPS URL ending in /mcp.")
+                }
+            }, top = 14)
+        }
         p.show()
     }
 
@@ -301,7 +304,11 @@ class MainActivity : Activity() {
             p.dismiss()
             Talk.signIn(url) { endpoint ->
                 check(!isDestroyed && !isFinishing)
-                startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(endpoint)).addCategory(Intent.CATEGORY_BROWSABLE))
+                val approval = Intent(Intent.ACTION_VIEW, Uri.parse(endpoint)).addCategory(Intent.CATEGORY_BROWSABLE)
+                // No real browser sign-in, credentials or external navigation on the disposable AVD.
+                if (BuildConfig.TEST_TONE && endpoint.startsWith("http://127.0.0.1:19131/oauth/mcp/authorize?"))
+                    approval.setPackage("dev.t3talk.probe")
+                startActivity(approval)
             }
         }, top = 20)
         p.show()
@@ -309,11 +316,14 @@ class MainActivity : Activity() {
 
     private fun confirmPair(data: PairingData) {
         if (Talk.call != null) { toast("Beende vor dem Serverwechsel das Gespräch."); return }
-        val p = open(if (Talk.paired) "Server wechseln?" else "Handy koppeln")
+        val p = open(if (Talk.paired) ui("Server wechseln?", "Switch servers?") else ui("Handy koppeln", "Pair this phone"))
         p.column.add(label(data.baseUrl, 18, lilac, true))
-        p.column.add(label(if (Talk.paired) "Die neue Adresse ersetzt deine bestehende Verbindung. Prüfe, ob sie zu deinem Server gehört."
-            else "Dieser Server verbindet GPT-Live mit deinen Projekten in T3 Code. Prüfe kurz die Adresse.", 15, soft), top = 15)
-        p.column.add(button("Mit diesem Server verbinden") {
+        p.column.add(label(if (Talk.paired)
+            ui("Die neue Adresse ersetzt deine bestehende Verbindung. Prüfe, ob sie zu deinem Server gehört.",
+                "This replaces your current connection. Check that the address belongs to your server.")
+            else ui("Dieser Server verbindet GPT-Live mit deinen Projekten in T3 Code. Prüfe kurz die Adresse.",
+                "This server connects GPT-Live to your T3 Code projects. Check the address before pairing."), 15, soft), top = 15)
+        p.column.add(button(ui("Mit diesem Server verbinden", "Pair with this server")) {
             p.dismiss()
             Talk.pair(data)
         }, top = 22)
@@ -598,7 +608,7 @@ class MainActivity : Activity() {
             box.add(row(R.drawable.key, "T3 Code", if (c.access == "full-access") "Full Access" else c.access))
         }
         if (Talk.call == null) box.add(row(R.drawable.link, when {
-            !Talk.paired -> ui("Mit T3 Code verbinden", "Connect to T3 Code")
+            !Talk.paired -> ui("GPT-Live verbinden", "Connect GPT-Live")
             c?.mode == "android" -> "T3 Code · MCP"
             else -> ui("GPT-Live-Sprachdienst", "GPT-Live voice service")
         }, Talk.api?.address) { connect() })
@@ -773,7 +783,7 @@ class MainActivity : Activity() {
                 connected -> ui("Tippe auf das Mikrofon", "Tap the microphone")
                 Talk.loading || Talk.pairing -> "T3 Talk"
                 Talk.paired -> ui("Tippe für einen neuen Versuch", "Tap to try again")
-                else -> ui("Verbinde dein Handy mit T3 Code", "Connect your phone to T3 Code")
+                else -> ui("Sprich mit deinen T3-Projekten", "Talk to your T3 Code projects")
             }
             if (sub.text != subtitle) sub.text = subtitle
             orbit.mode = when {
@@ -809,7 +819,7 @@ class MainActivity : Activity() {
             beginSetup.text = when {
                 Talk.awaitingBrowser -> ui("Anmeldung abbrechen", "Cancel sign-in")
                 Talk.paired -> ui("Erneut versuchen", "Try again")
-                else -> ui("Mit T3 Code verbinden", "Connect to T3 Code")
+                else -> ui("GPT-Live verbinden", "Connect GPT-Live")
             }
             setupError.text = Talk.error.orEmpty()
             setupError.visibility = if (!connected && !waiting && Talk.error != null) View.VISIBLE else View.GONE

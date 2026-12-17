@@ -17,7 +17,7 @@ public final class Recognition extends RecognitionService {
     private final Handler h = new Handler(Looper.getMainLooper());
 
     @Override protected void onStartListening(Intent intent, Callback callback) {
-        int n = count.getAndIncrement();
+        int n = count.get();
         Setup.event("listening");
         try { callback.readyForSpeech(new Bundle()); }
         catch (RemoteException disconnected) { return; }
@@ -30,6 +30,7 @@ public final class Recognition extends RecognitionService {
                 Bundle answer = new Bundle();
                 answer.putStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION, new ArrayList<>(
                     Collections.singletonList(n == 0 ? "Wie viele Threads laufen gerade in T3?" : "Tschüss")));
+                count.compareAndSet(n, n + 1);
                 callback.results(answer);
             } catch (RemoteException ignored) { }
         }, n == 0 ? 500 : 2500);

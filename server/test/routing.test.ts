@@ -44,6 +44,7 @@ describe("Direct T3 metadata does not launch a worker", () => {
       "Wie viele Threads laufen jetzt gerade in T3?", "Sag mir mal, wie viele Threads sind gerade aktiv in T 3 Code?",
       "Guck mal bitte nach, wie viele Threads aktuell in T3 laufen.", "Wie viele T3 Threads laufen noch?",
       "Wie viele Triads laufen jetzt gerade in T3 Code?", "Wie viele Threads laufen in Tier drei?",
+      "Wie viele Triathlons laufen jetzt gerade in T3-Code?",
       "Schaue bitte kurz in den iCode nach, wie viele von meinen Threads sind im Moment aktiv",
       "Wie viele Threads laufen in Tee drei?", "Wie viele Aufträge laufen gerade?", "How many threads are running in T3?",
     ]) {
@@ -67,6 +68,7 @@ describe("Direct T3 metadata does not launch a worker", () => {
 
   it("preserves explicit work, selected-thread dictation, unrelated questions and follow-ups", async () => {
     for (const q of [
+      "Wie viele Triathlons laufen gerade in Deutschland?", "Welche Triathlons laufen in T3 am Sonntag?",
       "Wie viele Threads hat der Prozessor?", "Wie viele Threads laufen im Python-Prozess?",
       "Wie viele Threads laufen in T3 und schreibe sie in die Readme.",
       "Wie viele Threads laufen in T3? Starte danach einen Build.", "Erstelle drei neue Threads.",

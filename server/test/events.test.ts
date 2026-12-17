@@ -504,7 +504,7 @@ describe("events.listen", () => {
         _meta: {
           "io.modelcontextprotocol/protocolVersion": "2026-07-28",
           "io.modelcontextprotocol/clientCapabilities": {},
-          "io.modelcontextprotocol/clientInfo": { name: "t3-talk", version: "0.4.0" },
+          "io.modelcontextprotocol/clientInfo": { name: "t3-talk", version: "0.5.0" },
         },
         name: "thread.run_settled",
         arguments: { threadIds: [TEST_THREAD_ID], includeSubagentChildren: true },

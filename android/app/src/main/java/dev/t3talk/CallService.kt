@@ -96,7 +96,7 @@ class CallService : Service() {
                     tone.startTone(ToneGenerator.TONE_PROP_BEEP, 55)
                     main.postDelayed({ tone.release() }, 230)
                 }
-            }, ::finishCall, phoneFactory = if (Talk.catalog?.mode == "android")
+            }, ::finishCall, phoneFactory = if (BuildConfig.TEST_TONE && Talk.catalog?.mode == "android")
                 { events -> PhoneSpeech(applicationContext, Talk.speech, events) } else null)
             Talk.previous = null
             Talk.call = session

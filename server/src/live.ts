@@ -33,7 +33,8 @@ const directInstructions = [
 ].join(" ");
 
 function instructions(speech: Speech, direct = false) {
-  return [delivery(speech), "Delegation policy:", direct ? directInstructions : conversational].join("\n");
+  return [delivery(speech), "Delegation policy:", direct ? directInstructions : conversational,
+    "In T3 Code heißen die Gespräche „Threads“. Typische Begriffe sind Projekt, Thread, Agent und MCP."].join("\n");
 }
 export const liveInstructions = instructions(speechOptions({}, "api"));
 
@@ -75,7 +76,7 @@ async function codexSession<T>(codex: string, signal: AbortSignal,
   try {
     signal.throwIfAborted();
     send({ id: 1, method: "initialize", params: {
-      clientInfo: { name: "t3talk", version: "0.4.0" }, capabilities: { experimentalApi: true },
+      clientInfo: { name: "t3talk", version: "0.5.0" }, capabilities: { experimentalApi: true },
     } });
     for await (const line of createInterface({ input: child.stdout })) {
       const m = JSON.parse(line) as Message;

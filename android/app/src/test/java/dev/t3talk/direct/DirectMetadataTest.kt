@@ -97,6 +97,7 @@ class DirectMetadataTest {
         val queries = listOf(
             "Wie viele Threads laufen jetzt gerade in T3?",
             "Wie viele Triads laufen jetzt gerade in T3-Code?",
+            "Wie viele Triathlons laufen jetzt gerade in T3-Code?",
             "Sag mir mal, wie viele Threads sind gerade aktiv in T 3 Code?",
             "Guck mal bitte nach, wie viele Threads aktuell in T3 laufen.",
             "Wie viele T3 Threads laufen noch?",
@@ -557,6 +558,8 @@ class DirectMetadataTest {
             "Was kosten die Modelle in T3?",
             "Welche Threads?",
             "Wie viele Triads gibt es in der Musik?",
+            "Wie viele Triathlons laufen gerade in Deutschland?",
+            "Welche Triathlons laufen in T3 am Sonntag?",
             "Wie viele Threads laufen in T3? " + "a".repeat(360),
         )
 

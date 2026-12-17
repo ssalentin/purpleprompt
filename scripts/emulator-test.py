@@ -89,7 +89,8 @@ def wait_state(key, count=1, timeout=30, save=True):
 ALTERNATES = {"Bereit": "Ready", "Hauptthread fortsetzen": "Continue main thread", "1 fertig": "1 done",
               "Offene Threads": "Open threads", "Alle Projekte": "All projects",
               "Zurück zu " + PROJECT: "Return to " + PROJECT,
-              "Mit T3 Code verbinden": "Connect to T3 Code", "MCP-Adresse einfügen": "Paste MCP URL",
+              "Mit diesem Server verbinden": "Pair with this server",
+              "GPT-Live verbinden": "Connect GPT-Live", "MCP-Adresse einfügen": "Paste MCP URL",
               "Im Browser anmelden": "Continue in browser"}
 
 
@@ -352,7 +353,7 @@ def direct_voice(apk):
     shell("settings", "put", "secure", "tts_default_synth", probe)
     shell("am", "start", "-W", "-n", probe + "/.Setup", "-a", probe + ".COPY")
     start_launcher()
-    tap("Mit T3 Code verbinden")
+    tap("GPT-Live verbinden")
     tap("MCP-Adresse einfügen")
     tap("Im Browser anmelden")
     wait_state("approved", timeout=50)

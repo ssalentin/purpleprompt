@@ -184,7 +184,8 @@ internal object Talk {
         val token = ++epoch
         async({
             store.load()?.let { credentials ->
-                if (credentials.direct) directClient(credentials) to null
+                if (credentials.direct && !BuildConfig.TEST_TONE) null
+                else if (credentials.direct) directClient(credentials) to null
                 else {
                     val client = Gateway(credentials, BootstrapCache(prefs, credentials))
                     client to client.cachedCatalog()

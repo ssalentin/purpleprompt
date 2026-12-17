@@ -67,7 +67,7 @@ class LiveIntegrationTest {
                     attempted.set(true)
                     // This test must never dispatch a misheard instruction to an agent.
                     if (System.getenv("TALK_TEST_SHOW_FIXTURE") == "1") println("Fixture request " + message.take(120))
-                    check(Regex("(?i)wie viele (?:threads|threats|triads|treads|threds|treds) laufen " +
+                    check(Regex("(?i)wie viele (?:threads|threats|triads|triathlons|treads|threds|treds) laufen " +
                         "(?:jetzt )?gerade in (?:t ?3|tee drei|t drei)(?:[ -]?code)?[?.! ]*").matches(message.trim()))
                 }
                 return gateway.dispatch(session, key, target, message, context, direct).also(receipts::add)

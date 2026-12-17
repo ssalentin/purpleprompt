@@ -28,6 +28,11 @@ export function metadataQuery(text: string, projects: Project[], hints: Record<s
   else if (/\bthreads?\b/.test(explicit) && (active.test(explicit) || waiting.test(explicit) || done.test(explicit))) {
     explicit = explicit.replace(/\b(?:in|bei|auf) (?:dem |den )?i ?code\b/, "in t3");
   }
+  // A real German voice sample misheard "Threads" as a sports event. Scope this
+  // correction to the whole running-count question, including T3 as the destination.
+  if (/^(?:wie viele|welche) triathlons laufen (?:jetzt |gerade |aktuell )*in t3$/.test(explicit.replace(introduction, ""))) {
+    explicit = explicit.replace("triathlons", "threads");
+  }
   const inT3 = /\bt3\b/.test(explicit);
   const clean = explicit.replace(introduction, "").replace(/^(?:in |bei |auf )?t3 (?:bitte )?/, "")
     .replace(/^(?:nach |einmal )?(?:ob |denn )?(?=wie |welche |was )/, "")

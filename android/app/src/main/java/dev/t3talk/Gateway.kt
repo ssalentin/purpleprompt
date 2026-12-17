@@ -192,6 +192,8 @@ internal class Gateway(internal val device: DeviceCredentials, private val cache
     }
 
     private fun parseCatalog(r: JSONObject): Catalog {
+        if (r.optString("mode") !in setOf("chatgpt", "api"))
+            throw Problem("voice_mode", "Dieser Server stellt keinen GPT-Live-Zugang bereit.")
         val voices = r.getJSONArray("voices")
         return Catalog(
             r.getJSONArray("projects").items { Project(it.getString("id"), it.getString("title")) },

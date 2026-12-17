@@ -475,6 +475,45 @@ class HandsetTest {
     }
 
     @Test @Config(qualifiers = "en-rUS-w412dp-h892dp-xxhdpi")
+    fun englishConnectionAndThreadPicker() {
+        val root = start().content()
+        root.press("Connect GPT-Live")
+        val welcome = ShadowDialog.getLatestDialog()
+        assertTrue(welcome.content().hasText("Paste pairing link"))
+        assertEquals(BuildConfig.TEST_TONE, welcome.content().hasText("Paste MCP URL"))
+        assertFalse(welcome.content().hasText("Optional · GPT-Live"))
+        root.capture("connect-en", welcome)
+        welcome.dismiss()
+        api.mainThreads["personal"] = "three"
+        withCatalog(api)
+        val titles = listOf("Check the Android build", "Fix sign-in on mobile", "Tomorrow’s calendar", "Draft release notes")
+        val sample = api.jobs.mapIndexed { i, j ->
+            j.copy(title = titles[i], project = if (j.projectId == "shop") "Store" else j.project)
+        }
+        api.listPage = { _, _, _ -> JobPage(sample, null, 2) }
+        Talk.catalog = api.catalog().copy(projects = api.catalog().projects.map {
+            it.copy(title = when (it.id) {
+                "shop" -> "Store"
+                "infra" -> "Infrastructure"
+                "docs" -> "Docs"
+                else -> it.title
+            })
+        })
+        Talk.jobs = emptyList()
+        Talk.notifyUi()
+        root.press("Open threads")
+        val picker = ShadowDialog.getLatestDialog()
+        until { picker.content().hasText(titles[0]) }
+        assertTrue(picker.content().elements().filterIsInstance<TextView>().any { it.text.contains("Main thread") })
+        root.capture("open-threads-en", picker)
+        picker.content().press(titles[1])
+        assertEquals("two", Talk.current.threadId)
+        assertEquals("three", Talk.mainId)
+        assertNull(Talk.call)
+        assertTrue(api.submitted.isEmpty())
+    }
+
+    @Test @Config(qualifiers = "en-rUS-w412dp-h892dp-xxhdpi")
     fun englishOverview() {
         val a = start()
         val root = a.content()

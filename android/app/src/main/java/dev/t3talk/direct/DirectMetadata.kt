@@ -104,6 +104,10 @@ internal class DirectMetadata(
             explicit = ICODE_IN_T3.replaceFirst(explicit, "in t3")
         }
 
+        // The ASR can mistake "Threads" for a sport. Only correct the exact T3 query.
+        if (MISHEARD_STATUS.matches(explicit.replaceFirst(INTRODUCTION, ""))) {
+            explicit = explicit.replace("triathlons", "threads")
+        }
         val inT3 = T3_WORD.containsMatchIn(explicit)
         val clean = explicit
             .replaceFirst(INTRODUCTION, "")
@@ -458,6 +462,7 @@ internal class DirectMetadata(
         )
         val T3_BRAND = Regex("""\b(?:t|tee|ti|tier) ?(?:3|drei|three)(?: ?(?:code|kode))?\b""")
         val T3_WORD = Regex("""\bt3\b""")
+        val MISHEARD_STATUS = Regex("""(?:wie viele|welche) triathlons laufen (?:jetzt |gerade |aktuell )*in t3""")
         val ASR_THREAD_HOMOPHONES = Regex(
             """\b(?:triads?|trets?|treds?|threds?|threats?|freads?|frets?|thrads?)\b"""
         )
