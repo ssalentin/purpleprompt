@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="de">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>T3 Talk · Bedienung und Technik</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;font:14px/1.45 var(--font-sans,system-ui);color:var(--foreground,#24212b)}
+main{display:grid;grid-template-columns:minmax(244px,41%) 1fr;gap:clamp(16px,4vw,36px);align-items:center}
+button{color:inherit;font:inherit;cursor:pointer;border:none;background:none;padding:0}
+.phone{isolation:isolate;color:#f8f5ff;position:relative;width:min(100%,300px);margin:auto;aspect-ratio:0.51;display:flex;flex-direction:column;align-items:center;overflow:hidden;border:4px solid #3c3748;box-shadow:0 0 0 1px #17131e,inset 0 0 0 2px #09080c;border-radius:38px;background:radial-gradient(ellipse at 50% 42%,#261937 0%,#14111e 43%,#0f0d16 76%);font-family:system-ui,sans-serif}
+.bar,.head,.job,.row{display:flex;align-items:center;justify-content:space-between}
+.bar{margin:12px 0 0;width:79%;font-size:10px;font-weight:600}.head{width:84%;font-weight:680;letter-spacing:-.4px;margin:18px 0 0;font-size:17px}
+.brand,.pill,.job span,.foot{display:flex;align-items:center;gap:7px}.brand svg{color:#ceacff}
+.pill{background:#ffffff0b;border:1px solid #ffffff1c;color:#eee8fa;font-weight:500;align-self:center;margin:8% 0 0;padding:7px 12px;border-radius:40px;font-size:12px;gap:9px}
+.orbit{position:relative;width:82%;display:flex;align-items:center;justify-content:center;flex:1}
+#orb{position:absolute;width:117%;filter:drop-shadow(0 0 16px #b375ef40)}
+.status{font-size:22px;letter-spacing:-.65px;font-weight:560;line-height:1.2}
+.sub{font-size:11px;color:#b1a9c2;margin:5px 0 0}.job{min-height:37px;width:86%;color:#e2d9ed;padding:8px 10px 8px 12px;background:#ffffff09;border:1px solid #ffffff0f;border-radius:13px;font-size:11.5px;margin:8% 0 0}
+#dot{background:#81dbbc;width:6px;height:6px;border-radius:50%;box-shadow:0 0 7px #81dbbc60}
+.call{display:flex;align-items:center;justify-content:center;gap:18px;margin:6.5% 0}
+.round{width:44px;height:44px;background:#292431;display:grid;place-items:center;border-radius:50%}.main{width:58px;height:58px;background:#e1c5ff;color:#2e1645}.active .main{background:#ff7587;color:#310914}
+.handle{width:33%;border-radius:8px;height:3px;background:#eeebf7aa;margin:0 0 9px}
+#muted,.active #mic,.phone:not(.active) #hang{display:none}
+.lhs,.rhs{min-width:0}.caption{font-size:11.5px;color:color-mix(in srgb,var(--foreground,#24212b) 72%,transparent);text-align:center;margin:10px 0 0}
+h2,h3,p{margin:0}h2{font-size:20px;line-height:1.22;letter-spacing:-.45px;font-weight:660;margin-bottom:12px}h3{font-size:14px;font-weight:640}
+.flow{border-left:1.5px solid var(--border,#d6cfde);margin-left:14px;padding-left:23px}
+.node{position:relative;margin:0 0 18px}.number{position:absolute;left:-38px;top:-2px;border-radius:50%;width:28px;height:28px;font-size:12px;display:grid;place-content:center;background:var(--secondary,#eee9f4);color:var(--foreground,#403053);font-weight:600;border:1px solid var(--border,#e5dee9)}
+.node p,.bottom{font-size:12.8px;color:color-mix(in srgb,var(--foreground,#24212b) 80%,transparent);margin-top:3px;text-wrap:pretty}
+.node:last-child{margin-bottom:0}.node:last-child .number{background:#d7c0ff;color:#3b255c}
+.bottom{padding-top:13px;margin-top:16px;border-top:1px solid var(--border,#dad5e4)}.bottom b{color:var(--foreground,#252032)}
+svg{display:block;flex-shrink:0}button:focus-visible{outline:2px solid #fff;outline-offset:3px}button:hover{filter:brightness(1.2)}.phone button:active{transform:scale(.97)}
+@media(max-width:550px){main{grid-template-columns:1fr;gap:18px}.phone{width:min(270px,94%)}.flow{margin-left:16px}h2{font-size:18px}}
+.map{margin-top:16px;display:grid;grid-template-columns:1fr 30px 1fr 30px 1fr 30px 1fr;align-items:center;font-size:12px;text-align:center}.map b{font-size:13px;font-weight:650;display:block;color:var(--foreground,#24182d)}.map div{padding:10px 0;border-radius:var(--radius,14px);background:var(--secondary,#f2edf9);color:color-mix(in srgb,var(--foreground,#24182d) 80%,transparent)}.arrow{font-size:18px}.map .leg{background:none;grid-column:2/5;justify-self:center;padding:0 6px;border-radius:0;border-bottom:1px solid var(--border,#dedadf);font-size:11px}@media(max-width:550px){.map{grid-template-columns:1fr 20px 1fr 20px 1fr 20px 1fr;font-size:10px}.map b{font-size:11px}.map div{padding:8px 0}}
+</style>
+<svg style="position:absolute;width:0;height:0" xmlns="http://www.w3.org/2000/svg"><defs>
+<symbol id="wave" viewBox="0 0 24 24"><path d="M3 10v4m4.5-9v14M12 2v20m4.5-15v10M21 10v4" stroke-width="2.7"/></symbol>
+<symbol id="s-mic" viewBox="0 0 24 24"><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2m-7 9v3"/></symbol>
+<symbol id="s-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+<symbol id="s-gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.3"/><path d="m9.3 4 .5-2h4.4l.5 2 2 1.2 2.2-.5 2.3 4-1.6 1.5v3.6l1.6 1.5-2.3 4-2.2-.5-2 1.2-.5 2H9.8l-.5-2-2-1.2-2.2.5-2.3-4 1.6-1.5v-3.6L2.8 8.7l2.3-4 2.2.5z"/></symbol>
+<symbol id="s-log" viewBox="0 0 24 24"><path d="M9 6h12M9 12h8M9 18h10M3 6h1m-1 6h1m-1 6h1"/></symbol>
+<symbol id="s-device" viewBox="0 0 24 24"><path d="M2 9h4l5-4v14l-5-4H2zM15 8a6 6 0 0 1 0 8m3-11a10 10 0 0 1 0 14"/></symbol>
+<symbol id="s-person" viewBox="0 0 24 24"><circle cx="12" cy="7" r="4"/><path d="M4.5 21a7.5 7 0 0 1 15 0"/></symbol>
+<symbol id="s-off" viewBox="0 0 24 24"><path d="M9 5a3 3 0 0 1 6 0v6m-6-2v3a3 3 0 0 0 4 3m-8-4v1a7 7 0 0 0 12 5m2-4v-2m-7 8v3M3 3l18 18"/></symbol>
+</defs></svg>
+<main>
+<section class="lhs">
+<div class="phone active" id="phone">
+<div class="bar">14:38<svg width="41" height="11" viewBox="0 0 41 11" fill="currentColor"><path d="m0 9 8-8v8zm12-5q6-5 12 0l-6 6z"/><rect x="28" y="2" width="12" height="7" rx="2"/></svg></div>
+<div class="head"><div class="brand"><i data-icon="wave" data-w="21"></i>T3 Talk</div><i data-icon="s-gear" data-w="19"></i></div>
+<button class="pill" id="project" aria-label="Projekt wechseln"><i data-icon="s-person" data-w="14"></i><span id="proj">Personal Assistant</span><i data-icon="s-down" data-w="14"></i></button>
+<div class="orbit"><svg id="orb" viewBox="0 0 280 240"><defs><linearGradient id="l" x1="0" x2="1" y1=".9" y2=".1"><stop stop-color="#9d87ff"/><stop offset=".45" stop-color="#dec3ff"/><stop offset="1" stop-color="#ff89bc"/></linearGradient><radialGradient id="glow"><stop stop-color="#a349c4" stop-opacity=".21"/><stop offset="1" stop-color="#a349c4" stop-opacity="0"/></radialGradient></defs><ellipse cx="140" cy="120" rx="136" ry="116" fill="url(#glow)"/><g id="lines" fill="none" stroke="url(#l)"></g></svg></div>
+<div class="status" id="status">Ich höre zu</div><div class="sub" id="sub">GPT-Live · 01:24</div>
+<div class="job"><span><i id="dot"></i><span id="job">2 Aufträge laufen</span></span><i data-icon="s-log" data-w="15"></i></div>
+<div class="call"><button class="round" id="mute" aria-label="Stumm"><i data-icon="s-off" data-w="19"></i></button>
+<button class="round main" id="call" aria-label="Anrufen oder auflegen"><span id="mic"><i data-icon="s-mic" data-w="25"></i></span><svg id="hang" width="27" height="27" viewBox="0 0 24 24" fill="currentColor"><path d="M2.2 11Q12 2.4 21.8 11q2.1 2.7.5 4l-2.5 1.9a1.8 1.8 0 0 1-2.7-.5l-1.6-3.6q-3.5-1.2-7 0l-1.6 3.6a1.8 1.8 0 0 1-2.7.5L1.7 15q-1.6-1.3.5-4Z"/></svg></button>
+<span class="round"><i data-icon="s-device" data-w="19"></i></span></div>
+<div class="handle"></div></div>
+<div class="caption">Interaktives Schema · Projekt und Anruftaste ausprobieren</div>
+</section>
+<section class="rhs"><h2>Vom Tastendruck zur gesprochenen Antwort</h2>
+<div class="flow">
+<div class="node"><span class="number">1</span><h3>Android startet T3 Talk</h3><p>Auf das Mikrofon tippen oder die Seitentaste halten. Einmal als Standardassistent wählen. Die Tastenbelegung hängt vom Handy ab.</p></div>
+<div class="node"><span class="number">2</span><h3>Handy ↔ GPT-Live</h3><p>Du kannst direkt sprechen und jederzeit unterbrechen. Der Server baut die Sprachverbindung über deinen Codex-Login oder einen OpenAI-API-Schlüssel auf.</p></div>
+<div class="node"><span class="number">3</span><h3>Dein Server übernimmt den Auftrag</h3><p>Die App erreicht deinen Server privat über HTTPS, zum Beispiel über Tailscale. Du wählst ein Standardprojekt. Auf Wunsch erkennt die App Projektnamen im Gespräch.</p></div>
+<div class="node"><span class="number">4</span><h3>T3 Code über lokales MCP</h3><p>Dein Projekt hat einen festen Hauptthread. Der Agent liest Dateien und Repo-Anweisungen. Nebenaufträge laufen parallel.</p></div>
+<div class="node"><span class="number">5</span><h3>GPT-Live meldet sich zurück</h3><p>Du redest weiter. Sobald T3 ein Ergebnis hat oder etwas wissen muss, hörst du es im Gespräch.</p></div>
+</div>
+<div class="bottom"><b>Nach dem Auflegen</b> ist das Mikrofon aus. Aufträge laufen weiter. Der nächste Anruf im Projekt setzt den Hauptthread fort.</div>
+</section>
+</main>
+<div class="map"><div><b>GPT-Live</b>Sprache</div><span class="arrow">⇄</span><div><b>T3 Talk</b>Android</div><span class="arrow">⇄</span><div><b>Server</b>HTTPS</div><span class="arrow">⇄</span><div><b>T3 Code</b>MCP</div></div>
+<script>
+for(const i of document.querySelectorAll('[data-icon]')){const w=i.dataset.w;i.innerHTML='<svg fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" width="'+w+'" height="'+w+'"><use href="#'+i.dataset.icon+'"/></svg>'}
+const el=id=>document.getElementById(id);
+let html='';
+for(let i=0;i<60;i++){let p='',f=i/59;for(let j=0;j<=144;j++){const a=j*Math.PI/72,r=77+12*Math.sin(a*3+f*3.1)+8*Math.cos(a*2-f*3.6)+4*Math.cos(a*5+f*2.7);const x=140+Math.cos(a)*r*(.94+.08*Math.sin(f*4))+10*Math.sin(f*5+a*2);const y=120+Math.sin(a)*r*(.88+.11*Math.cos(f*5))+10*Math.sin(f*4+a*3);p+=(j?'L':'M')+x.toFixed(1)+' '+y.toFixed(1)}html+='<path d="'+p+'Z" stroke-width=".89" opacity="'+(.25+Math.abs(f-.5)*.8)+'"/>'}el('lines').innerHTML=html;
+let active=true,muted=false,idx=0;function state(){el('phone').classList.toggle('active',active);el('status').textContent=!active?'Bereit':muted?'Stummgeschaltet':'Ich höre zu';el('sub').textContent=active?'Hauptthread · 01:24':'Tippe auf das Mikrofon';el('orb').style.opacity=active&&!muted?'1':'.45';el('mute').style.background=muted?'#79485f':'#292431';el('mute').style.visibility=active?'visible':'hidden'}
+el('call').onclick=()=>{active=!active;muted=false;state()};el('mute').onclick=()=>{muted=!muted;state()};el('project').onclick=()=>{idx=(idx+1)%4;el('proj').textContent=['Personal Assistant','Automatisch','Webshop','Infrastruktur'][idx]}
+</script>
+</html>

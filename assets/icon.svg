@@ -1,4 +1,8 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
-  <rect width="64" height="64" rx="14" fill="#7c3aed"/>
-  <text x="32" y="32" dy="0.35em" text-anchor="middle" font-family="ui-sans-serif, system-ui, -apple-system, sans-serif" font-size="32" font-weight="600" fill="#ffffff">T</text>
+<svg xmlns="http://www.w3.org/2000/svg" width="108" height="108" viewBox="0 0 108 108" role="img" aria-label="T3 Talk">
+  <rect width="108" height="108" rx="28" fill="#100e18"/>
+  <g stroke-width="7.5" stroke-linecap="round">
+    <path d="M30 50v8m12-20v32" stroke="#ad93ff"/>
+    <path d="M54 30v48" stroke="#e1c5ff"/>
+    <path d="M66 42v24m12-16v8" stroke="#ff97c2"/>
+  </g>
 </svg>

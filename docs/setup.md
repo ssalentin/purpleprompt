@@ -1,0 +1,199 @@
+# T3 Talk einrichten
+
+[Zurück zur App](../README.md) · [Sicherheit](../SECURITY.md) · [Tests](testing.md)
+
+## Was wo läuft
+
+| Komponente | Aufgabe | Verbindung |
+| --- | --- | --- |
+| Android ab 8.0 | Mikrofon, Wiedergabe, Assistenzrolle, Bedienung und Darstellung | HTTPS zum eigenen Dienst, WebRTC zu GPT-Live |
+| T3 Talk auf Linux | Geräte koppeln, den Sprachanruf vermitteln, Aufträge zuordnen und Status lesen | Lauscht auf `127.0.0.1:9130` |
+| T3 Code | Projekte, Agenten, Modelle und laufende Threads | Standard-MCP auf `http://127.0.0.1:3773/mcp` |
+| Codex oder OpenAI API | GPT-Live-Sitzung für das Handy einrichten | Auf dem Server angemeldeter Codex oder API-Schlüssel |
+
+Die beiden Loopback-Adressen beziehen sich auf den Server. Das Handy braucht nur den privaten HTTPS-Namen des Talk-Dienstes und Internet für GPT-Live. Der offizielle [MCP-Zugang von T3 Code](https://t3.codes/docs/outside-agents) liefert Projekte und Thread-Operationen. Ein eigener T3-Connect-Client ist dafür nicht nötig.
+
+## Server vorbereiten
+
+Die folgenden Schritte gehen von einer Linux-Installation aus. Starte T3 Code, öffne seine MCP-Einstellungen und aktiviere den Zugriff für externe Clients. Führe die Befehle im Stammverzeichnis des Klons als derselbe Benutzer aus, der T3 startet.
+
+```sh
+node --version
+t3 --version
+codex --version
+codex login status
+```
+
+Node.js 22.18 oder neuer ist erforderlich. Für `TALK_VOICE=chatgpt` muss Codex bei ChatGPT angemeldet sein. Bei Bedarf `codex login` oder auf einem Server ohne Browser `codex login --device-auth` verwenden. Getestet wurden T3 Code 0.1.15 und Codex CLI 0.177.1. Die [Codex-Echtzeitschnittstelle](https://github.com/openai/codex/blob/rust-v0.177.1/codex-rs/app-server-protocol/src/protocol/v2/realtime.rs) ist experimentell.
+
+```sh
+(cd server && npm ci --ignore-scripts && npm run build)
+mkdir -p "$HOME/.config/t3talk"
+test -e "$HOME/.config/t3talk/env" || install -m 600 server/.env.example "$HOME/.config/t3talk/env"
+```
+
+Bearbeite die neue Datei. Hier ist ein Beispiel für ein privates Netz.
+
+```dotenv
+TALK_URL=https://talk.example.net
+TALK_PORT=9130
+TALK_VOICE=chatgpt
+T3_ACCESS=full-access
+T3_PROJECT=personal-assistant
+T3_PROJECT_HINTS='{"infra":["Server","Deployment"],"web-shop":["Checkout","Webshop"]}'
+```
+
+| Option | Bedeutung |
+| --- | --- |
+| `TALK_URL` | Vom Handy erreichbare URL. Ein Pfad wie `https://home.example.net/talk` ist möglich. Der Proxy muss das Präfix vor dem Weiterleiten entfernen. |
+| `T3_PROJECT` | Name oder ID des Standardprojekts. Ohne Angabe sucht der Dienst nach `personal-assistant`. Gibt es keinen Treffer, nimmt er das erste reguläre Projekt. Das Handy kann eine eigene Vorgabe speichern. |
+| `T3_PROJECT_HINTS` | Optionale JSON-Zuordnung von Projektnamen zu gebräuchlichen Begriffen. Im Modus „Automatisch“ zählt der eindeutige Treffer. |
+| `T3_MODEL` und `T3_PROVIDER` | Expliziter Standard für neue Threads. Ohne Vorgabe greift T3. In der App gewählte Modelle haben Vorrang. |
+| `T3_ACCESS` | `full-access`, `auto` oder `approval-required`. Die Vorlage nutzt `full-access`. Fehlt die Variable vollständig, gilt `auto`. |
+| `T3_BIN` und `CODEX_BIN` | Absolute Programmpfade, falls die Programme nur über das interaktive Shell-Profil verfügbar sind. |
+| `T3_MCP_URL` und `T3_MCP_TOKEN` | Am lokalen Standardendpunkt werden die OAuth-Zugangsdaten automatisch ausgehandelt. Ein anderer Endpunkt muss HTTPS und ein passendes Bearer-Token verwenden. |
+| `TALK_STATE` | Standardmäßig `~/.local/state/t3talk`. Das Verzeichnis muss dem Dienstbenutzer gehören und darf kein symbolischer Link sein. |
+| `TALK_APK` | Absoluter Pfad zu einer signierten APK. Ist er gesetzt, bietet die private Einrichtungsseite sie zum Download an. |
+| `TALK_VOICE` | `chatgpt` für Codex oder `api` für die [OpenAI Live API](https://developers.openai.com/api/docs/guides/live-conversations). Nur im Modus `api` zusätzlich `OPENAI_API_KEY` auf dem Server setzen. |
+
+## Dauerhafter Betrieb
+
+Mit systemd und Node.js unter `/usr/bin/node` kopiert der Installer den gebauten Dienst ins Benutzerverzeichnis und aktiviert ihn.
+
+```sh
+deploy/install-user.sh
+systemctl --user status t3talk.service
+curl -fsS http://127.0.0.1:9130/healthz
+```
+
+Erwartet wird `{"ok":true}`. Das ist eine Erreichbarkeitsprüfung. Die Verbindung zu T3 wird beim Laden der Projekte geprüft. Ist Node an anderer Stelle installiert, passe `ExecStart` in der [Unit](../deploy/t3talk.service) vor der Installation an. Für Betrieb nach dem Abmelden muss der Benutzer-Dienst weiterlaufen dürfen. Prüfe das mit `loginctl show-user "$USER" -p Linger`. Alternativ lässt sich der Dienst ohne systemd starten.
+
+```sh
+node --env-file="$HOME/.config/t3talk/env" server/dist/src/index.js
+```
+
+## HTTPS im privaten Netz
+
+Am einfachsten ist eine eigene HTTPS-Adresse, die nur dein privates Netz erreicht. Mit Tailscale kannst du einen im Tailnet erreichbaren Reverse Proxy verwenden. Die [Caddy-Vorlage](../deploy/Caddyfile.example) enthält nur die Weiterleitung. Lege auch DNS, TLS-Zertifikat, Bind-Adresse und Netzwerkregeln passend zu deinem Netz fest. Für eine vorhandene private Domain mit Pfadpräfix eignet sich dieser Abschnitt innerhalb ihres Caddy-Siteblocks.
+
+```caddy
+redir /talk /talk/ 308
+handle_path /talk/* {
+    reverse_proxy 127.0.0.1:9130 {
+        header_up -X-Talk-Handset
+    }
+}
+```
+
+Setze im Beispiel `TALK_URL=https://home.example.net/talk`. Prüfe im Browser auf dem Handy, dass `https://home.example.net/talk/healthz` funktioniert. Verwende ein vom Gerät akzeptiertes Zertifikat. Lasse die beiden Loopback-Ports lokal.
+
+Standardmäßig erzeugt nur das Verwaltungsprogramm einen Kopplungslink. Es gibt eine optionale Ersteinrichtung für ein bestimmtes Gerät, siehe [Vertrauensgrenze am Proxy](../SECURITY.md#vertrauensgrenze-am-proxy).
+
+## Android installieren
+
+Nutze JDK 21, das Android SDK mit Plattform 36 und Build Tools 35.0.0 sowie 36.0.0. Setze `JAVA_HOME` und `ANDROID_HOME`. Die Befehle setzen eine Linux-Umgebung mit passenden nativen SDK-Werkzeugen voraus.
+
+```sh
+(cd android && ./gradlew :app:assembleDebug)
+adb install -r android/app/build/outputs/apk/debug/app-debug.apk
+```
+
+Die Debug-App hat den Paketnamen `dev.t3talk.debug` und einen eigenen Geräteschlüssel. Bei gleichzeitig installierter Release-App kann ein Kopplungslink eine App-Auswahl auslösen.
+
+### Signierte APK
+
+Behalte dieselbe Signatur für alle Updates. Erzeuge für deine eigene Installation einmalig einen Schlüssel außerhalb des Repositorys. Sichere ihn und das Passwort separat. Ein verlorener Schlüssel verhindert Updates über eine vorhandene Installation.
+
+```sh
+umask 077
+mkdir -p "$HOME/.config/t3talk/signing"
+export TALK_KEYSTORE="$HOME/.config/t3talk/signing/android.p12"
+export TALK_STORE_PASS_FILE="$HOME/.config/t3talk/signing/key.pass"
+if [ ! -e "$TALK_KEYSTORE" ] && [ ! -e "$TALK_STORE_PASS_FILE" ]; then
+    openssl rand -hex 32 > "$TALK_STORE_PASS_FILE"
+    keytool -genkeypair -keystore "$TALK_KEYSTORE" -storetype PKCS12 \
+        -alias t3talk -keyalg RSA -keysize 3072 -validity 10000 \
+        -dname "CN=T3 Talk Android" -storepass:file "$TALK_STORE_PASS_FILE"
+fi
+(cd android && ./gradlew :app:assembleRelease)
+scripts/sign-apk.sh
+```
+
+Das Skript prüft Signatur, Manifest, WebRTC-Bibliotheken und Alignment. Die Dateien stehen anschließend unter `dist/T3-Talk.apk` und `dist/T3-Talk.apk.sha256`. Bei einem vorhandenen Schlüssel mit anderem Alias setze `TALK_KEY_ALIAS`, bei separatem Schlüsselpasswort zusätzlich `TALK_KEY_PASS_FILE`.
+
+Für eine bereits bekannte Serveradresse kannst du beim Build `-PtalkServer=https://talk.example.net` übergeben. Die Adresse ist dann in der APK sichtbar. Für eine allgemein verteilbare APK lässt du die Option weg.
+
+## Koppeln und aktualisieren
+
+```sh
+node --env-file="$HOME/.config/t3talk/env" server/dist/src/admin.js pair
+```
+
+Der Link ist zehn Minuten gültig und kann einmal verwendet werden. Öffne ihn auf dem Handy oder kopiere die Variante mit `#pair=` und tippe in der App auf „Kopplungslink einfügen“. Prüfe die angezeigte Adresse und bestätige. T3 Talk liest die Zwischenablage nur, wenn du eine Einfügen-Schaltfläche betätigst.
+
+Starte ein Gespräch und frage „Welche Projekte gibt es in T3?“. Wähle anschließend unter **Einstellungen → Digitaler Assistent** die Android-Assistenzrolle. Einige Hersteller haben eine zusätzliche Einstellung für den langen Druck auf die Einschalttaste. Die App bietet eine kompakte Ansicht über dem aktuellen Bildschirm. Für die schwebende Karte beim Wechsel zwischen Apps braucht Android die gesonderte Erlaubnis „Über anderen Apps einblenden“.
+
+Für ein Update baust du den Dienst erneut, führst `deploy/install-user.sh` aus und installierst die neue, gleich signierte APK über die bisherige App. Die Kopplung bleibt so erhalten. Laufende Auto-Settle-Beobachtungen werden im Arbeitsspeicher gehalten. Bei einem Dienstneustart bleiben noch nicht abgelegte Threads in T3 sichtbar.
+
+## Projekte und Gesprächsverlauf
+
+<p align="center">
+  <img src="../assets/screens/default.webp" width="31%" alt="Ein Standardprojekt wählen">
+  &nbsp;&nbsp;<img src="../assets/screens/automatic.webp" width="31%" alt="Automatische Erkennung mit Webshop als persönlicher Vorgabe">
+  &nbsp;&nbsp;<img src="../assets/screens/history.webp" width="31%" alt="Den Hauptthread öffnen, neu beginnen oder wechseln">
+</p>
+
+### Standardprojekt festlegen
+
+1. Öffne das Zahnrad und tippe auf **Standardprojekt**.
+2. Wähle **Servervorgabe** für das Projekt aus `T3_PROJECT` oder ein Projekt aus deiner Liste. Das Handy merkt sich die Auswahl auch für Anrufe über die Seitentaste.
+3. Aktiviere bei Bedarf **Projektnamen erkennen**. Dann gilt zuerst der genannte Projektname oder ein passendes Stichwort aus `T3_PROJECT_HINTS`. Bei Rückfragen bleibt das letzte Projekt des Gesprächs aktiv. Zu Beginn des nächsten Anrufs gilt deine persönliche Vorgabe wieder.
+
+Beispiel mit „Personal Assistant“ als Standard und aktiver Erkennung. „Was steht heute im Kalender?“ geht an Personal Assistant. „Prüf im Webshop den Build“ wechselt zum Webshop. „Und wie weit ist er?“ bleibt dort. Eine reine T3-Statusabfrage ändert diese Zuordnung nicht.
+
+Die Auswahl oben im Gespräch gilt nur bis zum Auflegen. Änderst du im laufenden Gespräch den Standard, greift die Änderung beim nächsten Anruf. Beim Update von 0.2 übernimmt die App die vorherige Projektauswahl als Ausgangswert. **No Project** schaltet die automatische Zuordnung aus.
+
+### Im Projekt weiterarbeiten
+
+Für jedes gekoppelte Gerät und jedes reguläre Projekt gibt es höchstens einen zugeordneten Hauptthread. Wenn du das erste Mal eine inhaltliche Frage stellst, startet Talk über `t3_thread_launch` einen Thread im Stammverzeichnis des T3-Projekts. Der Thread heißt „T3 Talk · Projektname“. Dein T3-Agent bekommt den erkannten Wortlaut. Er kann die Projektdateien lesen und folgt seinen üblichen Regeln für Repo-Anweisungen, etwa [AGENTS.md bei Codex](https://developers.openai.com/codex/guides/agents-md/). Welche Dateien und Anweisungen ein Agent lädt, hängt vom jeweiligen Anbieter, dem Arbeitsverzeichnis und dessen Kontextgrenzen ab.
+
+Beim nächsten Anruf im gleichen Projekt sendet Talk neue Beiträge mit `t3_thread_send` in denselben Thread. Android und der Talk-Dienst können dazwischen neu starten. GPT-Live bekommt die Ergebnisse und Rückfragen des Agenten. Die App lädt kein ganzes Repository in die Sprachsitzung. Im ChatGPT-Modus übergibt die App auch einen abgeschlossenen Redebeitrag, für den GPT-Live keinen eigenen Delegationsauftrag gesendet hat. Beim API-Zugang erfolgt die Übergabe über die Delegationsereignisse von GPT-Live.
+
+| Ziel | Bedienung |
+| --- | --- |
+| Den aktuellen Verlauf ansehen | Wähle oben ein konkretes Projekt, dann **Einstellungen → Projektverlauf → Hauptthread öffnen**. |
+| Einen bereits vorhandenen Verlauf nutzen | **Projektverlauf → Anderen Thread auswählen**. Öffne den gewünschten Auftrag und tippe auf **Als Hauptthread verwenden**. Ein vorhandener Thread behält seinen Arbeitsbereich und sein Modell. |
+| Mit frischem Kontext starten | **Projektverlauf → Neuen Hauptthread beginnen**. Erst der nächste Auftrag erstellt den neuen Thread. Der bisherige bleibt in T3 erhalten. |
+| Für diesen Anruf in einem fremden Thread sprechen | Öffne den Auftrag und tippe **Hier weitersprechen**. Mit dem Auflegen endet die vorübergehende Auswahl. |
+| Einen separaten Auftrag starten | Sage „Schau parallel nach, was heute im Kalender steht“ oder wähle **Separater Sprachauftrag** in der Auftragsliste. Der nächste Auftrag läuft in einem eigenen Thread. |
+| Frei sprechen | Wähle das T3-Projekt **No Project**. Für allgemeine Fragen antwortet GPT-Live. Konkrete Aufträge kann es weitergeben. Es entsteht kein fester Hauptthread. |
+
+Wenn die Zuordnung auf einen inzwischen archivierten, gelöschten oder verschobenen Thread zeigt, öffne **Projektverlauf** und wähle einen anderen oder beginne neu. Nach einer neuen Gerätekopplung kannst du einen früheren Thread wieder auswählen.
+
+### Aufträge und Auto-Settle
+
+Die Startseite bezieht sich auf das aktuelle oder zuletzt geführte Gespräch. Zwei Meldungen zu demselben Lauf zählen als ein Auftrag. In **Alle Projekte** siehst du die T3-weite Aktivität. Unteragenten und Rückfragen werden getrennt ausgewiesen. Kurze Fragen wie „Wie viele Threads laufen gerade in T3?“ werden direkt über MCP beantwortet. Sie erzeugen weder einen neuen Thread noch einen Eintrag in der Auftragszählung.
+
+Unter **Einstellungen → Auto-Settle** kannst du nur kurze Auskünfte, alle abgeschlossenen Einzelaufträge oder keine auswählen. Betroffen sind neu gestartete Nebenaufträge und Aufträge aus No Project. Hauptthreads und bestehende Verläufe bleiben erhalten. Vor dem Ablegen prüft der Dienst unter anderem auf Fehler, Rückfragen, weitere Beiträge und offene Hintergrundarbeit. Die Erkennung kurzer Auskünfte verwendet Sprachmuster. Bei unklaren Formulierungen kann ein Thread offen bleiben. Abgelegte Threads sind in T3 weiterhin vorhanden.
+
+### Stimme und Audio
+
+Die Sprache ist anfangs Deutsch. Unter **Stimme & Gespräch** kannst du die Begrüßung und die Reaktionen beim Zuhören einstellen. Für Stil, Tempo und Stimmlage erhält das Modell Sprachvorgaben. Der genaue Klang variiert. Eine Vorschau einer Stimme ändert noch keine Einstellung. Im ChatGPT-Modus gilt die übernommene Stimme für das ganze ChatGPT-Konto. Beim API-Zugang wählst du Stimme und Live-Modell pro Sprachsitzung.
+
+Über **Audio-Boost** hebst du die empfangene Stimme am Handylautsprecher um 3 oder 6 dB an. Wechselst du auf einen anderen Ausgang, entfällt die Verstärkung. Das tatsächlich hörbare Ergebnis hängt vom Gerät ab. Bei vorübergehendem Audiofokusverlust, etwa während einer Navigationsansage, pausieren Mikrofon und Ausgabe. Bereits stummgeschaltete Mikrofone bleiben anschließend stumm.
+
+„Tschüss“ schließt das Mikrofon und lässt den gesprochenen Abschied ausklingen. „Leg auf“ und die rote Taste beenden die Verbindung sofort. T3 arbeitet nach dem Auflegen weiter.
+
+## Wenn etwas hakt
+
+| Symptom | Erste Prüfung |
+| --- | --- |
+| Keine Verbindung | Am Handy das private Netz aktivieren und `/healthz` öffnen. Domain, TLS-Zertifikat und Pfadpräfix kontrollieren. |
+| Kopplungslink abgelaufen | Einen neuen Link erzeugen. Bei „Verbindung nicht freigegeben“ die Startseite im Browser auf dem vorgesehenen Gerät neu öffnen. |
+| Projektverlauf fehlt | Dienst und APK mindestens auf 0.3 aktualisieren, ein reguläres Projekt auswählen und die Verbindung aktualisieren. |
+| Keine Projekte | T3-MCP aktivieren, `T3_BIN` und Benutzerkonto des Dienstes kontrollieren. |
+| Sprache startet nicht | Als Dienstbenutzer `codex login status` prüfen oder bei API-Betrieb den Schlüssel und Zugang zu GPT-Live kontrollieren. |
+| App ist im Gespräch zu leise | Während der Wiedergabe die Anruflautstärke regeln, den Ausgang prüfen, dann „Audio-Boost“ zunächst auf +3 dB stellen. Bei Verzerrung die Stufe reduzieren. |
+| Keine Karte nach dem Appwechsel | „Beim Appwechsel anzeigen“ aktivieren, die Systemeinstellung für die Einblendung prüfen und auf einem entsperrten Bildschirm testen. |
+| Bedienung per Taste unzuverlässig | Die Rolle und die Gesteneinstellung prüfen. Nur die gewünschte Variante von T3 Talk als Standard wählen. Manche Hersteller beschränken Hintergrundstarts. |
+| Auftrag wartet | Im Verlauf die Rückfrage ansehen. In T3 vorgeschriebene Freigaben und geschützte Eingaben in T3 Code erledigen. |

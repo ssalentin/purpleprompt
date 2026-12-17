@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="de">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>T3 Talk · Rundgang</title>
+<style>
+*{box-sizing:border-box}
+main{width:100%;max-width:820px;margin:auto;display:grid;grid-template-columns: minmax(0,1.05fr) minmax(0,1fr);align-items:center;gap:22px;font-family:var(--font-sans,system-ui,sans-serif);color:var(--foreground,CanvasText)}
+figure{margin:6px auto;width:min(100%,278px);aspect-ratio:412/892;overflow:hidden;border-radius:33px;box-shadow:0 0 0 1px #ffffff38,0 0 0 5px #292531;touch-action:pan-y}
+img{display:block;width:100%;height:auto}img[hidden]{display:none}
+nav{display:grid;gap:4px}button{color:inherit;text-align:left;background:none;border:1px solid transparent;cursor:pointer;border-radius:var(--radius,14px);padding:10px 13px;display:grid;gap:4px;font:inherit;line-height:1.35}
+button[aria-pressed=true]{background:color-mix(in srgb,#b578f8 12%,transparent);border-color:color-mix(in srgb,#b578f8 40%,transparent)}
+button:hover{background:var(--secondary,#8a72c812)}
+button:focus-visible{outline:2px solid var(--ring,#885add);outline-offset:1px}
+strong{display:flex;align-items:center;font-size:15px;letter-spacing:-.25px;font-weight:600;gap:8px}strong:before{content:'';display:block;width:7px;height:7px;border-radius:9px;background:var(--border,#bbb6c7)}
+[aria-pressed=true] strong:before{background:#bd84ff;box-shadow:0 0 0 3px #be84fe26}
+span,small{font-size:13px;color:var(--muted-foreground,#615a72);line-height:1.45;margin-left:15px}
+small{font-size:12px;margin:6px 0 0 28px}
+@media(max-width:550px){main{grid-template-columns:1fr;gap:14px}figure{width:min(87%,245px);border-radius:29px}nav{grid-template-columns:repeat(3,minmax(0,1fr));gap:5px}button{padding:10px 0;text-align:center;background:var(--secondary,#8a72c810);border-radius:11px}strong{font-size:clamp(11px,3.2vw,13px);justify-content:center;letter-spacing:-.25px}span,strong:before{display:none}small{grid-column:1/-1;text-align:center;margin:3px 0 0}}
+</style>
+<main>
+<figure aria-live="polite">
+<img src="../assets/screens/automatic.webp" alt="Standardprojekt mit Projekterkennung und Webshop als persönlicher Vorgabe">
+<img src="../assets/screens/history.webp" alt="Den Hauptthread fortsetzen oder einen anderen Thread übernehmen" hidden>
+<img src="../assets/screens/talk.webp" alt="Das Gespräch im Vollbild mit dem animierten Sprachring" hidden>
+<img src="../assets/screens/compact.webp" alt="Die kompakte Gesprächskarte über einer gezeichneten Navigationsansicht" hidden>
+<img src="../assets/screens/jobs.webp" alt="Ein Auftrag läuft, ein anderer ist fertig" hidden>
+<img src="../assets/screens/speech.webp" alt="Sprache und Sprechweise des Assistenten auswählen" hidden>
+</figure>
+<nav aria-label="Ansicht wechseln">
+<button aria-pressed="true"><strong>Standardprojekt</strong><span>Lege fest, wo neue Gespräche beginnen. Auf Wunsch erkennt Talk andere Projektnamen beim Sprechen.</span></button>
+<button aria-pressed="false"><strong>Projektverlauf</strong><span>Beim nächsten Anruf geht es im selben Hauptthread weiter. Du kannst auch einen anderen auswählen.</span></button>
+<button aria-pressed="false"><strong>Gespräch</strong><span>Der Ring folgt deiner Stimme und der Antwort. Mit „Tschüss“ lässt du den Abschied ausklingen.</span></button>
+<button aria-pressed="false"><strong>Kompakt</strong><span>Die verschiebbare Karte lässt Platz für die Navigation. Ein Tipp bringt dich zurück ins Vollbild.</span></button>
+<button aria-pressed="false"><strong>Aufträge</strong><span>Sieh, was in diesem Gespräch läuft und was erledigt ist. Jeder Auftrag öffnet die Schritte des Agenten.</span></button>
+<button aria-pressed="false"><strong>Stimme</strong><span>Wähle Sprache, Stimme und Sprechweise. Auch die Begrüßung und Zwischenfragen lassen sich einstellen.</span></button>
+<small>Android-Ansichten mit Beispieldaten</small>
+</nav>
+</main>
+<script>
+const shots=Array.from(document.images), buttons=Array.from(document.querySelectorAll("button"));
+let index=0,x=0;
+function select(which){
+  index=(which+shots.length)%shots.length;
+  shots.forEach((s,i)=>s.hidden=i!==index);
+  buttons.forEach((b,i)=>b.setAttribute("aria-pressed",i===index));
+}
+buttons.forEach((b,i)=>b.onclick=()=>select(i));
+const phone=document.querySelector("figure");
+phone.addEventListener("touchstart",e=>x=e.changedTouches[0].clientX,{passive:true});
+phone.addEventListener("touchend",e=>{const d=e.changedTouches[0].clientX-x;if(Math.abs(d)>35)select(index-Math.sign(d))},{passive:true});
+document.addEventListener("keydown",e=>{
+  if(e.key!=="ArrowLeft" && e.key!=="ArrowRight")return;
+  e.preventDefault();
+  select(index+(e.key==="ArrowLeft"?-1:1));
+  buttons[index].focus({preventScroll:true});
+});
+</script>
+</html>
