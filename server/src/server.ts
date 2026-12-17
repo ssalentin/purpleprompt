@@ -159,7 +159,10 @@ export function gateway(config: Config, t3 = new T3(new McpClient(config.mcp), c
     if (route === "GET /v1/threads") {
       const q = url.searchParams, cursor = Number(q.get("cursor") || 0);
       if (!Number.isSafeInteger(cursor) || cursor < 0) invalid();
-      return json(res, await t3.threads((q.get("q") || "").slice(0, 256), q.get("project") || "", cursor, abort.signal));
+      const settled = q.get("settled");
+      if (settled != null && !["0", "1"].includes(settled)) invalid();
+      return json(res, await t3.threads((q.get("q") || "").slice(0, 256), q.get("project") || "", cursor, abort.signal,
+        settled === null ? undefined : settled === "1"));
     }
     if (route === "GET /v1/messages") {
       const q = url.searchParams;
@@ -176,7 +179,9 @@ export function gateway(config: Config, t3 = new T3(new McpClient(config.mcp), c
       const id = value(q.get("id"), 512), run = q.get("run") || undefined, full = q.get("full") === "1";
       const waitMs = Number(q.get("waitMs") || 0);
       if (!Number.isSafeInteger(waitMs) || waitMs < 0 || waitMs > 5000) invalid();
-      return json(res, !full && waitMs ? await t3.watch(id, run, waitMs, abort.signal)
+      const known = q.get("known") ?? undefined;
+      if (known != null && !/^[a-f0-9]{16}$/.test(known)) invalid();
+      return json(res, !full && waitMs ? await t3.watch(id, run, waitMs, abort.signal, known)
         : await t3.detail(id, run, full, abort.signal));
     }
     if (route === "POST /v1/main-thread") {

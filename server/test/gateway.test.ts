@@ -1188,6 +1188,19 @@ describe("gateway API routes with fake T3 transport and fake live", () => {
     assert.equal(listCallsAfter[0].args.projectId, "proj-talk");
     assert.equal(listCallsAfter[0].args.allProjects, false);
 
+    const previous = transport.calls.length;
+    const archive = await httpRequest(gw.listenUrl, "GET", "/v1/threads?settled=1", { headers });
+    assert.equal(archive.status, 200);
+    const archiveCalls = transport.calls.slice(previous).filter(c => c.name === "t3_thread_list");
+    assert.equal(archiveCalls.length, 1);
+    assert.equal(archiveCalls[0].args.settled, true);
+    assert.equal(archiveCalls[0].args.statuses, undefined);
+    await httpRequest(gw.listenUrl, "GET", "/v1/threads?settled=0&cursor=40", { headers });
+    assert.equal(transport.calls.at(-1)?.args.settled, false);
+    for (const path of ["/v1/threads?settled=truthy", "/v1/thread?id=x&known=bogus"]) {
+      assert.equal((await httpRequest(gw.listenUrl, "GET", path, { headers })).status, 400);
+    }
+
     for (const badCursor of ["-1", "1.5", "abc", "99999999999999999999"]) {
       const bad = await httpRequest(gw.listenUrl, "GET", `/v1/threads?cursor=${badCursor}`, { headers });
       assert.equal(bad.status, 400);

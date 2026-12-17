@@ -32,7 +32,7 @@ export type Command = {
 };
 export type Outcome = {
   threadId?: string; runId?: string | null; projectId?: string; text: string; watching: boolean;
-  autoSettle?: boolean; source?: "mcp"; main?: boolean; title?: string;
+  autoSettle?: boolean; source?: "mcp"; main?: boolean; title?: string; subject?: string;
 };
 type CallFocus = Target & { updated: number };
 
@@ -42,7 +42,7 @@ const actionNames: Record<string, string> = {
   subagent_task: "Unterauftrag", plan: "Plan erstellt", browser_action: "Browser benutzt",
   user_input: "Rückfrage", image_generation: "Bild erstellt", custom_tool_call: "Werkzeug aufgerufen",
   user_input_request: "Rückfrage", dynamic_tool: "Werkzeug", mcp_tool: "MCP", web_search_call: "Websuche",
-  file_edit: "Änderung", delegated_task: "Unterauftrag", agent_message: "Agent",
+  file_read: "Datei gelesen", compaction: "Kontext verdichtet", file_edit: "Änderung", delegated_task: "Unterauftrag", agent_message: "Agent",
 };
 
 function activityName(i: Item) {
@@ -50,6 +50,7 @@ function activityName(i: Item) {
   const action = actionNames[i.type];
   if (!action) return;
   const title = i.title?.trim();
+  if (i.type === "compaction") return i.status === "running" ? "Kontext wird verdichtet" : action;
   if (title && !/^(?:ran command|run command|tool call)$/i.test(title)) return action + " · " + title;
   if (i.type === "command_execution" && i.status === "running") return "Befehl läuft";
   return action;
@@ -155,7 +156,7 @@ export class T3 {
   private active(scope: Record<string, unknown>, signal?: AbortSignal) {
     return collectThreads(cursor => this.list({ ...scope, statuses: liveStatuses, includeSubagents: true, limit: 100, cursor }, signal), true);
   }
-  async threads(query = "", projectId = "", cursor = 0, signal?: AbortSignal) {
+  async threads(query = "", projectId = "", cursor = 0, signal?: AbortSignal, settled?: boolean) {
     const { projects } = await this.catalog();
     const scope = projectId && projectId !== "auto" ? { allProjects: false, projectId } : {};
     if (query.trim()) {
@@ -163,8 +164,8 @@ export class T3 {
       return { threads: res.matches.map(t => summary({ ...t, status: t.status || "found" }, projects)), nextCursor: null };
     }
     const [page, running] = await Promise.all([
-      this.list({ cursor, ...scope }, signal),
-      cursor === 0 ? this.active(scope, signal) : null,
+      this.list({ cursor, ...scope, ...(settled == null ? {} : { settled }) }, signal),
+      cursor === 0 && !settled ? this.active(scope, signal) : null,
     ]);
     const all = new Map([...(running?.threads || []), ...page.threads].map(t => [t.threadId, t]));
     return { threads: [...all.values()].map(t => summary(t, projects)), nextCursor: page.nextCursor,
@@ -237,6 +238,8 @@ export class T3 {
       ...summary(t, projects), status, runId: selected, model: run?.executedModel || run?.model || t.model,
       waiting, blocked: !!t.blockedOnThreadWait && isLive(status) && selected === (t.activeRunId || t.latestRunId),
       question: question || null, activity,
+      revision: createHash("sha256").update(JSON.stringify([selected, status, t.title, t.blockedOnThreadWait,
+        t.pendingBackgroundTasks?.length || 0, t.pendingRequestCount, activity.at(-1), question])).digest("hex").slice(0, 16),
       ...(full ? { history: true, answerId: answer?.itemId,
         answerNext: answer?.textTruncated ? answer.nextTextOffset : null } : {}),
       text: speakable(text).slice(0, 1800), answer: full ? result : undefined,
@@ -245,7 +248,7 @@ export class T3 {
 
   /** A bounded wait can cover a whole short job without a client poll interval. Subscribe
    * before reading the run. Neither event text nor the wait result is a spoken answer. */
-  async watch(threadId: string, runId: string | undefined, waitMs: number, signal: AbortSignal) {
+  async watch(threadId: string, runId: string | undefined, waitMs: number, signal: AbortSignal, known?: string) {
     const stop = new AbortController();
     const linked = AbortSignal.any([signal, stop.signal]);
     const endStreams = new AbortController();
@@ -284,7 +287,7 @@ export class T3 {
       if (!subscribed) endStreams.abort();
       const current = await read();
       signal.throwIfAborted();
-      if (current.waiting || !isLive(current.status) || linked.aborted || (first && first !== "unsupported"))
+      if ((known && known !== current.revision) || current.waiting || !isLive(current.status) || linked.aborted || (first && first !== "unsupported"))
         return current;
       if (!subscribed || first === "unsupported") {
         // A completion can have fallen between a snapshot and a late subscription.
@@ -480,7 +483,7 @@ export class T3 {
         { threadId, mode: "auto", message, clientRequestId });
       remember({threadId, projectId: thread.projectId});
       return { threadId, title: label(thread), runId: sent.runId, projectId: thread.projectId, watching: true,
-        ...(main ? { main: true } : {}), text: "In „" + label(thread) + "“ fortgesetzt." };
+        ...(main ? { main: true, subject: taskTitle(message, activeProject) } : {}), text: "In „" + label(thread) + "“ fortgesetzt." };
     }
 
     const model = cmd.model ? value(cmd.model) : this.config.model;
@@ -511,6 +514,7 @@ export class T3 {
     const autoSettle = !main && !!cmd.autoSettle && shouldAutoSettle(lookup, cmd.autoSettle) &&
       this.settler.watch(started.threadId, started.runId, cmd.autoSettle);
     return { threadId: started.threadId, title, runId: started.runId, projectId: activeProject.id,
+      ...(main ? { subject: taskTitle(message, activeProject) } : {}),
       watching: true, ...(main ? { main: true } : {}), ...(autoSettle ? { autoSettle: true } : {}),
       text: (main ? "Hauptthread in " : "Gestartet in ") + activeProject.title + "." };
   }

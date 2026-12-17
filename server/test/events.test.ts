@@ -1491,6 +1491,32 @@ describe("T3.watch", () => {
     });
   });
 
+  it("returns a changed live step immediately and closes both event streams", async () => {
+    await withFakeTimers(async () => {
+      const t = new MockWatchTransport();
+      let text = "Suche nach Terminen";
+      let aborted = false;
+      t.on("t3_thread_read", () => makeSnapshot({ status: "running", text }));
+      t.changes = (_id, _run, signal, active) => {
+        active();
+        return new Promise<Wake>(resolve => signal.addEventListener("abort", () => {
+          aborted = true;
+          resolve("timeout");
+        }, { once: true }));
+      };
+      const service = new T3(t, testConfig());
+      const initial = await service.detail(TEST_THREAD_ID, TEST_RUN_ID);
+      assert.match(initial.revision, /^[a-f0-9]{16}$/);
+      text = "Vergleiche die Kalender";
+      const changed = await service.watch(TEST_THREAD_ID, TEST_RUN_ID, 1400,
+        new AbortController().signal, initial.revision);
+      assert.notEqual(changed.revision, initial.revision);
+      assert.equal(changed.text, text);
+      assert.equal(aborted, true);
+      assertNoMutatingCalls(t.calls);
+    });
+  });
+
   it("returns current snapshot without extra read when watch waitMs times out", async () => {
     await withFakeTimers(async (clock) => {
       const transport = new MockWatchTransport();
