@@ -196,6 +196,23 @@ describe("Project thread continuity", () => {
     const np2 = await t3.dispatch("phone-1", { threadMode: "project", projectId: NO_PROJECT_ID, sessionId: "np2", requestId: "np-2", message: "Zweite Frage ohne Projekt." });
     assert.notEqual(np2.threadId, np1.threadId);
   });
+  it("keeps the spoken project for follow-ups, then restores the phone default on a new call", async () => {
+    const { t3, calls } = setup();
+    const ask = (sessionId: string, requestId: string, message: string) => t3.dispatch("phone",
+      { sessionId, requestId, threadMode: "project", direct: true, projectId: "auto",
+        fallbackProjectId: PERSONAL_ID, message });
+    const web = await ask("a", "web", "Prüf im Webshop den Build.");
+    assert.equal(web.projectId, SHOP_ID);
+    const meta = await ask("a", "count", "Wie viele Threads laufen jetzt gerade in T3?");
+    assert.equal(meta.source, "mcp");
+    const follow = await ask("a", "follow", "Und wie weit ist er?");
+    assert.equal(follow.threadId, web.threadId);
+    assert.equal(calls.at(-1)?.name, "t3_thread_send");
+    const personal = await ask("b", "next", "Was steht auf meiner Einkaufsliste?");
+    assert.equal(personal.projectId, PERSONAL_ID);
+    assert.notEqual(personal.threadId, web.threadId);
+    assert.equal((await ask("b", "return", "Weiter im Webshop.")).threadId, web.threadId);
+  });
   it("uses the chosen default for ambiguous auto requests and keeps explicitly parallel jobs separate", async () => {
     const { t3, calls } = setup();
     const ask = (requestId: string, message: string, projectId = "auto") => t3.dispatch("phone",

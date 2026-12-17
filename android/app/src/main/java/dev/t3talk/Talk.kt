@@ -27,9 +27,17 @@ internal object Talk {
     var projectId = ""
     var preferredProject: String? = null
         private set
-    val fallbackProject get() = preferredProject?.takeIf { id -> catalog?.projects?.any { it.id == id } == true }
+    var autoRoute = false
+        private set
+    val configuredProject get() = preferredProject?.takeIf { id -> catalog?.projects?.any { it.id == id } == true }
         ?: catalog?.defaultProject.orEmpty()
-    val startProject get() = if (preferredProject == "auto") "auto" else fallbackProject
+    val startProject get() = if (autoRoute) "auto" else configuredProject
+    // Keep an ongoing call's implicit destination stable, including in automatic mode.
+    val autoDestination get() = catalog?.let { c ->
+        configuredProject.takeUnless(c::isFree) ?: c.defaultProject.takeUnless(c::isFree)
+            ?: c.projects.firstOrNull { !it.free }?.id ?: c.defaultProject
+    }.orEmpty()
+    val fallbackProject get() = call?.initialFallback ?: autoDestination
     var agent: Agent? = null
     var voice = "default"
     var speech = Speech()
@@ -108,11 +116,12 @@ internal object Talk {
         clearTemporaryTarget()
         if (catalog != null) projectId = startProject
     }
-    fun chooseDefault(id: String?) {
+    fun chooseDefault(id: String?, automatic: Boolean = autoRoute) {
         val c = catalog ?: return
-        require(id == null || id == "auto" || c.projects.any { it.id == id })
+        require(id == null || c.projects.any { it.id == id })
         preferredProject = id
-        prefs.edit().remove("project").putString("defaultProject", id).apply()
+        autoRoute = automatic && !c.isFree(configuredProject)
+        prefs.edit().remove("project").putString("defaultProject", id).putBoolean("autoRoute", autoRoute).apply()
         if (call == null && !starting) returnToDefault()
         notifyUi()
     }
@@ -227,6 +236,7 @@ internal object Talk {
         activeCount = 0
         projectId = ""
         preferredProject = null
+        autoRoute = false
         agent = null
         voice = "default"
         speech = Speech()
@@ -251,7 +261,8 @@ internal object Talk {
                 // Keep the user's pre-0.3 pinned choice on upgrade. Subsequent project switches
                 // affect the current conversation only. A removed project falls back to T3.
                 val saved = prefs.getString("defaultProject", null) ?: prefs.getString("project", null)
-                preferredProject = saved?.takeIf { id -> id == "auto" || c.projects.any { it.id == id } }
+                preferredProject = saved?.takeIf { id -> c.projects.any { it.id == id } }
+                autoRoute = prefs.getBoolean("autoRoute", saved == "auto") && !c.isFree(configuredProject)
                 if (projectId != "auto" && c.projects.none { it.id == projectId }) projectId = startProject
                 agent = c.models.firstOrNull {
                     it.model == prefs.getString("model", null) && it.provider == prefs.getString("provider", null)

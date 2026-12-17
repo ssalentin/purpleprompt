@@ -344,7 +344,27 @@ class MainActivity : Activity() {
     private fun defaultProject(c: Catalog) {
         val p = open("Standardprojekt")
         val box = p.column
-        box.add(label("Hier beginnen neue Gespräche, auch über die Seitentaste. Ein laufendes Gespräch behält sein Projekt.", 15, soft))
+        box.add(label("Hier starten neue Gespräche und Threads, auch über die Seitentaste. Ein laufendes Gespräch behält sein Projekt.", 15, soft))
+        if (c.projects.any { !it.free }) {
+            val toggle = android.widget.Switch(this).apply {
+                text = "Projektnamen erkennen"
+                setTextColor(light)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
+                switchPadding = dp(12)
+                minimumHeight = dp(50)
+                isChecked = Talk.autoRoute
+                setOnCheckedChangeListener { _, enabled ->
+                    val id = if (enabled && c.isFree(Talk.configuredProject)) Talk.autoDestination
+                        else Talk.preferredProject
+                    Talk.chooseDefault(id, automatic = enabled)
+                    defaultProject(c)
+                }
+            }
+            box.add(toggle, top = 10)
+            box.add(label(if (Talk.autoRoute)
+                "Ohne eindeutigen Namen gilt das letzte Projekt im Gespräch oder die Auswahl unten."
+                else "Für andere Projekte wechselst du oben in der App.", 13, soft))
+        }
         fun select(id: String?) {
             Talk.chooseDefault(id)
             settings()
@@ -352,8 +372,6 @@ class MainActivity : Activity() {
         box.add(row(R.drawable.refresh, "Servervorgabe", c.project(c.defaultProject), checked = Talk.preferredProject == null) {
             select(null)
         }, top = 14)
-        box.add(row(R.drawable.auto, "Automatisch", "Projektnamen erkennen, sonst " + c.project(c.defaultProject),
-            checked = Talk.preferredProject == "auto") { select("auto") })
         c.projects.sortedWith(compareBy<Project> { it.id != c.defaultProject }.thenBy { !it.free }.thenBy { it.title }).forEach { project ->
             box.add(row(if (project.free) R.drawable.wave else R.drawable.folder, displayProject(project.title),
                 if (project.free) "Freies Gespräch mit GPT-Live" else null,
@@ -489,7 +507,9 @@ class MainActivity : Activity() {
                 Talk.call?.boosted == true -> boost.title + " · Aktiv"
                 else -> boost.title + " · Handylautsprecher"
             }
-            box.add(row(R.drawable.folder, "Standardprojekt", c.project(Talk.startProject)) { defaultProject(c) })
+            val defaultName = c.project(Talk.configuredProject)
+            box.add(row(R.drawable.folder, "Standardprojekt",
+                if (Talk.autoRoute) "Automatisch · sonst " + defaultName else defaultName) { defaultProject(c) })
             box.add(row(R.drawable.speaker, "Audio-Boost", boostState) { audioBoost() })
             box.add(row(R.drawable.overlay, "Kompaktansicht",
                 if (overlayAllowed() && Talk.floating) "Über anderen Apps" else if (Talk.compact) "Beim Assistentenstart" else "Vollbild") { overlaySettings() })

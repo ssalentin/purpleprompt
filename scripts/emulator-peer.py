@@ -19,7 +19,7 @@ from aiortc.mediastreams import MediaStreamError
 from av import AudioFrame
 
 PAIR_CODE = "emu_only_1234567890"
-PROJECT_ID, PROJECT_TITLE = "proj-emu", "t3talk"
+PROJECT_ID, PROJECT_TITLE = "proj-emu", "Android Builds"
 MODEL_ID, MODEL_LABEL = "mock-model", "Mock Model"
 USER_ORDER, ANSWER_TEXT = "Prüfe meinen Android Build", "Emulatorantwort"
 LIVE_STATUSES = frozenset({"preparing", "queued", "starting", "running", "waiting"})
@@ -116,7 +116,9 @@ class EmulatorPeer:
 
     async def bootstrap(self, _: web.Request) -> web.Response:
         return jresp({
-            "projects": [{"id": PROJECT_ID, "title": PROJECT_TITLE}], "defaultProjectId": PROJECT_ID,
+            "projects": [{"id": "proj-server", "title": "Serverprojekt"},
+                         {"id": PROJECT_ID, "title": PROJECT_TITLE}],
+            "defaultProjectId": "proj-server",
             "models": [{"provider": "codex", "model": MODEL_ID, "label": MODEL_LABEL,
                         "options": [{"id": "effort", "values": ["medium", "high"], "default": "medium"}]}],
             "mode": "chatgpt", "voices": ["default"], "access": "full-access", "version": 1,
@@ -142,8 +144,9 @@ class EmulatorPeer:
             return jresp({"error": "invalid", "message": "Nachricht fehlt."}, 400)
         if isinstance(rid := data.get("requestId"), str) and rid in self.receipts:
             return jresp(self.receipts[rid])
-        raw_proj = str(data.get("projectId") or PROJECT_ID)
-        proj = PROJECT_ID if raw_proj in ("", "auto") else raw_proj
+        proj = str(data.get("projectId") or "proj-server")
+        if proj == "auto":
+            proj = str(data.get("fallbackProjectId") or "proj-server")
         tid = data["threadId"] if isinstance(data.get("threadId"), str) and data["threadId"] in self.threads else self._id("thread-emu")
         main = data.get("threadMode") == "project" and proj == PROJECT_ID and data.get("direct") is True
         if main:

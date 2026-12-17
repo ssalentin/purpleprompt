@@ -138,6 +138,13 @@ def exercise(apk):
     until("ready", lambda: locate("Bereit"))
     shot("ready")
     single_task()
+    # Select a different project from the server default through the actual settings UI.
+    # Only this project contributes to the peer's mainLaunches / mainResumes counters.
+    tap("Einstellungen")
+    tap("Standardprojekt")
+    tap("Android Builds")
+    tap("Schließen")
+    until("chosen project on home screen", lambda: locate("Android Builds"))
     tap("Gespräch starten")
     wait_state("started")
     wait_state("receivedAudio", 5)
@@ -209,6 +216,8 @@ def exercise(apk):
     shell("am", "start", "-W", "-n", ACTIVITY, "-a", "android.intent.action.MAIN",
           "-c", "android.intent.category.LAUNCHER")
     until("pairing survives signed reinstall", lambda: locate("Bereit"), 60)
+    until("default project survives reinstall", lambda: locate("Android Builds"))
+    until("main thread restored", lambda: locate("Hauptthread fortsetzen"))
     assert counters()["paired"] == 1, "Reinstall required a second pairing"
     single_task()
     until("assistant role kept after reinstall",

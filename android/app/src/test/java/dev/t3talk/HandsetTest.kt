@@ -269,6 +269,64 @@ class HandsetTest {
         assertFalse(a.getSharedPreferences("talk", 0).contains("defaultProject"))
     }
 
+    @Test fun automaticProjectAndChosenFallbackSurviveReloadWithoutRedirectingAnOngoingCall() {
+        val a = start()
+        val root = a.content()
+        withCatalog(api)
+        fun panel() = ShadowDialog.getLatestDialog().content()
+        root.elements().single { it.contentDescription == "Einstellungen" }.performClick()
+        panel().press("Standardprojekt")
+        // CompoundButton notifies OnCheckedChangeListener independently of OnClickListener.
+        panel().text("Projektnamen erkennen").performClick()
+        advance(40)
+        assertTrue(Talk.autoRoute)
+        panel().press("Webshop")
+        assertTrue(panel().hasText("Automatisch · sonst Webshop"))
+        assertEquals("auto", Talk.projectId)
+        assertEquals("shop", Talk.current.fallbackProjectId)
+        panel().press("Standardprojekt")
+        root.capture("automatic", ShadowDialog.getLatestDialog())
+        Talk.projectId = ""
+        Talk.refresh()
+        until { !Talk.loading }
+        assertTrue(Talk.autoRoute)
+        assertEquals("auto", Talk.projectId)
+        assertEquals("shop", Talk.current.fallbackProjectId)
+        Talk.call = DemoPeer().newCall(api)
+        Talk.chooseDefault("talk")
+        assertEquals("shop", Talk.current.fallbackProjectId)
+        Talk.call?.close()
+        Talk.call = null
+        Talk.returnToDefault()
+        assertEquals("talk", Talk.current.fallbackProjectId)
+        Talk.chooseDefault("free")
+        assertFalse(Talk.autoRoute)
+        assertTrue(Talk.free)
+        Talk.chooseProject("auto")
+        assertEquals("personal", Talk.fallbackProject)
+    }
+
+    @Test fun migratePinnedProjectAndHandleRemovedProjectOnLaunch() {
+        val a = start()
+        withCatalog(api)
+        val prefs = a.getSharedPreferences("talk", 0)
+        fun bootWithLegacyChoice(id: String) {
+            prefs.edit().clear().putString("project", id).apply()
+            Talk.projectId = ""
+            Talk.refresh()
+            until { !Talk.loading }
+        }
+        bootWithLegacyChoice("shop")
+        assertEquals("shop", Talk.projectId)
+        bootWithLegacyChoice("auto")
+        assertEquals("auto", Talk.projectId)
+        assertEquals("personal", Talk.fallbackProject)
+        bootWithLegacyChoice("deleted")
+        assertEquals("personal", Talk.projectId)
+        Talk.chooseDefault("talk")
+        assertFalse(prefs.contains("project"))
+    }
+
     @Test fun recordConversationDemo() {
         org.junit.Assume.assumeTrue(System.getenv("TALK_DEMO") == "1")
         val activity = start()

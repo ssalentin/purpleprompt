@@ -14,6 +14,7 @@ internal class LiveCall(
     directMode: Boolean? = null,
     private val speech: Speech = Talk.speech,
 ) : VoiceListener {
+    val initialFallback = Talk.autoDestination
     private val modeOverride = directMode
     val directMode get() = modeOverride ?: Talk.projectConversation
     private var initialDirect = false
