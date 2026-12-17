@@ -19,7 +19,7 @@ import java.util.UUID
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
-internal val main = Handler(Looper.getMainLooper())
+internal val main by lazy { Handler(Looper.getMainLooper()) }
 private val workers = Executors.newFixedThreadPool(6)
 // Waiting for completion must never occupy the workers for the next command or voice call.
 private val observers = Executors.newFixedThreadPool(8)
@@ -54,6 +54,7 @@ internal data class Project(val id: String, val title: String) {
 internal data class Agent(
     val provider: String, val model: String, val label: String,
     val levels: List<String> = emptyList(), val defaultLevel: String? = null, val effort: String? = null,
+    val effortId: String? = null,
 ) {
     val display get() = if (effort == null) label else "$label · $effort"
 }
@@ -71,7 +72,11 @@ internal data class Catalog(
         projects.firstOrNull { it.id == id }?.title?.let(::displayProject) ?: "Projekt wählen"
 
     fun isFree(id: String) = projects.any { it.id == id && it.free }
-    val source get() = if (mode == "chatgpt") "ChatGPT-Abo" else "OpenAI API"
+    val source get() = when (mode) {
+        "chatgpt" -> "ChatGPT-Abo"
+        "android" -> "Android"
+        else -> "OpenAI API"
+    }
 }
 
 internal fun displayProject(title: String) = when (title.lowercase()) {
@@ -164,7 +169,7 @@ internal interface TalkApi {
     fun revoke(): Unit
 }
 
-/** Android speaks only to the paired server over HTTPS. Audio goes over the separate RTC peer. */
+/** Optional paired voice service. WebRTC audio goes separately to GPT-Live. */
 internal class Gateway(internal val device: DeviceCredentials, private val cache: BootstrapCache? = null) : TalkApi {
     override val address get() = device.baseUrl
     private fun get(path: String, params: Map<String, String?> = emptyMap()) =

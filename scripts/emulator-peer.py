@@ -383,6 +383,8 @@ class EmulatorPeer:
             web.get("/v1/threads", self.threads_list), web.post("/v1/dispatch", self.dispatch),
             web.get("/v1/thread", self.thread_detail), web.get("/v1/messages", self.messages), web.post("/v1/interrupt", self.interrupt),
         ])
+        from emulator_mcp import mount
+        mount(app, self.counters)
         app.on_shutdown.append(self.shutdown)
         return app
 

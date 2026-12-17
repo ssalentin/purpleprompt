@@ -14,12 +14,32 @@ internal class LiveCall(
     private val ready: () -> Unit, private val end: (String?) -> Unit,
     directMode: Boolean? = null,
     private val speech: Speech = Talk.speech,
+    phoneFactory: ((PhoneEvents) -> PhoneEngine)? = null,
 ) : VoiceListener {
     val initialFallback = Talk.autoDestination
     private val modeOverride = directMode
     val directMode get() = modeOverride ?: Talk.projectConversation
     private var initialDirect = false
-    private val peer = peerFactory(this)
+    // Only the chosen speech path may claim the microphone. The Android mode uses
+    // the same T3 routing and job state but has no SDP, RTC peer or OpenAI account.
+    private val rtc = if (phoneFactory == null) peerFactory(this) else null
+    private val peer get() = checkNotNull(rtc)
+    private var phoneListening = false
+    private var phoneSpeaking = false
+    private var phoneSpeechId = 0
+    private val phone = phoneFactory?.invoke(object : PhoneEvents {
+        override fun ready() = phoneReady()
+        override fun input(text: String) = phoneInput(text)
+        override fun listening(active: Boolean) {
+            if (ended) return
+            phoneListening = active
+            if (active) signalListening()
+            Talk.notifyUi()
+        }
+        override fun speaking(active: Boolean) = phoneSpeaking(active)
+        override fun level(value: Float) = this@LiveCall.level(value)
+        override fun failure(message: String) = failed(message)
+    })
     private val join = CancellationSignal()
     private val expectedMode = Talk.catalog?.mode
     private var session = id()
@@ -69,21 +89,23 @@ internal class LiveCall(
             field = value
             applySpeakerBoost()
         }
-    val boosted get() = Talk.boost.gain(route) > 1.0
+    val boosted get() = rtc != null && Talk.boost.gain(route) > 1.0
     fun applySpeakerBoost() {
-        if (!ended) peer.gain(Talk.boost.gain(route))
+        if (!ended) rtc?.gain(Talk.boost.gain(route))
     }
     var hint = ""
         private set
     val busy get() = dispatching + watches.size
     val sending get() = dispatching > 0
     private val canRecord get() = !muted && !navigation && !disconnected && !finishing && !ended
-    val listening get() = canRecord && (callReady || localCapture)
+    val listening get() = canRecord && (if (phone == null) callReady || localCapture else phoneListening && !phoneSpeaking)
     val status get() = when {
         disconnected -> "Verbinde erneut"
         navigation -> "Ansage läuft"
         finishing -> "Bis bald"
         muted -> "Stummgeschaltet"
+        phoneSpeaking -> "T3 spricht"
+        phone != null && callReady && !listening -> "Mikrofon startet"
         !listening -> "Verbinde …"
         SystemClock.elapsedRealtime() < speakingUntil -> "T3 spricht"
         else -> "Ich höre zu"
@@ -92,9 +114,44 @@ internal class LiveCall(
     fun start() {
         if (ended || started) return
         started = true
+        if (phone != null) {
+            later(20000) { if (!callReady) failed("Die Android-Sprachdienste antworten nicht.") }
+            phone.start()
+            return
+        }
         later(34000) { if (!callReady) failed("GPT-Live antwortet nicht. Bitte das Netz prüfen.") }
         peer.connect()
         syncMic()
+    }
+
+    private fun phoneReady() {
+        if (ended || callReady) return
+        callReady = true
+        VoiceTiming.mark("ready")
+        began = SystemClock.elapsedRealtime()
+        val hello = speech.phoneGreeting()
+        if (!muted && !navigation && hello.isNotBlank()) phone?.speak(hello)
+        syncMic()
+        Talk.notifyUi()
+    }
+
+    private fun phoneInput(text: String) {
+        if (!canRecord || !callReady || text.isBlank()) return
+        VoiceTiming.mark("userEnd")
+        if (hangUp(text)) return sayGoodbye(text)
+        val selection = questionTarget ?: Talk.current
+        questionTarget = null
+        submit(text, selection.copy(autoSettle = Talk.autoSettle), direct = true)
+    }
+
+    private fun phoneSpeaking(active: Boolean) {
+        if (ended) return
+        phoneSpeaking = active
+        val current = ++phoneSpeechId
+        if (!active && finishing && !navigation) later(650) {
+            if (finishing && !navigation && !phoneSpeaking && current == phoneSpeechId) end(null)
+        }
+        Talk.notifyUi()
     }
 
     private fun later(ms: Long, action: () -> Unit) {
@@ -118,6 +175,10 @@ internal class LiveCall(
     }
 
     private fun syncMic() {
+        if (phone != null) {
+            phone.listen(callReady && canRecord)
+            return
+        }
         when {
             !canRecord -> {
                 localCapture = false
@@ -335,12 +396,21 @@ internal class LiveCall(
         if (lastSpeech > 0L && lastOutputText >= lastSpeech && now - lastOutputText < 2000L)
             drain.words(lastOutputText)
         farewell = drain
-        peer.microphone(false)
+        syncMic()
         pendingSpeech.clear()
         watches.values.forEach { it.cancel.cancel() }
         watches.clear()
         hint = ""
         Talk.notifyUi()
+        if (phone != null) {
+            phone.speak(speech.phoneGreeting(farewell = true))
+            fun checkFarewell() {
+                if (navigation || phoneSpeaking) later(1000, ::checkFarewell)
+                else end(null)
+            }
+            later(8500, ::checkFarewell)
+            return
+        }
         fun checkOutput() {
             when (drain.tick(SystemClock.elapsedRealtime(), navigation || disconnected)) {
                 Farewell.Action.FINISH -> { end(null); return }
@@ -355,7 +425,7 @@ internal class LiveCall(
     }
 
     private fun modeChanged() {
-        if (!callReady || ended || finishing || modeOverride != null) return
+        if (phone != null || !callReady || ended || finishing || modeOverride != null) return
         val info = if (directMode)
             "Projektwechsel. Übergib jede inhaltliche Frage und jeden Auftrag an T3. Für Antworten gilt nur der neue Projektverlauf. Warte auf die Ergebnisse."
         else "No Project. Wir sprechen frei über allgemeine Themen. Delegiere nur konkrete Aufträge, T3-Status und Fragen zu aktuellen oder persönlichen Daten."
@@ -447,7 +517,7 @@ internal class LiveCall(
                     VoiceTiming.mark("result")
                     val answer = job.text.ifBlank { job.state }
                     hint = if (job.waiting) "Rückfrage · " + job.project else job.state + " · " + job.project
-                    feedback(w.delegation, job.project + " · " + job.model + ". " + answer, true)
+                    feedback(w.delegation, if (phone != null) answer else job.project + " · " + job.model + ". " + answer, true)
                     Talk.refreshJobs()
                 } else {
                     val line = job.activity.lastOrNull()?.text
@@ -491,6 +561,10 @@ internal class LiveCall(
             if (speak) pendingSpeech.addLast(delegation to text)
             return
         }
+        if (phone != null) {
+            if (speak && text.isNotBlank()) phone.speak(text)
+            return
+        }
         wire?.feedback(delegation, text, speak)?.forEach(peer::send)
     }
     private fun flush() {
@@ -505,6 +579,12 @@ internal class LiveCall(
         if (ended || paused == navigation) return
         navigation = paused
         syncMic()
+        if (phone != null) {
+            phone.playout(!paused)
+            if (!paused) flush()
+            Talk.notifyUi()
+            return
+        }
         if (paused) {
             interruptedSpeech = SystemClock.elapsedRealtime() < speakingUntil
             peer.playout(false)
@@ -524,7 +604,7 @@ internal class LiveCall(
         if (ended || finishing) return
         muted = !muted
         syncMic()
-        if (callReady) wire?.mute(muted)?.let(peer::send)
+        if (rtc != null && callReady) wire?.mute(muted)?.let(peer::send)
         Talk.notifyUi()
     }
 
@@ -541,7 +621,8 @@ internal class LiveCall(
         finishedTurns.clear()
         delegatedTurns.clear()
         pendingSpeech.clear()
-        peer.shutdown(if (callReady) wire?.close() else null)
+        phone?.close()
+        rtc?.shutdown(if (callReady) wire?.close() else null)
     }
 
     private companion object {

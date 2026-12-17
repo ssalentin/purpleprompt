@@ -52,14 +52,15 @@ class DeviceStore internal constructor(
      * @throws IllegalStateException with a German message (and no secrets) if encryption or
      *   synchronous persistence fails; fails closed by wiping partial/stale state.
      */
-    fun save(baseUrl: String, token: String) {
+    fun save(baseUrl: String, token: String, direct: Boolean = false) {
         val canonicalUrl = ServerUrlValidator.canonicalize(baseUrl)
         validateToken(token)
+        require(!direct || canonicalUrl.endsWith("/mcp")) { "Ungültige MCP-Adresse." }
 
         synchronized(LOCK) {
             var plaintext: ByteArray? = null
             try {
-                val encodedPayload = encodePayload(canonicalUrl, token)
+                val encodedPayload = encodePayload(canonicalUrl, token, direct)
                 plaintext = encodedPayload
                 val blob = crypto.encrypt(encodedPayload, aad)
                 val envelope = encodeEnvelope(blob)
@@ -391,6 +392,8 @@ class DeviceStore internal constructor(
 
         private const val ENVELOPE_VERSION: Byte = 1
         private const val PAYLOAD_VERSION: Byte = 1
+        // Kept inside the authenticated payload. A gateway URL is free to end in /mcp.
+        private const val DIRECT_PAYLOAD: Byte = 2
 
         internal const val MAX_TOKEN_LENGTH = 4096
         private const val MAX_URL_BYTES = ServerUrlValidator.MAX_URL_LENGTH
@@ -438,7 +441,7 @@ class DeviceStore internal constructor(
             }
         }
 
-        private fun encodePayload(canonicalUrl: String, token: String): ByteArray {
+        private fun encodePayload(canonicalUrl: String, token: String, direct: Boolean): ByteArray {
             var urlBytes: ByteArray? = null
             var tokenBytes: ByteArray? = null
             try {
@@ -457,7 +460,7 @@ class DeviceStore internal constructor(
                 val totalSize = 1 + 4 + uBytes.size + 4 + tBytes.size
                 val out = ByteArray(totalSize)
                 val buffer = ByteBuffer.wrap(out)
-                buffer.put(PAYLOAD_VERSION)
+                buffer.put(if (direct) DIRECT_PAYLOAD else PAYLOAD_VERSION)
                 buffer.putInt(uBytes.size)
                 buffer.put(uBytes)
                 buffer.putInt(tBytes.size)
@@ -476,7 +479,7 @@ class DeviceStore internal constructor(
             }
             val buffer = ByteBuffer.wrap(plaintext)
             val version = buffer.get()
-            if (version != PAYLOAD_VERSION) {
+            if (version != PAYLOAD_VERSION && version != DIRECT_PAYLOAD) {
                 throw IllegalArgumentException("Nicht unterstützte Nutzdatenversion.")
             }
 
@@ -511,7 +514,8 @@ class DeviceStore internal constructor(
                 }
                 validateToken(decodedToken)
 
-                return DeviceCredentials(baseUrl = canonicalUrl, token = decodedToken)
+                require(version != DIRECT_PAYLOAD || canonicalUrl.endsWith("/mcp"))
+                return DeviceCredentials(canonicalUrl, decodedToken, direct = version == DIRECT_PAYLOAD)
             } finally {
                 urlBytes.fill(0)
                 tokenBytes?.fill(0)

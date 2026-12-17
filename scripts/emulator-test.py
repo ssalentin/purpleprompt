@@ -88,7 +88,9 @@ def wait_state(key, count=1, timeout=30, save=True):
 
 ALTERNATES = {"Bereit": "Ready", "Hauptthread fortsetzen": "Continue main thread", "1 fertig": "1 done",
               "Offene Threads": "Open threads", "Alle Projekte": "All projects",
-              "Zurück zu " + PROJECT: "Return to " + PROJECT}
+              "Zurück zu " + PROJECT: "Return to " + PROJECT,
+              "Mit T3 Code verbinden": "Connect to T3 Code", "MCP-Adresse einfügen": "Paste MCP URL",
+              "Im Browser anmelden": "Continue in browser"}
 
 
 def locate(label):
@@ -339,6 +341,44 @@ def exercise(apk):
     print("Android assistant, overlay and native WebRTC passed:", counters())
 
 
+def direct_voice(apk):
+    # The speech providers, fake browser, OAuth issuer and tool responses live outside
+    # T3 Talk. Exercise Android’s real recognition and synthesis IPC with two scripted turns.
+    probe = "dev.t3talk.probe"
+    assert "Success" in shell("pm", "clear", PACKAGE)
+    grant_permissions()
+    shell("pm", "grant", probe, "android.permission.RECORD_AUDIO")
+    shell("settings", "put", "secure", "voice_recognition_service", probe + "/.Recognition")
+    shell("settings", "put", "secure", "tts_default_synth", probe)
+    shell("am", "start", "-W", "-n", probe + "/.Setup", "-a", probe + ".COPY")
+    start_launcher()
+    tap("Mit T3 Code verbinden")
+    tap("MCP-Adresse einfügen")
+    tap("Im Browser anmelden")
+    wait_state("approved", timeout=50)
+    wait_state("directCatalog")
+    until("signed in directly with Android speech", lambda: locate("Telescopes"))
+    shot("direct")
+    before = counters()
+    tap("Gespräch starten")
+    wait_state("greeting")
+    wait_state("listening")
+    wait_state("spoken")
+    wait_state("listening", 2)
+    wait_state("farewell")
+    time.sleep(1.7)
+    until("native farewell closed call", lambda: locate("Gespräch starten"))
+    after = counters()
+    assert after["directWrites"] == 0 and after["directReads"] > before["directReads"]
+    assert after["started"] == before["started"] and after["directToken"] == 1
+    assert "Success" in adb("install", "-r", str(apk))
+    start_launcher()
+    wait_state("directCatalog", 2)
+    until("OAuth sign-in survives APK update", lambda: locate("Telescopes"))
+    assert counters()["directToken"] == 1
+    print("PASS direct MCP sign-in, speech services, thread count, goodbye and reinstall", flush=True)
+
+
 def package_version():
     dump = shell("dumpsys", "package", PACKAGE)
     name = re.search(r"versionName=([^\s]+)", dump)
@@ -520,6 +560,7 @@ if __name__ == "__main__":
         exercise(args.apk)
         if args.comparison is not None:
             compare_apks(args.comparison, args.apk)
+        direct_voice(args.apk)
     except Exception:
         if OUT.exists():
             shot("failure")

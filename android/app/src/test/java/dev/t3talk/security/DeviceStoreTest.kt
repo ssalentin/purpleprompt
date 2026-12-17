@@ -324,6 +324,18 @@ class DeviceStoreTest {
     }
 
     @Test
+    fun directAndPairedEndpointsAreDifferentEvenWithTheSameUrl() {
+        val store = TestHarness().store
+        val resource = "https://t3.example.org/mcp"
+        store.save(resource, "linked")
+        assertEquals(DeviceCredentials(resource, "linked"), store.load())
+        store.save(resource, "oauth", direct = true)
+        assertEquals(DeviceCredentials(resource, "oauth", true), store.load())
+        assertTrue(runCatching { store.save("https://t3.example.org", "invalid", direct = true) }.isFailure)
+        assertEquals("oauth", store.load()?.token)
+    }
+
+    @Test
     fun expiredCredentialCannotEraseNewLogin() {
         val store = TestHarness().store
         store.save("https://t3.example.org/mcp", "previous")

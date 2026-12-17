@@ -12,8 +12,8 @@ android {
         minSdk = 26
         targetSdk = 36
         buildConfigField("boolean", "TEST_TONE", "false")
-        versionCode = 4
-        versionName = "0.4.0"
+        versionCode = 5
+        versionName = "0.5.0"
         val gateway = providers.gradleProperty("talkServer").orNull.orEmpty().trimEnd('/')
         require(gateway.isEmpty() || Regex("https://[a-zA-Z0-9._:/-]+").matches(gateway))
         buildConfigField("String", "DEFAULT_SERVER", "\"$gateway\"")
@@ -51,12 +51,14 @@ dependencies {
 
 tasks.withType<Test>().configureEach {
     // Integration probes depend on real services. A cached JVM test report cannot certify a new call.
+    val direct = providers.environmentVariable("TALK_DIRECT_TEST").orNull == "1"
+    inputs.property("usesLocalT3", direct)
     val live = providers.environmentVariable("TALK_LIVE_TEST").orNull == "1"
     val video = providers.environmentVariable("TALK_DEMO").orNull == "1"
     inputs.property("usesLiveVoice", live)
     inputs.property("rendersDemo", video)
-    outputs.upToDateWhen { !live && !video }
-    outputs.doNotCacheIf("Explicit integration or media capture") { live || video }
+    outputs.upToDateWhen { !live && !video && !direct }
+    outputs.doNotCacheIf("Explicit integration or media capture") { live || video || direct }
     maxHeapSize = "1536m"
     systemProperty("robolectric.dependency.repo.url", "https://repo.maven.apache.org/maven2")
 }

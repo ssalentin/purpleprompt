@@ -23,6 +23,7 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
+import dev.t3talk.direct.T3Login
 import dev.t3talk.security.PairingData
 import dev.t3talk.security.PairingInput
 import java.util.Locale
@@ -194,7 +195,7 @@ class MainActivity : Activity() {
     private fun startConversation() {
         if (!Talk.paired) { connect(); return }
         if (Talk.catalog == null) { pendingStart = true; Talk.refresh(); return }
-        if (Talk.call != null || asking || !resumed) return
+        if (Talk.call != null || Talk.pairing || asking || !resumed) return
         if (Talk.starting) return
         val permissions = mutableListOf<String>()
         val firstAsk = !getSharedPreferences("onboarding", MODE_PRIVATE).getBoolean("asked", false)
@@ -250,24 +251,59 @@ class MainActivity : Activity() {
     }
 
     private fun connect() {
-        if (Talk.pairing || Talk.loading) return
-        val p = open("Server verbinden")
+        if (Talk.awaitingBrowser) { Talk.cancelLogin(); return }
+        if (Talk.pairing || Talk.loading || Talk.starting) return
+        if (Talk.call != null) {
+            toast(ui("Beende vor dem Wechsel das Gespräch.", "End this call before switching connections."))
+            return
+        }
+        val p = open(ui("Mit T3 Code verbinden", "Connect to T3 Code"))
         val box = p.column
-        if (BuildConfig.DEFAULT_SERVER.isNotBlank()) {
-            box.add(label("Öffne die private Einrichtungsseite mit aktivem Tailscale. Tippe auf „Kopplungslink erstellen“ und kehre hierher zurück.", 15, soft))
-            box.add(button("Einrichtungsseite öffnen", action = ::openSetup), top = 17)
-        }
-        if (BuildConfig.DEFAULT_SERVER.isBlank()) {
-            box.add(label("Öffne den Kopplungslink auf diesem Handy oder kopiere ihn aus dem Terminal deines Servers.", 15, soft))
-        }
+        box.add(label(ui("Kopiere deine MCP-Adresse aus T3 Code. Die Anmeldung öffnet sich im Browser.",
+            "Copy your MCP URL from T3 Code. You’ll approve access in your browser."), 16, light))
+        box.add(label("https://…/mcp", 15, lilac, true), top = 12)
         val error = box.add(label("", 14, pink), top = 8)
         error.visibility = View.GONE
-        box.add(button("Kopplungslink einfügen", BuildConfig.DEFAULT_SERVER.isBlank()) {
-            runCatching { PairingInput.parse(pastedText()) }.fold(::confirmPair) {
+        box.add(button(ui("MCP-Adresse einfügen", "Paste MCP URL")) {
+            runCatching { T3Login.canonical(pastedText()) }.fold(::confirmLogin) {
                 error.visibility = View.VISIBLE
-                error.setText(R.string.paste_complete_link)
+                error.text = ui("Kopiere die vollständige HTTPS-Adresse mit /mcp am Ende.",
+                    "Copy the full HTTPS URL ending in /mcp.")
             }
         }, top = 14)
+        box.add(label(ui("Android übernimmt Sprachein- und -ausgabe. Dafür brauchst du nur T3 Code.",
+            "Uses Android speech recognition and text-to-speech. All you need is T3 Code."), 14, soft), top = 12)
+        box.add(label(ui("Optional · GPT-Live", "Optional · GPT-Live"), 15, lilac, true), top = 28)
+        box.add(label(ui("Mit dem T3 Talk-Sprachdienst nutzt du dein ChatGPT-Abo oder die OpenAI API.",
+            "Pair a T3 Talk voice service to use a ChatGPT subscription or the OpenAI API."), 14, soft), top = 8)
+        if (BuildConfig.DEFAULT_SERVER.isNotBlank()) {
+            box.add(row(R.drawable.link, ui("Einrichtungsseite öffnen", "Open pairing page"),
+                ui("Im privaten Netz · Tailscale", "Private network · Tailscale"), action = ::openSetup), top = 8)
+        }
+        box.add(button(ui("Kopplungslink einfügen", "Paste pairing link"), false) {
+            runCatching { PairingInput.parse(pastedText()) }.fold(::confirmPair) {
+                error.visibility = View.VISIBLE
+                error.text = ui("Bitte kopiere den ganzen Kopplungslink.", "Copy the entire pairing link.")
+            }
+        }, top = 14)
+        p.show()
+    }
+
+    private fun confirmLogin(url: String) {
+        val p = open(ui("Bei T3 anmelden", "Sign in to T3"))
+        p.column.add(label(url, 18, lilac, true))
+        p.column.add(label(ui("Prüfe die Adresse und wähle in T3 die Rechte dieses Handys. Android kann Sprache je nach Anbieter online verarbeiten.",
+            "Check the address and choose this phone’s access in T3. Your Android speech provider may process audio online."), 15, soft), top = 16)
+        if (Talk.paired) p.column.add(label(ui("Nach erfolgreicher Anmeldung ersetzt diese Verbindung die bisherige auf diesem Gerät.",
+            "This replaces the current connection on this phone once sign-in succeeds."), 14, light), top = 16)
+        p.column.add(button(ui("Im Browser anmelden", "Continue in browser")) {
+            pendingStart = false
+            p.dismiss()
+            Talk.signIn(url) { endpoint ->
+                check(!isDestroyed && !isFinishing)
+                startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(endpoint)).addCategory(Intent.CATEGORY_BROWSABLE))
+            }
+        }, top = 20)
         p.show()
     }
 
@@ -283,6 +319,10 @@ class MainActivity : Activity() {
         }, top = 22)
         p.show()
     }
+
+    private fun freeDescription() = if (Talk.catalog?.mode == "android")
+        ui("Freies Gespräch · Kein Hauptthread", "Open conversation · No main thread")
+        else ui("Freies Gespräch mit GPT-Live", "Talk freely with GPT-Live")
 
     private fun projects() {
         val c = Talk.catalog ?: return connect()
@@ -307,7 +347,7 @@ class MainActivity : Activity() {
         c.projects.sortedWith(compareBy<Project> { it.id != Talk.fallbackProject }.thenBy { !it.free }.thenBy { it.title }).forEach { project ->
             val linked = c.mainThreads?.contains(project.id) == true
             val note = when {
-                project.free -> ui("Freies Gespräch mit GPT-Live", "Talk freely with GPT-Live")
+                project.free -> freeDescription()
                 linked -> ui("Hauptthread fortsetzen", "Continue main thread")
                 project.id == Talk.startProject -> "Standard"
                 else -> null
@@ -374,7 +414,7 @@ class MainActivity : Activity() {
         }, top = 14)
         c.projects.sortedWith(compareBy<Project> { it.id != c.defaultProject }.thenBy { !it.free }.thenBy { it.title }).forEach { project ->
             box.add(row(if (project.free) R.drawable.wave else R.drawable.folder, displayProject(project.title),
-                if (project.free) "Freies Gespräch mit GPT-Live" else null,
+                if (project.free) freeDescription() else null,
                 checked = project.id == Talk.preferredProject) { select(project.id) })
         }
         p.show()
@@ -500,7 +540,7 @@ class MainActivity : Activity() {
         val c = Talk.catalog
         if (c != null) {
             box.add(row(R.drawable.wave, "Stimme & Gespräch", listOfNotNull(Talk.speech.languageName,
-                Talk.voiceName, styles[Talk.speech.style]).joinToString(" · ")) { speech.show() })
+                Talk.voiceName, if (c.mode == "android") "Android" else styles[Talk.speech.style]).joinToString(" · ")) { speech.show() })
             val boost = Talk.boost
             val boostState = when {
                 boost == SpeakerBoost.OFF -> "Aus"
@@ -510,7 +550,7 @@ class MainActivity : Activity() {
             val defaultName = c.project(Talk.configuredProject)
             box.add(row(R.drawable.folder, "Standardprojekt",
                 if (Talk.autoRoute) "Automatisch · sonst " + defaultName else defaultName) { defaultProject(c) })
-            box.add(row(R.drawable.speaker, "Audio-Boost", boostState) { audioBoost() })
+            if (c.mode != "android") box.add(row(R.drawable.speaker, "Audio-Boost", boostState) { audioBoost() })
             box.add(row(R.drawable.overlay, "Kompaktansicht",
                 if (overlayAllowed() && Talk.floating) "Über anderen Apps" else if (Talk.compact) "Beim Assistentenstart" else "Vollbild") { overlaySettings() })
         }
@@ -557,12 +597,20 @@ class MainActivity : Activity() {
             box.add(row(R.drawable.settle, "Auto-Settle", settleModes[Talk.autoSettle]) { autoSettle() })
             box.add(row(R.drawable.key, "T3 Code", if (c.access == "full-access") "Full Access" else c.access))
         }
-        box.add(row(R.drawable.link, if (Talk.paired) "Server" else "Server verbinden", Talk.api?.address) { connect() })
+        if (Talk.call == null) box.add(row(R.drawable.link, when {
+            !Talk.paired -> ui("Mit T3 Code verbinden", "Connect to T3 Code")
+            c?.mode == "android" -> "T3 Code · MCP"
+            else -> ui("GPT-Live-Sprachdienst", "GPT-Live voice service")
+        }, Talk.api?.address) { connect() })
         if (Talk.paired) {
             box.add(row(R.drawable.refresh, "Verbindung aktualisieren") { p.dismiss(); Talk.refresh(fresh = true) })
             if (Talk.call == null) box.add(row(R.drawable.close, "Kopplung aufheben", color = pink) {
                 val q = open("Kopplung aufheben?")
-                q.column.add(label("Der Server widerruft den Zugang dieses Handys. Zum erneuten Verbinden brauchst du einen neuen Kopplungslink.", 15, soft))
+                q.column.add(label(if (c?.mode == "android")
+                    ui("Die Anmeldung auf diesem Gerät und die Zuordnung der Hauptthreads werden entfernt. Die Threads bleiben in T3.",
+                        "Removes the sign-in and main thread choices on this phone. Your threads stay in T3.")
+                    else ui("Der Server widerruft den Zugang dieses Handys. Zum erneuten Verbinden brauchst du einen neuen Kopplungslink.",
+                        "Revokes this phone’s access. To connect again, create a new pairing link."), 15, soft))
                 q.column.add(button("Kopplung aufheben") { q.dismiss(); Talk.disconnect() }, top = 20)
                 q.show()
             })
@@ -588,8 +636,8 @@ class MainActivity : Activity() {
         private val buttons = line()
         private val beginSetup = button("Handy koppeln") {
             when {
-                Talk.paired -> Talk.refresh()
-                BuildConfig.DEFAULT_SERVER.isNotBlank() -> openSetup()
+                Talk.awaitingBrowser -> Talk.cancelLogin()
+                Talk.paired -> Talk.refresh(fresh = true)
                 else -> connect()
             }
         }
@@ -695,6 +743,7 @@ class MainActivity : Activity() {
             val duration = String.format(Locale.ROOT, "%02d:%02d", seconds / 60, seconds % 60)
             val title = when {
                 call != null -> call.status
+                Talk.awaitingBrowser -> ui("Anmeldung läuft", "Signing in")
                 Talk.pairing -> "Kopple Gerät …"
                 Talk.loading && !connected -> "Verbinde …"
                 connected -> "Bereit"
@@ -704,6 +753,7 @@ class MainActivity : Activity() {
             val state = callLabel(title)
             if (status.text != state) status.text = state
             val subtitle = when {
+                Talk.awaitingBrowser -> ui("Im Browser bestätigen", "Approve in your browser")
                 call != null && call.began != 0L -> callLabel(when {
                     Talk.sideNext -> "Separater Auftrag"
                     Talk.target != null -> Talk.target?.project ?: "Ausgewählter Thread"
@@ -715,8 +765,9 @@ class MainActivity : Activity() {
                 }) + "  ·  $duration" +
                     if (call.boosted) "  ·  " + Talk.boost.title else ""
                 call?.buffered == true -> ui("GPT-Live wird verbunden …", "Connecting to GPT-Live…")
+                call != null && catalog?.mode == "android" -> ui("Android-Sprachdienste", "Android speech")
                 call != null -> "GPT-Live  ·  " + catalog?.source
-                connected && Talk.free -> ui("Freies Gespräch mit GPT-Live", "Talk freely with GPT-Live")
+                connected && Talk.free -> freeDescription()
                 connected && Talk.target != null -> Talk.target?.project.orEmpty() + "  ·  " + ui("Hier weitersprechen", "Continue in this thread")
                 connected && Talk.mainId != null -> ui("Hauptthread fortsetzen", "Continue main thread")
                 connected -> ui("Tippe auf das Mikrofon", "Tap the microphone")
@@ -753,8 +804,13 @@ class MainActivity : Activity() {
             threadsButton.visibility = projectButton.visibility
             listButton.visibility = projectButton.visibility
             buttons.visibility = projectButton.visibility
-            beginSetup.visibility = if (connected || waiting) View.GONE else View.VISIBLE
-            beginSetup.text = if (Talk.paired) getString(R.string.retry) else getString(R.string.pair_phone)
+            beginSetup.visibility = if (Talk.awaitingBrowser || !connected && !waiting) View.VISIBLE else View.GONE
+            if (Talk.awaitingBrowser) buttons.visibility = View.GONE
+            beginSetup.text = when {
+                Talk.awaitingBrowser -> ui("Anmeldung abbrechen", "Cancel sign-in")
+                Talk.paired -> ui("Erneut versuchen", "Try again")
+                else -> ui("Mit T3 Code verbinden", "Connect to T3 Code")
+            }
             setupError.text = Talk.error.orEmpty()
             setupError.visibility = if (!connected && !waiting && Talk.error != null) View.VISIBLE else View.GONE
             val dest = Talk.target

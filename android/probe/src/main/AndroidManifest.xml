@@ -1,4 +1,24 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
-    <application android:allowBackup="false" android:label="Talk CI probe" />
+    <!-- Disposable AVD only. This package is never included in the Talk APK. -->
+    <uses-permission android:name="android.permission.INTERNET"/>
+    <uses-permission android:name="android.permission.RECORD_AUDIO"/>
+    <application android:allowBackup="false" android:label="Talk CI probe" android:networkSecurityConfig="@xml/loopback">
+        <activity android:name=".Setup" android:exported="true" android:excludeFromRecents="true">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW"/>
+                <category android:name="android.intent.category.BROWSABLE"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <data android:scheme="http" android:host="127.0.0.1" android:port="19131" android:path="/oauth/mcp/authorize"/>
+            </intent-filter>
+        </activity>
+        <service android:name=".Recognition" android:permission="android.permission.BIND_SPEECH_RECOGNITION_SERVICE" android:exported="true">
+            <intent-filter><action android:name="android.speech.RecognitionService"/></intent-filter>
+            <meta-data android:name="android.speech" android:resource="@xml/recognition"/>
+        </service>
+        <service android:name=".Playback" android:exported="true">
+            <intent-filter><action android:name="android.intent.action.TTS_SERVICE"/></intent-filter>
+            <meta-data android:name="android.speech.tts" android:resource="@xml/tts"/>
+        </service>
+    </application>
     <instrumentation android:name=".WindowProbe" android:targetPackage="dev.t3talk.probe" />
 </manifest>

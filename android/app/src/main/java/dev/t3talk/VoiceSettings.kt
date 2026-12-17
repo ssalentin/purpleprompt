@@ -11,6 +11,7 @@ internal class VoiceSettings(private val host: MainActivity) {
 
     fun show(): Unit = with(host) {
         val catalog = Talk.catalog ?: return
+        if (catalog.mode == "android") return phoneSettings()
         val s = current
         val models = catalog.liveModels.associateWith(::liveName)
         val p = open("Stimme & Gespräch")
@@ -80,6 +81,33 @@ internal class VoiceSettings(private val host: MainActivity) {
                 }
             }
         }
+    }
+
+    private fun phoneSettings(): Unit = with(host) {
+        val s = current
+        val p = open(ui("Stimme & Gespräch", "Voice and conversation"))
+        val box = p.column
+        box.add(row(R.drawable.wave, ui("Android-Stimme", "Android voice"),
+            ui("Stimme und Sprachdaten auf dem Handy verwalten", "Manage voices and language data on this phone")) {
+            runCatching { startActivity(android.content.Intent("com.android.settings.TTS_SETTINGS")) }
+                .recoverCatching { startActivity(android.content.Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
+                .onFailure { toast(ui("Öffne die Android-Sprachausgabe in den Einstellungen.", "Open text-to-speech in Android settings.")) }
+        })
+        box.add(row(R.drawable.language, ui("Sprache", "Language"), s.languageName) {
+            select(ui("Sprache", "Language"), languages, s.language) { s.copy(language = it) }
+        })
+        box.add(row(R.drawable.chat, ui("Begrüßung", "Greeting"),
+            if (s.greeting == "personal") s.salutation else greetings[s.greeting]) { welcome() })
+        box.add(row(R.drawable.timer, ui("Tempo", "Speed"), speeds[s.pace]) {
+            select(ui("Tempo", "Speed"), speeds, s.pace) { s.copy(pace = it) }
+        })
+        box.add(row(R.drawable.speaker, ui("Stimmlage", "Pitch"), pitches[s.pitch]) {
+            select(ui("Stimmlage", "Pitch"), pitches, s.pitch) { s.copy(pitch = it) }
+        })
+        box.add(label(ui("Android hört nach jeder Antwort wieder zu. Je nach Sprachdienst kann die Erkennung online erfolgen. Änderungen gelten ab dem nächsten Gespräch.",
+            "Android listens again after each reply. Recognition may use your speech provider’s online service. Changes apply on your next call."), 14, soft), top = 14)
+        box.add(button(ui("Fertig", "Done")) { p.dismiss() }, top = 18)
+        p.show()
     }
 
     private fun select(title: String, options: Map<String, String>, selected: String,

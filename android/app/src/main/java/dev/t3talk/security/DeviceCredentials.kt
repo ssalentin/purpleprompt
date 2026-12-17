@@ -9,6 +9,7 @@ package dev.t3talk.security
 data class DeviceCredentials(
     val baseUrl: String,
     val token: String,
+    val direct: Boolean = false,
 ) {
     override fun toString(): String {
         val safeUrl = ServerUrlValidator.redactForDisplay(baseUrl)

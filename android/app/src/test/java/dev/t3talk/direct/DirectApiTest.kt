@@ -1,0 +1,231 @@
+package dev.t3talk.direct
+
+import android.os.CancellationSignal
+import dev.t3talk.*
+import dev.t3talk.security.DeviceCredentials
+import java.util.ArrayDeque
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.TimeUnit
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.Assert.*
+import org.junit.Test
+
+class DirectApiTest {
+    private val device = DeviceCredentials("https://t3.example/mcp", "secret-for-tests-1234", true)
+
+    private class State : DirectStore {
+        val fields = mutableMapOf<String, String>()
+        override fun read(name: String) = fields[name]
+        override fun write(name: String, data: String?) {
+            if (data == null) fields.remove(name) else fields[name] = data
+        }
+        override fun clear() { fields.clear() }
+    }
+
+    private val state = State()
+    private val scheduled = ArrayDeque<() -> Unit>()
+    private val calls = CopyOnWriteArrayList<Pair<String, JSONObject>>()
+    private val projects = mapOf("p" to "personal-assistant", "shop" to "Webshop", "free" to "No project")
+    private val jobs = mutableMapOf<String, JSONObject>()
+    private var questions = JSONArray()
+    private var writes = 0
+    private var now = 1_798_000_000_000L
+    private var revoked = false
+    private fun args(name: String) = calls.filter { it.first == name }.map { it.second }
+    private fun tick() = scheduled.removeFirst()()
+    private val mcp = object : DirectTransport {
+        override fun call(name: String, args: JSONObject, cancel: CancellationSignal?): JSONObject {
+            calls.add(name to JSONObject(args.toString()))
+            val thread = args.string("threadId")
+            return when (name) {
+                "t3_project_list" -> obj("projects" to JSONArray(projects.map { obj("id" to it.key, "title" to it.value) }))
+                "orchestrator_capabilities" -> JSONObject("""{"runtimeMode":"full-access","providers":[
+                    {"canRunChildTask":true,"providerInstanceId":"owner","models":[{"id":"model",
+                      "options":[{"id":"thought_level","values":["high","xhigh"],"default":"high"}]}]}]}""")
+                "t3_thread_launch" -> {
+                    val id = "voice-" + ++writes
+                    val item = obj("threadId" to id, "title" to args.getString("title"), "projectId" to args.getString("projectId"),
+                        "status" to "completed", "latestRunId" to "run-$id", "runCount" to 1)
+                    jobs[id] = item
+                    obj("threadId" to id, "runId" to item.getString("latestRunId"))
+                }
+                "t3_thread_send" -> {
+                    ++writes
+                    obj("runId" to "follow-" + writes, "delivery" to "started")
+                }
+                "t3_thread_list" -> obj("threads" to JSONArray(jobs.values.filter {
+                    !args.has("statuses") && (args.isNull("settled") || args.optBoolean("settled") == it.optBoolean("settled"))
+                }), "total" to jobs.size)
+                "t3_thread_read" -> {
+                    val item = jobs.getValue(checkNotNull(thread))
+                    val run = item.getString("latestRunId")
+                    obj("thread" to item, "recentRuns" to JSONArray().put(obj("runId" to run, "status" to "completed")),
+                        "items" to JSONArray()
+                            .put(obj("itemId" to "u", "runId" to run, "type" to "user_message", "text" to "Hallo"))
+                            .put(obj("itemId" to "h", "runId" to run, "type" to "command_execution", "text" to "private command"))
+                            .put(obj("itemId" to "a", "runId" to run, "type" to "assistant_message", "text" to "**Zwölf** Uhr.")))
+                }
+                "t3_pending_request" -> when (args.string("action")) {
+                    "list" -> obj("requestIds" to JSONArray().put("q"))
+                    "read" -> obj("questions" to questions, "requestId" to "q")
+                    "respond" -> obj("saved" to true)
+                    else -> error("invalid question operation")
+                }
+                "t3_thread_interrupt" -> obj("status" to "interrupt_requested")
+                "t3_thread_organize" -> {
+                    assertEquals("settle", args.string("action"))
+                    jobs.getValue(checkNotNull(thread)).put("settled", true)
+                    obj("status" to "ok")
+                }
+                else -> error("unexpected tool " + name)
+            }
+        }
+    }
+
+    private var scheduler = DirectSettler(state, mcp, T3Records(mcp), { now }) { _, task -> scheduled.add(task) }
+    private fun client() = DirectApi(device, state, mcp, { revoked = true }, settle = scheduler)
+    private var api = client()
+    private val home = Selection("p", null, autoSettle = "lookups", threadMode = "project")
+    private fun send(message: String, target: Selection = home, session: String = "current", key: String = id()) =
+        api.dispatch(session, key, target, message, "ignored context", true)
+    private fun restart() {
+        scheduler.stop()
+        scheduled.clear()
+        scheduler = DirectSettler(state, mcp, T3Records(mcp), { now }) { _, task -> scheduled.add(task) }
+        api = client()
+        api.catalog()
+    }
+
+    @Test fun directStatusAndFollowupsNeedNoThread() {
+        val c = api.catalog()
+        assertEquals("android", c.mode)
+        assertEquals("full-access", c.access)
+        assertEquals("p", c.defaultProject)
+        for (speech in listOf("Wie viele Threads laufen gerade in T3?", "Und welche laufen gerade?",
+            "Welche Projekte gibt es in T3?", "Welche Modelle gibt es in T3?")) {
+            val answer = send(speech)
+            assertFalse(speech, answer.watching)
+            assertEquals(speech, "mcp", answer.source)
+        }
+        assertEquals(0, writes)
+        assertTrue(state.fields.isEmpty())
+    }
+
+    @Test fun concurrentLaunchReplayAndSecondConversationRetainProjectAndModel() {
+        val agent = api.catalog().models.single().copy(effort = "xhigh")
+        val parallel = List(8) { CompletableFuture.supplyAsync { send("Prüfe das Repo.", home.copy(agent = agent), key = "receipt") } }
+        val receipts = parallel.map { it.get(4, TimeUnit.SECONDS) }
+        assertEquals(1, receipts.toSet().size)
+        val first = receipts.first()
+        assertTrue(first.main)
+        val launch = args("t3_thread_launch").single()
+        assertEquals("root", launch.getJSONObject("workspaceStrategy").getString("type"))
+        assertEquals("T3 Talk · Personal Assistant", launch.string("title"))
+        assertFalse(launch.getBoolean("generateTitle"))
+        assertEquals("Prüfe das Repo.", launch.string("message"))
+        assertEquals("full-access", launch.string("runtimeMode"))
+        assertEquals("xhigh", launch.getJSONObject("modelSelection").getJSONObject("options").getString("thought_level"))
+        assertTrue(scheduled.isEmpty())
+        restart()
+        assertEquals(first.id, api.catalog().mainThreads?.get("p"))
+        assertEquals(first.id, send("Und führe die Tests aus.", session = "next").id)
+        assertEquals("Und führe die Tests aus.", args("t3_thread_send").single().string("message"))
+        assertEquals(1, args("t3_thread_launch").size)
+        assertFalse(state.fields.toString().contains("Prüfe"))
+        assertFalse(state.fields.toString().contains("Tests"))
+    }
+
+    @Test fun automaticProjectSideTaskFreeCallAndManualSelectionAreDistinct() {
+        val fallback = home.copy(projectId = "auto", fallbackProjectId = "p")
+        val other = send("Prüfe den Webshop", fallback)
+        assertEquals("shop", other.projectId)
+        assertEquals(other.id, send("Mach dort weiter", fallback).id)
+        val original = send("Erzeuge einen Bericht.", fallback, "other")
+        assertEquals("p", original.projectId)
+        val side = send("Schau parallel nach, was heute im Kalender steht.", home)
+        assertNotEquals(original.id, side.id)
+        assertFalse(side.main)
+        assertTrue(args("t3_thread_launch").last().getBoolean("generateTitle"))
+        assertEquals(original.id, send("Weiter im Projekt").id)
+        val free = home.copy(projectId = "free")
+        val general = send("Erzähl mir eine kleine Geschichte.", free)
+        assertFalse(general.main)
+        assertFalse(args("t3_thread_launch").last().has("workspaceStrategy"))
+        assertEquals(general.id, send("Erzähle weiter.", free).id)
+        assertNotEquals(general.id, send("Erzähle weiter.", free, "new call").id)
+        assertFalse(api.catalog().mainThreads!!.containsKey("free"))
+        val selected = home.copy(threadId = side.id)
+        assertEquals(side.id, send("Wie viele Threads laufen in T3?", selected).id)
+        assertEquals("Wie viele Threads laufen in T3?", args("t3_thread_send").last().string("message"))
+        assertEquals(original.id, api.catalog().mainThreads?.get("p"))
+        assertThrows(Problem::class.java) { api.setMain("shop", original.id) }
+        api.setMain("p", side.id)
+        assertEquals(side.id, send("Ein neuer Tag").id)
+        api.setMain("p", null)
+        assertNotEquals(side.id, send("Anderes Thema").id)
+    }
+
+    @Test fun newLookupPersistsIdsAndIsVerifiedTwiceEvenAfterRestart() {
+        val lookup = send("Was steht heute im Kalender?", home.copy(threadMode = "side"))
+        assertTrue(lookup.autoSettle)
+        val pending = checkNotNull(state.fields["pending"])
+        assertFalse(pending.contains("Kalender"))
+        tick()
+        assertEquals(0, args("t3_thread_organize").size)
+        restart()
+        tick()
+        assertEquals(0, args("t3_thread_organize").size)
+        tick()
+        assertEquals(lookup.id, args("t3_thread_organize").single().string("threadId"))
+        assertTrue(scheduled.isEmpty())
+        assertNull(state.fields["pending"])
+        assertTrue(api.threads(settled = true).jobs.single().settled)
+        assertTrue(api.threads(settled = false).jobs.isEmpty())
+    }
+
+    @Test fun promptOrPinOrFollowupOrExpiryPreventsSettlement() {
+        val side = home.copy(threadMode = "side", autoSettle = "all")
+        val a = send("Seitenthread", side)
+        tick()
+        jobs.getValue(a.id!!).put("pinned", true)
+        tick()
+        val b = send("Ein weiterer", side)
+        send("Weiter", home.copy(threadId = b.id))
+        tick()
+        val d = send("Nächster Versuch", side)
+        jobs.getValue(d.id!!).put("pendingRequestCount", 1)
+        tick()
+        send("Vierter", side)
+        now += 86_400_001L
+        restart()
+        assertTrue(scheduled.isEmpty())
+        assertTrue(args("t3_thread_organize").isEmpty())
+    }
+
+    @Test fun markdownHistoryInterruptAndSpokenQuestionAnswersUseStandardTools() {
+        val first = send("Schau mal")
+        val thread = first.id!!
+        val result = api.detail(thread, full = true)
+        assertEquals("Zwölf Uhr.", result.text)
+        assertEquals("**Zwölf** Uhr.", result.answer)
+        assertEquals(listOf("Hallo", "**Zwölf** Uhr."), api.history(thread).messages.map { it.text })
+        api.interrupt(result)
+        assertTrue(args("t3_thread_interrupt").single().getBoolean("stop"))
+        jobs.getValue(thread).put("pendingRequestCount", 1)
+        questions = JSONArray("""[{"id":"size","question":"Wie groß?","allowCustomAnswer":false,
+          "options":[{"label":"Klein","value":"s"},{"label":"Groß","value":"l"}]},
+          {"id":"name","question":"Welcher Name?"}]""")
+        assertTrue(send("die zweite").text.contains("Welcher Name?"))
+        assertTrue(send("Lou").watching)
+        val reply = args("t3_pending_request").last().getJSONObject("answers")
+        assertEquals("l", reply.string("size"))
+        assertEquals("Lou", reply.string("name"))
+        assertTrue(args("t3_thread_send").isEmpty())
+        api.revoke()
+        assertTrue(revoked)
+        assertTrue(state.fields.isEmpty())
+        assertThrows(Problem::class.java) { send("Etwas") }
+    }
+}

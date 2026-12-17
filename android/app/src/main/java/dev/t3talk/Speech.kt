@@ -49,6 +49,26 @@ internal data class Speech(
 
     fun save(): String = forSession().put("greeting", greeting).put("salutation", salutation).toString()
 
+    fun phoneGreeting(farewell: Boolean = false): String {
+        if (!farewell && greeting == "off") return ""
+        if (!farewell && greeting == "personal" && salutation.isNotBlank()) return salutation
+        val pair = when (language.substringBefore('-')) {
+            "en" -> "Hi, how can I help?" to "Bye, talk to you soon!"
+            "fr" -> "Bonjour, je t’écoute." to "Au revoir, à bientôt !"
+            "es" -> "Hola, te escucho." to "¡Hasta pronto!"
+            "it" -> "Ciao, ti ascolto." to "Ciao, a presto!"
+            "nl" -> "Hallo, ik luister." to "Tot ziens!"
+            "pt" -> "Olá, estou ouvindo." to "Até logo!"
+            "pl" -> "Cześć, słucham." to "Do usłyszenia!"
+            "tr" -> "Merhaba, seni dinliyorum." to "Görüşürüz!"
+            "hi" -> "नमस्ते, बताइए।" to "फिर मिलेंगे!"
+            "ja" -> "こんにちは。どうぞ。" to "またね。"
+            "ko" -> "안녕하세요. 말씀하세요." to "또 만나요."
+            else -> "Hallo, ich höre zu." to "Tschüss, bis bald!"
+        }
+        return if (farewell) pair.second else pair.first
+    }
+
     fun welcome(): String? = when (greeting) {
         "off" -> null
         "personal" -> "Greet the caller now. Say just these words and then listen: " + JSONObject.quote(salutation)

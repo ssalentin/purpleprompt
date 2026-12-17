@@ -1,6 +1,10 @@
 package dev.t3talk
 
 import android.content.Context
+import dev.t3talk.direct.DirectApi
+import dev.t3talk.direct.EncryptedDirectStore
+import dev.t3talk.direct.T3Login
+import dev.t3talk.security.DeviceCredentials
 import dev.t3talk.security.BootstrapCache
 import dev.t3talk.security.DeviceStore
 import dev.t3talk.security.PairingData
@@ -16,6 +20,8 @@ internal object Talk {
     var blockedStart = false
     var loading = true
     var pairing = false
+    private var login: T3Login? = null
+    val awaitingBrowser get() = login != null
     var api: TalkApi? = null
     var catalog: Catalog? = null
     var call: LiveCall? = null
@@ -138,9 +144,9 @@ internal object Talk {
 
     /** Coalesce duplicate Android callbacks, but allow a new invocation as soon as the last call ends. */
     fun start(context: Context) {
-        if (call != null || starting) return
+        if (call != null || starting || pairing) return
         VoiceTiming.begin()
-        RtcPeer.warm(context, factory = true)
+        if (catalog?.mode != "android") RtcPeer.warm(context, factory = true)
         val ticket = Any()
         startTicket = ticket
         blockedStart = false
@@ -167,7 +173,8 @@ internal object Talk {
         val app = context.applicationContext
         if (application === app) return
         application = app
-        RtcPeer.warm(app, factory = true)
+        if (!app.getSharedPreferences("onboarding", Context.MODE_PRIVATE).getBoolean("androidVoice", false))
+            RtcPeer.warm(app, factory = true)
         loading = true
         store = DeviceStore(app)
         prefs = app.getSharedPreferences("talk", Context.MODE_PRIVATE)
@@ -177,8 +184,11 @@ internal object Talk {
         val token = ++epoch
         async({
             store.load()?.let { credentials ->
-                val client = Gateway(credentials, BootstrapCache(prefs, credentials))
-                client to client.cachedCatalog()
+                if (credentials.direct) directClient(credentials) to null
+                else {
+                    val client = Gateway(credentials, BootstrapCache(prefs, credentials))
+                    client to client.cachedCatalog()
+                }
             }
         }) { result ->
             if (token != epoch) return@async
@@ -186,6 +196,7 @@ internal object Talk {
             val restored = result.getOrNull()
             api = restored?.first
             restored?.second?.let(::useCatalog)
+            result.exceptionOrNull()?.let { error = it.display() }
             if (paired) refresh() else notifyUi()
         }
     }
@@ -196,8 +207,89 @@ internal object Talk {
         bars.toList().forEach { it.render() }
     }
 
+    private fun directClient(credentials: DeviceCredentials) = DirectApi(credentials,
+        EncryptedDirectStore(checkNotNull(application).getSharedPreferences("direct", Context.MODE_PRIVATE), credentials))
+
+    private fun markAndroidVoice(active: Boolean) {
+        application?.getSharedPreferences("onboarding", Context.MODE_PRIVATE)?.edit()
+            ?.putBoolean("androidVoice", active)?.apply()
+    }
+
+    /** The browser owns T3 approval. Only loopback code exchange runs here. An old pairing
+     * remains usable on browser cancellation, a rejected grant or failed discovery. */
+    fun signIn(url: String, browser: (String) -> Unit) {
+        if (pairing || loading || starting || call != null) return
+        val attempt = T3Login()
+        login = attempt
+        pairing = true
+        error = null
+        val token = ++epoch
+        refreshing = false
+        notifyUi()
+        fun fail(problem: Throwable) {
+            if (token != epoch) return
+            attempt.cancel()
+            login = null
+            pairing = false
+            error = problem.display()
+            notifyUi()
+        }
+        async({ attempt.begin(url) }) prepare@{ start ->
+            if (token != epoch) return@prepare
+            val endpoint = start.getOrElse { return@prepare fail(it) }
+            try { browser(endpoint) } catch (_: RuntimeException) {
+                return@prepare fail(Problem("browser", "Bitte installiere oder öffne einen Browser und versuche es erneut."))
+            }
+            // Do not retain the Activity while the browser is in front, or commit a late
+            // callback if the user has cancelled and begun a different sign-in.
+            async({
+                val credentials = attempt.finish()
+                val client = directClient(credentials)
+                try { client to client.catalog() }
+                catch (t: Exception) { runCatching { client.revoke() }; throw t }
+            }) approve@{ result ->
+                if (token != epoch) {
+                    result.getOrNull()?.first?.let { unused -> async({ unused.revoke() }) {} }
+                    return@approve
+                }
+                val (client, data) = result.getOrElse { return@approve fail(it) }
+                login = null
+                notifyUi()
+                async({
+                    try { store.save(client.address, client.device.token, direct = true) }
+                    catch (_: Exception) {
+                        runCatching { client.revoke() }
+                        throw Problem("keystore", "Android konnte die Verbindung nicht sicher speichern.")
+                    }
+                }) commit@{ persisted ->
+                    if (token != epoch) return@commit
+                    persisted.exceptionOrNull()?.let { return@commit fail(it) }
+                    val previous = api
+                    pairing = false
+                    resetCatalog()
+                    api = client
+                    markAndroidVoice(true)
+                    useCatalog(data)
+                    notifyUi()
+                    refreshJobs()
+                    if (previous is DirectApi && previous.device != client.device) async({ previous.revoke() }) {}
+                }
+            }
+        }
+    }
+
+    fun cancelLogin() {
+        val attempt = login ?: return
+        ++epoch
+        login = null
+        pairing = false
+        error = null
+        attempt.cancel()
+        notifyUi()
+    }
+
     fun pair(data: PairingData) {
-        if (pairing || call != null) return
+        if (pairing || call != null || starting) return
         pairing = true
         error = null
         val token = ++epoch
@@ -217,8 +309,11 @@ internal object Talk {
             pairing = false
             loading = false
             result.fold({ client ->
+                val previous = api
                 resetCatalog()
                 api = client
+                markAndroidVoice(false)
+                if (previous is DirectApi) async({ previous.revoke() }) {}
                 refresh()
             }, { error = it.display(); notifyUi() })
         }
@@ -226,7 +321,7 @@ internal object Talk {
 
     fun disconnect() {
         val client = api ?: return
-        if (call != null) return
+        if (call != null || starting || pairing || loading) return
         loading = true
         val token = ++epoch
         notifyUi()
@@ -239,6 +334,7 @@ internal object Talk {
             result.fold({
                 api = null
                 resetCatalog()
+                markAndroidVoice(false)
                 error = null
             }, { error = it.display() })
             notifyUi()
@@ -311,7 +407,11 @@ internal object Talk {
                 if (it is Problem && it.code == "unpaired") {
                     api = null
                     resetCatalog()
+                    markAndroidVoice(false)
                     if (client is Gateway) async({ store.clearIf(client.device) }) {}
+                    if (client is DirectApi) async({
+                        try { client.forget() } finally { store.clearIf(client.device) }
+                    }) {}
                 }
                 error = it.display()
             })
