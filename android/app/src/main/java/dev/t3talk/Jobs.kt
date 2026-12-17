@@ -42,14 +42,17 @@ internal class Jobs(private val host: MainActivity) {
             p.dismiss()
             if (Talk.call == null) nextCall() else toast("Der nächste Auftrag bekommt einen eigenen Thread.")
         }, top = 14)
-        val results = box.add(line(false))
         var page = 0
         var fetching = false
         var change = 0
         var revision = -1
         var showSettled = false
+        val filter = box.add(button("Abgelegte anzeigen", false) {}, top = 8)
+        val results = box.add(line(false))
         fun load(cursor: Int = 0) {
             val current = ++change
+            filter.visibility = if (here) View.GONE else View.VISIBLE
+            val showArchive = showSettled
             if (here && conversation != null) {
                 fetching = false
                 page = 0
@@ -70,40 +73,29 @@ internal class Jobs(private val host: MainActivity) {
             fetching = true
             val old = results.childCount
             if (old == 0) results.add(label("Lade T3 …", 15, soft), top = 16)
-            async({ api.threads(cursor = cursor) }) { res ->
+            async({ api.threads(cursor = cursor, settled = showArchive) }) { res ->
                 if (!p.isShowing || current != change) return@async
                 fetching = false
                 res.fold({ data ->
                     if (cursor == 0) results.removeAllViews() else if (old > 0) results.removeViewAt(old - 1)
                     page = cursor
-                    if (cursor == 0) {
+                    if (cursor == 0 && !showArchive) {
                         Talk.activeCount = data.active
                         Talk.jobs = data.jobs
                         Talk.notifyUi()
                     }
-                    val settled = data.jobs.filter { it.settled && !it.live }
-                    val currentJobs = data.jobs.filter { !it.settled || it.live }
-                    val roots = currentJobs.filter { it.parent == null }
-                    val live = roots.filter { it.live }
-                    val rest = roots.filterNot { it.live }
-                    section(results, "In Arbeit", live.filter { it.phase == JobPhase.RUNNING })
-                    section(results, "Wartet", live.filter { it.phase == JobPhase.WAITING })
-                    section(results, "Unteragenten", currentJobs.filter { it.parent != null })
-                    if (rest.isNotEmpty()) section(results, "Zuletzt", rest)
-                    if (settled.isNotEmpty()) {
-                        val group = results.add(line(false))
-                        val toggle = group.add(button("", false) {}, top = 14)
-                        val rows = group.add(line(false))
-                        fun update() {
-                            toggle.text = if (showSettled) "Abgelegte ausblenden" else
-                                "Abgelegte anzeigen (" + settled.size + ")"
-                            if (showSettled && rows.childCount == 0) section(rows, "Abgelegt", settled)
-                            rows.visibility = if (showSettled) View.VISIBLE else View.GONE
-                        }
-                        toggle.setOnClickListener { showSettled = !showSettled; update() }
-                        update()
+                    val items = data.jobs.filter { (it.settled && !it.live) == showArchive }
+                    if (showArchive) {
+                        section(results, "Abgelegt", items)
+                    } else {
+                        val roots = items.filter { it.parent == null }
+                        section(results, "In Arbeit", roots.filter { it.phase == JobPhase.RUNNING })
+                        section(results, "Wartet", roots.filter { it.phase == JobPhase.WAITING })
+                        section(results, "Unteragenten", items.filter { it.parent != null })
+                        section(results, "Zuletzt", roots.filterNot { it.live })
                     }
-                    if (data.jobs.isEmpty()) results.add(label("Keine passenden Aufträge.", 15, soft), top = 22)
+                    if (cursor == 0 && items.isEmpty() && data.next == null)
+                        results.add(label(if (showArchive) "Keine abgelegten Aufträge." else "Keine passenden Aufträge.", 15, soft), top = 22)
                     data.next?.let { next ->
                         results.add(button("Weitere laden", false) { if (!fetching) load(next) }, top = 12)
                     }
@@ -112,6 +104,12 @@ internal class Jobs(private val host: MainActivity) {
                     results.add(row(R.drawable.refresh, "Erneut versuchen", it.display()) { load() })
                 })
             }
+        }
+        filter.setOnClickListener {
+            showSettled = !showSettled
+            filter.text = if (showSettled) "Aktuelle anzeigen" else "Abgelegte anzeigen"
+            results.removeAllViews()
+            load()
         }
         local.setOnClickListener { if (!here) { here = true; scope(); load() } }
         global.setOnClickListener { if (here) { here = false; scope(); results.removeAllViews(); load() } }
@@ -230,14 +228,20 @@ internal class Jobs(private val host: MainActivity) {
         if (items.isEmpty()) return@with
         body.add(label(title, 14, lilac, true), top = 22)
         items.forEach { j ->
+            val work = WorkStatus.of(j, Talk.catalog)
             val info = listOf(if (Talk.catalog?.mainThreads?.get(j.projectId) == j.id) "Hauptthread" else "",
-                j.project, j.model, j.state, clock(j.updatedAt), if (j.children > 0) "+" + j.children else "")
+                j.project, work.actor, if (j.live) "" else j.state, clock(j.updatedAt), if (j.children > 0) "+" + j.children else "")
                 .filter { it.isNotBlank() }.joinToString(" · ")
-            val entry = row(if (j.live) R.drawable.wave else R.drawable.thread, j.title, info) { detail(j, byRun) }
+            val entry = row(work.tone.icon, if (byRun) work.title else j.title, info) { detail(j, byRun) }
+            (entry.getChildAt(0) as android.widget.ImageView).setColorFilter(work.tone.color)
             val col = entry.getChildAt(1) as LinearLayout
-            (col.getChildAt(0) as TextView).apply {
-                maxLines = 2
-                ellipsize = android.text.TextUtils.TruncateAt.END
+            if (j.live) {
+                col.add(label(work.action, 15, work.tone.color, true), top = 7)
+                work.note?.let { note ->
+                    val extra = note.removePrefix(work.action + ".").trim()
+                    if (extra.isNotEmpty() && extra != work.action)
+                        col.add(MarkdownView(host, true).apply { show(Markdown.read(extra)) }, top = 5)
+                }
             }
             body.add(entry)
         }
@@ -293,7 +297,8 @@ internal class Jobs(private val host: MainActivity) {
                     retry.removeAllViews()
                     result.fold({ (j, markdown, activity) ->
                         heading.text = j.title
-                        state.text = listOf(j.project, j.model, j.state, clock(j.updatedAt)).filter { it.isNotBlank() }.joinToString(" · ")
+                        val work = WorkStatus.of(j, Talk.catalog)
+                        state.text = listOf(j.project, work.actor, work.action, clock(j.updatedAt)).filter { it.isNotBlank() }.joinToString(" · ")
                         tabs.visibility = if (j.history) View.VISIBLE else View.GONE
                         answer.show(markdown, j.answerId.takeUnless { j.waiting }, j.answerNext.takeUnless { j.waiting })
                         actions.removeAllViews()

@@ -76,6 +76,7 @@ internal class LiveCall(
     var hint = ""
         private set
     val busy get() = dispatching + watches.size
+    val sending get() = dispatching > 0
     private val canRecord get() = !muted && !navigation && !disconnected && !finishing && !ended
     val listening get() = canRecord && (callReady || localCapture)
     val status get() = when {
@@ -393,10 +394,10 @@ internal class LiveCall(
             dispatching--
             result.fold({
                 if (it.main && it.projectId != null && it.id != null) Talk.rememberMain(it.projectId, it.id)
-                hint = it.text.take(120)
+                hint = if (it.watching) "" else it.text
                 feedback(delegation, it.text, !it.watching)
                 if (it.watching && it.id != null) {
-                    val run = jobs.accepted(it, message, target)
+                    val run = jobs.accepted(it, it.title ?: "Sprachauftrag", target)
                     val watch = Watch(run, delegation, conversation)
                     watches[run] = watch
                     poll(watch)
@@ -412,6 +413,7 @@ internal class LiveCall(
 
     private class Watch(var key: ConversationJobs.Key, val delegation: String?, val conversation: String) {
         var count = 0
+        var revision: String? = null
         var lastUpdate = ""
         var failureCount = 0
         val cancel = CancellationSignal()
@@ -420,8 +422,12 @@ internal class LiveCall(
     private fun poll(w: Watch) {
         if (watches[w.key] !== w) return
         val start = SystemClock.elapsedRealtime()
-        val waitMs = if (w.count < 8) 2400 else 4800
-        observe({ api.watch(w.key.thread, w.key.run, waitMs, w.cancel) }) { result ->
+        val waitMs = when {
+            w.count == 0 -> 0 // The first step belongs on screen before the job finishes.
+            w.count < 18 -> 1200
+            else -> 2600
+        }
+        observe({ api.watch(w.key.thread, w.key.run, waitMs, w.cancel, w.revision) }) { result ->
             if (ended || watches[w.key] !== w) return@observe
             result.fold({ job ->
                 val key = jobs.observed(w.key, job)
@@ -431,6 +437,7 @@ internal class LiveCall(
                     if (watches.containsKey(key)) return@observe
                     watches[key] = w
                 }
+                w.revision = job.revision
                 w.count++
                 w.failureCount = 0
                 if (!job.live || job.waiting) {
@@ -446,13 +453,17 @@ internal class LiveCall(
                     val line = job.activity.lastOrNull()?.text
                     if (!line.isNullOrBlank() && line != w.lastUpdate) {
                         w.lastUpdate = line
-                        hint = job.model + " · " + line.take(90)
+                        hint = WorkStatus.of(job, Talk.catalog).action
                         if (w.count % 3 == 1) feedback(w.delegation, "Zwischenstand, Auftrag läuft: $line", false)
                     }
                     // Older gateways ignore waitMs. Pace those reads without adding a sleep
                     // after an actual long poll, and keep each run strictly single-flight.
                     val elapsed = SystemClock.elapsedRealtime() - start
-                    val pace = if (w.count < 15) 700L else 1850L
+                    val pace = when {
+                        w.count == 1 -> 0L
+                        w.count < 18 -> 700L
+                        else -> 1850L
+                    }
                     later((pace - elapsed).coerceAtLeast(0L)) { poll(w) }
                 }
             }, {

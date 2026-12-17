@@ -18,9 +18,11 @@ internal class ConversationJobs {
         }
         val project = result.projectId ?: target.projectId
         val old = byRun[key]
-        val job = Job(thread, result.title ?: title.take(160), "starting", project, Talk.catalog?.project(project) ?: project,
-            target.agent?.display.orEmpty(), result.runId, "", result.text, "", false, emptyList(), null, 0, null)
-        byRun[key] = old?.copy(status = "running", waiting = false, blocked = false) ?: job
+        val job = Job(thread, result.title ?: title.takeIf { it.isNotBlank() && it.length <= 60 } ?: "Sprachauftrag", "starting", project, Talk.catalog?.project(project) ?: project,
+            target.agent?.display.orEmpty(), result.runId, "", result.text, "", false, emptyList(), null, 0, null,
+            subject = result.subject)
+        byRun[key] = old?.copy(status = "running", waiting = false, blocked = false,
+            subject = result.subject ?: old.subject) ?: job
         revision++
         return key
     }
@@ -31,8 +33,9 @@ internal class ConversationJobs {
         if (key.thread != job.id || key.run != null && job.runId != null && key.run != job.runId) return key
         val actual = if (key.run == null && job.runId != null) Key(key.thread, job.runId) else key
         if (actual != key) byRun.remove(key)
-        if (old != job || actual != key) {
-            byRun[actual] = job
+        val entry = if (old.subject != null && job.subject == null) job.copy(subject = old.subject) else job
+        if (old != entry || actual != key) {
+            byRun[actual] = entry
             revision++
         }
         return actual

@@ -81,7 +81,7 @@ internal fun displayProject(title: String) = when (title.lowercase()) {
     else -> title.replaceFirstChar { it.uppercase() }
 }
 internal data class ActivityLine(val text: String, val time: String, val kind: String,
-    val id: String? = null, val next: Int? = null)
+    val id: String? = null, val next: Int? = null, val status: String = "")
 internal data class Message(val id: String, val text: String, val user: Boolean, val time: String, val next: Int?)
 internal data class Dialogue(val messages: List<Message>, val earlier: Int? = null)
 internal enum class JobPhase { RUNNING, WAITING, FINISHED, STOPPED, FAILED, UNKNOWN }
@@ -92,7 +92,7 @@ internal data class Job(
     val text: String, val answer: String, val waiting: Boolean, val activity: List<ActivityLine>,
     val link: String?, val children: Int, val parent: String?, val settled: Boolean = false,
     val blocked: Boolean = false, val history: Boolean = false, val question: String? = null,
-    val answerId: String? = null, val answerNext: Int? = null,
+    val answerId: String? = null, val answerNext: Int? = null, val subject: String? = null, val revision: String? = null,
 ) {
     // All views and counters use the same mutually exclusive category for a run.
     val phase get() = when {
@@ -122,7 +122,7 @@ internal data class Job(
 internal data class JobPage(val jobs: List<Job>, val next: Int?, val active: Int)
 internal data class Dispatch(val id: String?, val runId: String?, val text: String, val watching: Boolean,
     val projectId: String? = null, val autoSettle: Boolean = false, val source: String? = null, val main: Boolean = false,
-    val title: String? = null)
+    val title: String? = null, val subject: String? = null)
 internal data class Answer(val sdp: String, val subscription: Boolean) {
     override fun toString() = "Answer(subscription=$subscription)"
 }
@@ -139,9 +139,9 @@ private fun job(r: JSONObject) = Job(
     r.getString("id"), r.getString("title"), r.getString("status"), r.getString("projectId"),
     displayProject(r.optString("project", "T3")), r.str("model") ?: "", r.str("runId"), r.str("updatedAt").orEmpty(),
     r.str("text").orEmpty(), r.str("answer").orEmpty(), r.optBoolean("waiting"),
-    r.optJSONArray("activity").items { ActivityLine(it.getString("text"), it.optString("time"), it.optString("kind"), it.str("id"), it.cursor("next")) },
+    r.optJSONArray("activity").items { ActivityLine(it.getString("text"), it.optString("time"), it.optString("kind"), it.str("id"), it.cursor("next"), it.str("status").orEmpty()) },
     r.str("link"), r.optInt("children"), r.str("parent"), r.optBoolean("settled"), r.optBoolean("blocked"),
-    r.optBoolean("history"), r.str("question"), r.str("answerId"), r.cursor("answerNext"),
+    r.optBoolean("history"), r.str("question"), r.str("answerId"), r.cursor("answerNext"), revision = r.str("revision"),
 )
 
 internal interface TalkApi {
@@ -152,11 +152,11 @@ internal interface TalkApi {
     fun connect(sdp: String, voice: String, direct: Boolean, speech: Speech, cancel: CancellationSignal, expectedMode: String?): Answer =
         createSession(sdp, voice, direct, speech)
     fun voices(language: String, apply: String? = null): VoiceList
-    fun threads(query: String = "", project: String? = null, cursor: Int = 0): JobPage
+    fun threads(query: String = "", project: String? = null, cursor: Int = 0, settled: Boolean? = null): JobPage
     fun detail(thread: String, run: String? = null, full: Boolean = false): Job
     fun history(thread: String, before: Int? = null, item: String? = null, offset: Int? = null): Dialogue =
         Dialogue(emptyList())
-    fun watch(thread: String, run: String?, waitMs: Int, cancel: CancellationSignal): Job =
+    fun watch(thread: String, run: String?, waitMs: Int, cancel: CancellationSignal, known: String? = null): Job =
         detail(thread, run)
     fun dispatch(session: String, key: String, target: Selection, message: String, context: String, direct: Boolean = false): Dispatch
     fun setMain(projectId: String, threadId: String?)
@@ -165,7 +165,7 @@ internal interface TalkApi {
 }
 
 /** Android speaks only to the paired server over HTTPS. Audio goes over the separate RTC peer. */
-internal class Gateway(private val device: DeviceCredentials, private val cache: BootstrapCache? = null) : TalkApi {
+internal class Gateway(internal val device: DeviceCredentials, private val cache: BootstrapCache? = null) : TalkApi {
     override val address get() = device.baseUrl
     private fun get(path: String, params: Map<String, String?> = emptyMap()) =
         request(address, path, device.token, params = params)
@@ -224,8 +224,9 @@ internal class Gateway(private val device: DeviceCredentials, private val cache:
         return Answer(r.getString("sdp"), r.getString("mode") == "chatgpt")
     }
 
-    override fun threads(query: String, project: String?, cursor: Int): JobPage {
-        val r = get("threads", mapOf("q" to query, "project" to project, "cursor" to cursor.toString()))
+    override fun threads(query: String, project: String?, cursor: Int, settled: Boolean?): JobPage {
+        val r = get("threads", mapOf("q" to query, "project" to project, "cursor" to cursor.toString(),
+            "settled" to settled?.let { if (it) "1" else "0" }))
         return JobPage(r.getJSONArray("threads").items(::job),
             if (r.isNull("nextCursor")) null else r.optInt("nextCursor"), r.optInt("activeCount"))
     }
@@ -241,9 +242,9 @@ internal class Gateway(private val device: DeviceCredentials, private val cache:
         }, page.cursor("earlier"))
     }
 
-    override fun watch(thread: String, run: String?, waitMs: Int, cancel: CancellationSignal): Job =
+    override fun watch(thread: String, run: String?, waitMs: Int, cancel: CancellationSignal, known: String?): Job =
         job(request(address, "thread", device.token, params = mapOf(
-            "id" to thread, "run" to run, "waitMs" to waitMs.toString(),
+            "id" to thread, "run" to run, "waitMs" to waitMs.toString(), "known" to known,
         ), cancel = cancel))
 
     override fun dispatch(session: String, key: String, target: Selection, message: String, context: String, direct: Boolean): Dispatch {
@@ -254,7 +255,7 @@ internal class Gateway(private val device: DeviceCredentials, private val cache:
             .put("effort", target.agent?.effort).put("direct", direct).put("autoSettle", target.autoSettle)
         val r = request(address, "dispatch", device.token, payload)
         return Dispatch(r.str("threadId"), r.str("runId"), r.getString("text"), r.getBoolean("watching"),
-            r.str("projectId"), r.optBoolean("autoSettle"), r.str("source"), r.optBoolean("main"), r.str("title"))
+            r.str("projectId"), r.optBoolean("autoSettle"), r.str("source"), r.optBoolean("main"), r.str("title"), r.str("subject"))
     }
 
     override fun setMain(projectId: String, threadId: String?) {

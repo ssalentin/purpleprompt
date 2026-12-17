@@ -578,15 +578,12 @@ class MainActivity : Activity() {
         private val projectIcon = image(R.drawable.person)
         private val status = label("", 29, light, true).single()
         private val sub = label("", 15, soft).single()
-        private val jobs = label("", 15, light).single()
-        private val activity = label("", 13, soft).single()
-        private val dot = View(this@MainActivity)
         private val power: ImageView
         private val left: ImageView
         private val right: ImageView
         private val shrink = circle(R.drawable.minimize, "Kompakt anzeigen", 23, 48, lilac, Color.TRANSPARENT, ::minimize)
         private val projectButton = line()
-        private val listButton = line()
+        private val listButton = WorkPanel(this@MainActivity) { feed.listJobs() }
         private val buttons = line()
         private val beginSetup = button("Handy koppeln") {
             when {
@@ -648,22 +645,6 @@ class MainActivity : Activity() {
             sub.gravity = Gravity.CENTER
             lower.add(sub, WIDE, WRAP, top = 5)
             if (!horizontal) lower.gap(if (compact) 14 else 32)
-            listButton.apply {
-                pad(16, 10)
-                minimumHeight = dp(if (compact) 50 else 60)
-                background = press(0x0bffffff, 17, 0x17ffffff)
-                isFocusable = true
-                setOnClickListener { when {
-                    Talk.catalog != null -> feed.listJobs()
-                    Talk.paired -> Talk.refresh()
-                    else -> connect()
-                } }
-            }
-            listButton.add(dot, 8, 8, end = 12)
-            val column = listButton.add(line(false), 0, WRAP, 1f)
-            column.add(jobs)
-            column.add(activity, top = 3)
-            listButton.add(image(R.drawable.log), 22, 22, start = 8)
             lower.add(listButton, top = if (horizontal) 14 else 0)
             lower.add(buttons, WIDE, WRAP, top = if (compact) 14 else 24)
             setupError.gravity = Gravity.CENTER
@@ -796,27 +777,7 @@ class MainActivity : Activity() {
                 "Audioausgabe · " + call.route + (if (call.boosted) " · " + Talk.boost.title else "")
             right.setColorFilter(if (call?.boosted == true) lilac else light)
             renderStatus()
-            val session = Talk.conversation
-            val note = call?.hint?.takeIf { it.isNotBlank() } ?: Talk.error
-            val scope = if (call != null) "Dieses Gespräch" else "Letztes Gespräch"
-            jobs.text = when {
-                !connected && Talk.paired -> "Server erneut verbinden"
-                !connected -> "Handy koppeln"
-                session != null -> session.summary
-                else -> "Aufträge und Verlauf"
-            }
-            activity.text = when {
-                session != null && !note.isNullOrBlank() -> "$scope · $note"
-                session != null -> scope
-                else -> note.orEmpty()
-            }
-            activity.setTextColor(if (Talk.error != null) pink else soft)
-            activity.visibility = if (activity.text.isNullOrBlank()) View.GONE else View.VISIBLE
-            dot.background = rounded(when {
-                Talk.error != null -> pink
-                connected -> green
-                else -> lilac
-            })
+            listButton.render(call, Talk.conversation, Talk.error)
             if (connected && Talk.error != null && Talk.error != lastError && resumed) toast(Talk.error!!)
             lastError = Talk.error
         }

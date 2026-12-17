@@ -323,7 +323,19 @@ class DeviceStoreTest {
         }
     }
 
-    private class JcaAesGcmSecretBox : DeviceStore.SecretBox {
+    @Test
+    fun expiredCredentialCannotEraseNewLogin() {
+        val store = TestHarness().store
+        store.save("https://t3.example.org/mcp", "previous")
+        val previous = requireNotNull(store.load())
+        store.save(previous.baseUrl, "replacement")
+        store.clearIf(previous)
+        assertEquals("replacement", store.load()?.token)
+        store.clearIf(DeviceCredentials(previous.baseUrl, "replacement"))
+        assertNull(store.load())
+    }
+
+    internal class JcaAesGcmSecretBox : DeviceStore.SecretBox {
         private var currentKey: SecretKey? = null
         var failNextEncryptIfUsingExistingKey: Boolean = false
         var failNextDecryptWithInvalidKey: Boolean = false

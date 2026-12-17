@@ -27,6 +27,7 @@ internal class CompactBar(
     private val state: TextView
     private val subtitle: TextView
     private val detail: TextView
+    private val counter: TextView
     private val mute: ImageView
     private val lightDot: View
     private val slop = ViewConfiguration.get(context).scaledTouchSlop
@@ -73,7 +74,10 @@ internal class CompactBar(
         }, 48, 48, start = if (small) 4 else 8)
         val bottom = add(context.line(), top = 3, start = 9, end = 9)
         lightDot = bottom.add(View(context), 6, 6, end = 8)
-        detail = bottom.add(context.label("", 13, soft).single(), 0, 20, 1f)
+        detail = bottom.add(context.label("", 14, light, true), 0, WRAP, 1f)
+        detail.maxLines = 2
+        detail.ellipsize = android.text.TextUtils.TruncateAt.END
+        counter = bottom.add(context.label("", 12, lilac), WRAP, WRAP, start = 6)
         setPadding(paddingLeft, paddingTop, paddingRight, context.dp(11))
         isClickable = true
         setOnClickListener { expand() }
@@ -102,15 +106,26 @@ internal class CompactBar(
         val clock = if (elapsed == null) "T3 Talk" else String.format(Locale.ROOT, "T3 Talk  ·  %02d:%02d", elapsed / 60, elapsed % 60)
         if (subtitle.text != clock) subtitle.text = clock
         val project = Talk.target?.title ?: Talk.catalog?.project(Talk.projectId) ?: "GPT-Live"
+        val work = call?.let { WorkStatus.current(it.jobs.entries, it.sending, Talk.catalog) }
+        val visible = work?.takeUnless { call?.navigation == true || call?.buffered == true }
         val info = when {
             call == null -> Talk.error ?: project
             call.navigation -> "Mikrofon und Stimme pausieren"
             call.buffered -> "GPT-Live wird verbunden …"
-            call.jobs.size > 0 -> call.jobs.summary + "   ·   " + call.hint.ifBlank { project }
+            visible != null -> visible.action
             call.hint.isNotBlank() -> call.hint
             else -> project + "   ·   " + call.route
         }
         if (detail.text != info) detail.text = info
+        val counts = call?.jobs?.summary.orEmpty()
+        val trailing = when {
+            visible == null -> ""
+            visible.more > 0 -> "+" + visible.more
+            counts.length <= 21 && (width == 0 || width >= context.dp(340)) -> counts
+            else -> ""
+        }
+        if (trailing != counter.text) counter.text = trailing
+        counter.visibility = if (trailing.isEmpty()) GONE else VISIBLE
         val muted = call?.muted == true
         if (muted != wasMuted) {
             mute.setImageResource(if (muted) R.drawable.mic else R.drawable.mic_off)
@@ -125,7 +140,7 @@ internal class CompactBar(
             status == "T3 spricht" -> Orbit.Mode.SPEAKING
             else -> Orbit.Mode.LISTENING
         }
-        val color = if (muted) pink else if (call?.listening == true) green else lilac
+        val color = visible?.tone?.color ?: if (muted) pink else if (call?.listening == true) green else lilac
         if (lightDot.tag != color) {
             lightDot.background = context.rounded(color)
             lightDot.tag = color

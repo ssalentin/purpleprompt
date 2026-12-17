@@ -74,6 +74,8 @@ internal object Talk {
         bars.forEach { it.orbit.level(value, remote) }
     }
     private var refreshing = false
+    private var afterCall: Catalog? = null
+    private var catalogRequest = 0
     var sideNext = false
     val hasMainSupport get() = catalog?.mainThreads != null
     val mainId get() = catalog?.mainThreads?.get(projectId)
@@ -88,7 +90,9 @@ internal object Talk {
     fun rememberMain(project: String, thread: String?) {
         val c = catalog ?: return
         val ids = c.mainThreads ?: return
-        catalog = c.copy(mainThreads = if (thread == null) ids - project else ids + (project to thread))
+        val updated = if (thread == null) ids - project else ids + (project to thread)
+        catalog = c.copy(mainThreads = updated)
+        afterCall = afterCall?.copy(mainThreads = updated)
         notifyUi()
     }
     fun setMain(project: String, thread: String?, done: (Throwable?) -> Unit) {
@@ -114,6 +118,10 @@ internal object Talk {
         sideNext = false
     }
     fun returnToDefault() {
+        if (call == null && !starting) {
+            afterCall?.let(::useCatalog)
+            afterCall = null
+        }
         clearTemporaryTarget()
         if (catalog != null) projectId = startProject
     }
@@ -255,6 +263,7 @@ internal object Talk {
         autoSettle = "lookups"
         forwardAll = false
         catalog = null
+        afterCall = null
         refreshing = false
     }
 
@@ -281,22 +290,28 @@ internal object Talk {
     fun refresh(fresh: Boolean = false) {
         val client = api ?: return
         val token = epoch
+        val request = ++catalogRequest
+        val initial = catalog?.mainThreads
         loading = catalog == null || projectId.isEmpty()
         error = null
         notifyUi()
         async({ if (fresh) client.freshCatalog() else client.catalog() }) { result ->
-            if (token != epoch) return@async
+            if (token != epoch || request != catalogRequest) return@async
             loading = false
             result.fold({ c ->
                 // A late response cannot move an in-flight call or replace a main just created.
-                if (call == null && !starting) useCatalog(c)
-                else if (catalog?.mode != c.mode) error = "Der Sprachzugang wurde geändert. Bitte nach dem Gespräch aktualisieren."
+                val current = catalog?.mainThreads
+                val next = if (current != initial && current != null) c.copy(mainThreads = current) else c
+                if (call == null && !starting) {
+                    afterCall = null
+                    useCatalog(next)
+                } else afterCall = next
                 refreshJobs()
             }, {
                 if (it is Problem && it.code == "unpaired") {
                     api = null
                     resetCatalog()
-                    async({ store.clear() }) {}
+                    if (client is Gateway) async({ store.clearIf(client.device) }) {}
                 }
                 error = it.display()
             })

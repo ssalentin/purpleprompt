@@ -140,6 +140,13 @@ class DeviceStore internal constructor(
         }
     }
 
+    /** A delayed 401 for a previous connection must not erase a later sign-in. */
+    internal fun clearIf(expected: DeviceCredentials) {
+        synchronized(LOCK) {
+            if (load() == expected) clear()
+        }
+    }
+
     private fun failClosedCleanupQuietly() {
         try {
             crypto.destroyKey()

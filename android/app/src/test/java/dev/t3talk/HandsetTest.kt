@@ -428,6 +428,8 @@ class HandsetTest {
         Talk.notifyUi()
         assertNotNull(root.text("1 läuft · 1 fertig"))
         root.capture("talk")
+        assertNotNull(root.text("Die Tests laufen"))
+        assertNotNull(root.text("Build für Android prüfen"))
         call.toggleMute()
         assertFalse(peer.mic)
         assertNotNull(root.text("Stummgeschaltet"))
@@ -484,6 +486,24 @@ class HandsetTest {
         button.getLocationInWindow(coords)
         assertTrue("Start must fit", button.width >= button.context.dp(48) && coords[1] + button.height <= root.height)
         assertTrue("Orbit must stay visible", root.elements().filterIsInstance<Orbit>().first().height > 0)
+        val call = DemoPeer().newCall(api)
+        Talk.call = call
+        call.start()
+        until { call.listening }
+        api.jobs.forEach { j ->
+            val start = Dispatch(j.id, j.runId, "Gestartet", true, j.projectId)
+            val key = call.jobs.accepted(start, j.title, Selection(j.projectId, null))
+            call.jobs.observed(key, if (j.id == "one") j.copy(waiting = true, question = "Welchen Build soll ich prüfen?") else j)
+        }
+        Talk.notifyUi()
+        advance(320)
+        root.capture("activity-" + name)
+        val prompt = root.text("Rückfrage an dich")
+        assertTrue("The whole step must fit", prompt.layout.getEllipsisCount(0) == 0 && prompt.layout.height <= prompt.height)
+        assertTrue("Orbit must stay visible during work", root.elements().filterIsInstance<Orbit>().first().height > 0)
+        button.getLocationInWindow(coords)
+        assertTrue("Hang-up must stay visible", button.height >= button.context.dp(48) && coords[1] + button.height <= root.height)
+
     }
 
     private fun MainActivity.content() = findViewById<ViewGroup>(android.R.id.content).getChildAt(0)
