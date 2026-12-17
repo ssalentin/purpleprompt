@@ -98,6 +98,8 @@ class DirectMetadataTest {
             "Wie viele Threads laufen jetzt gerade in T3?",
             "Wie viele Triads laufen jetzt gerade in T3-Code?",
             "Wie viele Triathlons laufen jetzt gerade in T3-Code?",
+            "Wie viele Triathslaufen jetzt grade in T3-Code?",
+            "Ja, wie viele Threadslaufen gerade in T3?",
             "Sag mir mal, wie viele Threads sind gerade aktiv in T 3 Code?",
             "Guck mal bitte nach, wie viele Threads aktuell in T3 laufen.",
             "Wie viele T3 Threads laufen noch?",
@@ -560,6 +562,8 @@ class DirectMetadataTest {
             "Wie viele Triads gibt es in der Musik?",
             "Wie viele Triathlons laufen gerade in Deutschland?",
             "Welche Triathlons laufen in T3 am Sonntag?",
+            "Wie viele Triathslaufen jetzt grade in T3 und schreibe sie in die Readme.",
+            "Wie viele Triathslaufen gerade in München?",
             "Wie viele Threads laufen in T3? " + "a".repeat(360),
         )
 
