@@ -131,6 +131,7 @@ internal object Talk {
     fun start(context: Context) {
         if (call != null || starting) return
         VoiceTiming.begin()
+        RtcPeer.warm(context, factory = true)
         val ticket = Any()
         startTicket = ticket
         blockedStart = false
@@ -157,6 +158,7 @@ internal object Talk {
         val app = context.applicationContext
         if (application === app) return
         application = app
+        RtcPeer.warm(app, factory = true)
         loading = true
         store = DeviceStore(app)
         prefs = app.getSharedPreferences("talk", Context.MODE_PRIVATE)

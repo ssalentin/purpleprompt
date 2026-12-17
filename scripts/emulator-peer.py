@@ -80,9 +80,11 @@ class EmulatorPeer:
         self.host_candidate = host_candidate
         self.tokens: set[str] = set()
         self.next_farewell = False
+        self.next_delay = False
+        self.counters_order = []
         self.main: str | None = None
         self.counters = {k: 0 for k in ("paired", "started", "receivedAudio", "dispatches", "answered", "muted", "resumed", "closed")}
-        self.counters.update(mainLaunches=0, mainResumes=0, goodbyeTailMs=0)
+        self.counters.update(mainLaunches=0, mainResumes=0, goodbyeTailMs=0, openingLow=0, openingHigh=0)
         self.threads: dict[str, dict[str, Any]] = {}
         self.receipts: dict[str, dict[str, Any]] = {}
         self.pcs: set[RTCPeerConnection] = set()
@@ -176,6 +178,8 @@ class EmulatorPeer:
             return jresp({"error": "t3_not_found", "message": "Thread nicht gefunden."}, 404)
         if t["status"] == "running":
             t["polls"] += 1
+            if wait := int(req.query.get("waitMs") or "0"):
+                await asyncio.sleep(max(0, min(t["finishedAt"] - time.monotonic(), wait / 1000)))
             if time.monotonic() >= t["finishedAt"]:
                 ts = now_iso()
                 t.update(status="completed", text=ANSWER_TEXT, answer=ANSWER_TEXT, updatedAt=ts)
@@ -267,6 +271,10 @@ class EmulatorPeer:
         sdp = data.get("sdp") if data else None
         if not isinstance(sdp, str) or not sdp.startswith("v=0"):
             return jresp({"error": "invalid", "message": "Ungültiges WebRTC-Audioangebot."}, 400)
+        probe, self.next_delay = self.next_delay, False
+        if probe:
+            # Both test tones finish on the phone long before the SDP answer exists.
+            await asyncio.sleep(1.25)
         pc = RTCPeerConnection(RTCConfiguration(iceServers=[]))
         self.pcs.add(pc)
 
@@ -281,7 +289,19 @@ class EmulatorPeer:
             async def consume() -> None:
                 try:
                     while True:
-                        await track.recv()
+                        frame = await track.recv()
+                        if probe:
+                            import numpy as np
+                            signal = frame.to_ndarray().reshape(-1)[::len(frame.layout.channels)]
+                            spectrum = np.abs(np.fft.rfft(signal * np.hanning(signal.size)))
+                            peak = int(np.argmax(spectrum))
+                            frequency = peak * frame.sample_rate / signal.size
+                            if spectrum[peak] > 12000:
+                                for target, key in [(760, "openingLow"), (1180, "openingHigh")]:
+                                    if abs(frequency - target) < 70:
+                                        self.counters[key] += 1
+                                        if not self.counters_order or self.counters_order[-1] != target:
+                                            self.counters_order.append(target)
                         self.counters["receivedAudio"] += 1
                 except (MediaStreamError, asyncio.CancelledError):
                     return
@@ -328,7 +348,10 @@ class EmulatorPeer:
             return await handler(req)
 
         async def healthz(_: web.Request) -> web.Response: return jresp({"ok": True})
-        async def state(_: web.Request) -> web.Response: return jresp(dict(self.counters))
+        async def state(_: web.Request) -> web.Response: return jresp(dict(self.counters, opening=self.counters_order))
+        async def delayed(_: web.Request) -> web.Response:
+            self.next_delay = True
+            return jresp({"ok": True})
         async def farewell(_: web.Request) -> web.Response:
             self.next_farewell = True
             return jresp({"ok": True})
@@ -339,7 +362,7 @@ class EmulatorPeer:
 
         app = web.Application(middlewares=[require_token])
         app.add_routes([
-            web.get("/healthz", healthz), web.get("/state", state), web.post("/next-farewell", farewell),
+            web.get("/healthz", healthz), web.get("/state", state), web.post("/next-farewell", farewell), web.post("/next-delay", delayed),
             web.post("/v1/pair", self.pair), web.delete("/v1/device", revoke),
             web.get("/v1/bootstrap", self.bootstrap), web.post("/v1/session", self.session),
             web.get("/v1/threads", self.threads_list), web.post("/v1/dispatch", self.dispatch),

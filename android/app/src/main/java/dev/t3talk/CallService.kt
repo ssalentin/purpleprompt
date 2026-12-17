@@ -36,6 +36,7 @@ class CallService : Service() {
     private var probe: RtcPeer? = null
     override fun dump(fd: java.io.FileDescriptor, writer: java.io.PrintWriter, args: Array<out String>) {
         if (BuildConfig.TEST_TONE) {
+            if (args.contains("nextOpeningAudio")) VoiceTiming.armProbe = true
             writer.println("testRms=" + probe?.testToneRms)
             writer.println("voiceTimingMs " + VoiceTiming.report())
         } else super.dump(fd, writer, args)
@@ -86,36 +87,40 @@ class CallService : Service() {
                     ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
             } else startForeground(NOTICE, notification())
             val session = LiveCall(gateway, Talk.voice, { listener ->
-                RtcPeer(applicationContext, listener).also { if (BuildConfig.TEST_TONE) probe = it }
+                RtcPeer.take(applicationContext, listener).also { if (BuildConfig.TEST_TONE) probe = it }
             }, {
                 update()
                 // A short, distinct cue avoids waiting for a visual state change in the car.
                 runCatching {
-                    val tone = ToneGenerator(AudioManager.STREAM_VOICE_CALL, 36)
-                    tone.startTone(ToneGenerator.TONE_PROP_BEEP, 100)
+                    val tone = ToneGenerator(AudioManager.STREAM_VOICE_CALL, 25)
+                    tone.startTone(ToneGenerator.TONE_PROP_BEEP, 55)
                     main.postDelayed({ tone.release() }, 230)
                 }
             }, ::finishCall)
             Talk.previous = null
             Talk.call = session
-            overlay = runCatching { FloatingCall(this) }.getOrNull()
-            overlay?.sync()
             Talk.error = null
-            Talk.notifyUi()
+            var launching = true
             audio = CallAudio(this, { route ->
                 session.route = route
-                Talk.notifyUi()
-                update()
+                if (!launching) {
+                    Talk.notifyUi()
+                    update()
+                }
             }, { finishCall("Gespräch durch einen anderen Anruf oder eine Audio-App unterbrochen.") },
                 { session.navigation(it); update() })
             audio?.start()
             if (closing) return
+            VoiceTiming.mark("audioFocus")
+            session.start()
+            launching = false
+            overlay = runCatching { FloatingCall(this) }.getOrNull()
+            overlay?.sync()
+            Talk.notifyUi()
             wake = getSystemService(PowerManager::class.java)
                 .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "T3Talk:Conversation")
                 .apply { setReferenceCounted(false) }
             renew.run()
-            VoiceTiming.mark("audioFocus")
-            session.start()
         } catch (_: SecurityException) {
             Talk.blockedStart = true
             finishCall("Android hat den Mikrofonstart blockiert. Starte das Gespräch bei geöffneter App.")
@@ -168,6 +173,7 @@ class CallService : Service() {
         if (wake?.isHeld == true) wake?.release()
         wake = null
         Talk.error = message
+        if (message == null && Talk.paired) RtcPeer.warm(this, factory = true)
         Talk.notifyUi()
         Talk.refreshJobs()
         stopForeground(STOP_FOREGROUND_REMOVE)

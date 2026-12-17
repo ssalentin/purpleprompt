@@ -717,6 +717,7 @@ class MainActivity : Activity() {
                     else -> "GPT-Live"
                 }) + "  ·  $duration" +
                     if (call.boosted) "  ·  " + Talk.boost.title else ""
+                call?.buffered == true -> "GPT-Live wird verbunden …"
                 call != null -> "GPT-Live  ·  " + catalog?.source
                 connected && Talk.free -> "Freies Gespräch mit GPT-Live"
                 connected && Talk.target != null -> "Hier weitersprechen"

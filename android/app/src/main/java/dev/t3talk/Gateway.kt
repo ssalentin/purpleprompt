@@ -1,6 +1,7 @@
 package dev.t3talk
 
 import android.os.Build
+import android.os.CancellationSignal
 import android.os.Handler
 import android.os.Looper
 import dev.t3talk.security.DeviceCredentials
@@ -19,9 +20,19 @@ import java.util.concurrent.TimeUnit
 
 internal val main = Handler(Looper.getMainLooper())
 private val workers = Executors.newFixedThreadPool(6)
+// Waiting for completion must never occupy the workers for the next command or voice call.
+private val observers = Executors.newFixedThreadPool(8)
 
 internal fun <T> async(block: () -> T, done: (Result<T>) -> Unit) {
-    workers.execute {
+    execute(workers, block, done)
+}
+
+internal fun <T> observe(block: () -> T, done: (Result<T>) -> Unit) {
+    execute(observers, block, done)
+}
+
+private fun <T> execute(pool: java.util.concurrent.Executor, block: () -> T, done: (Result<T>) -> Unit) {
+    pool.execute {
         val result = runCatching(block)
         main.post { done(result) }
     }
@@ -129,9 +140,13 @@ internal interface TalkApi {
     val address: String
     fun catalog(): Catalog
     fun createSession(sdp: String, voice: String, direct: Boolean, speech: Speech): Answer
+    fun connect(sdp: String, voice: String, direct: Boolean, speech: Speech, cancel: CancellationSignal): Answer =
+        createSession(sdp, voice, direct, speech)
     fun voices(language: String, apply: String? = null): VoiceList
     fun threads(query: String = "", project: String? = null, cursor: Int = 0): JobPage
     fun detail(thread: String, run: String? = null, full: Boolean = false): Job
+    fun watch(thread: String, run: String?, waitMs: Int, cancel: CancellationSignal): Job =
+        detail(thread, run)
     fun dispatch(session: String, key: String, target: Selection, message: String, context: String, direct: Boolean = false): Dispatch
     fun setMain(projectId: String, threadId: String?)
     fun interrupt(job: Job): Unit
@@ -174,9 +189,12 @@ internal class Gateway(private val device: DeviceCredentials) : TalkApi {
             })
     }
 
-    override fun createSession(sdp: String, voice: String, direct: Boolean, speech: Speech): Answer {
+    override fun createSession(sdp: String, voice: String, direct: Boolean, speech: Speech): Answer =
+        connect(sdp, voice, direct, speech, CancellationSignal())
+
+    override fun connect(sdp: String, voice: String, direct: Boolean, speech: Speech, cancel: CancellationSignal): Answer {
         val r = request(address, "session", device.token, JSONObject().put("sdp", sdp).put("voice", voice)
-            .put("direct", direct).put("speech", speech.forSession()))
+            .put("direct", direct).put("speech", speech.forSession()), cancel = cancel)
         return Answer(r.getString("sdp"), r.getString("mode") == "chatgpt")
     }
 
@@ -188,6 +206,11 @@ internal class Gateway(private val device: DeviceCredentials) : TalkApi {
 
     override fun detail(thread: String, run: String?, full: Boolean): Job =
         job(get("thread", mapOf("id" to thread, "run" to run, "full" to if (full) "1" else "0")))
+
+    override fun watch(thread: String, run: String?, waitMs: Int, cancel: CancellationSignal): Job =
+        job(request(address, "thread", device.token, params = mapOf(
+            "id" to thread, "run" to run, "waitMs" to waitMs.toString(),
+        ), cancel = cancel))
 
     override fun dispatch(session: String, key: String, target: Selection, message: String, context: String, direct: Boolean): Dispatch {
         val payload = JSONObject().put("sessionId", session).put("requestId", key).put("projectId", target.projectId)
@@ -228,22 +251,30 @@ internal class Gateway(private val device: DeviceCredentials) : TalkApi {
         }
 
         private fun request(base: String, endpoint: String, token: String?, body: JSONObject? = null,
-                            params: Map<String, String?> = emptyMap(), delete: Boolean = false): JSONObject {
+                            params: Map<String, String?> = emptyMap(), delete: Boolean = false,
+                            cancel: CancellationSignal? = null): JSONObject {
             val url = "$base/v1/$endpoint".toHttpUrl().newBuilder()
             params.forEach { (key, value) -> if (value != null) url.addQueryParameter(key, value) }
             val builder = Request.Builder().url(url.build()).header("Accept", "application/json")
             if (token != null) builder.header("Authorization", "Bearer $token")
             if (body != null) builder.post(body.toString().toRequestBody("application/json".toMediaType()))
             if (delete) builder.delete()
-            client.newCall(builder.build()).execute().use { response ->
-                val source = response.body.source()
-                if (source.request(2L * 1024 * 1024 + 1)) throw Problem("size", "Die Antwort ist zu groß.")
-                val obj = runCatching { JSONObject(source.readUtf8()) }.getOrNull()
-                if (!response.isSuccessful) {
-                    throw Problem(obj?.str("error") ?: "http", obj?.str("message")?.take(240)
-                        ?: "Der Server antwortet mit HTTP " + response.code + ".")
+            val call = client.newCall(builder.build())
+            cancel?.setOnCancelListener { call.cancel() }
+            try {
+                cancel?.throwIfCanceled()
+                call.execute().use { response ->
+                    val source = response.body.source()
+                    if (source.request(2L * 1024 * 1024 + 1)) throw Problem("size", "Die Antwort ist zu groß.")
+                    val obj = runCatching { JSONObject(source.readUtf8()) }.getOrNull()
+                    if (!response.isSuccessful) {
+                        throw Problem(obj?.str("error") ?: "http", obj?.str("message")?.take(240)
+                            ?: "Der Server antwortet mit HTTP " + response.code + ".")
+                    }
+                    return obj ?: throw Problem("invalid", "Diese Adresse ist kein T3 Talk Server.")
                 }
-                return obj ?: throw Problem("invalid", "Diese Adresse ist kein T3 Talk Server.")
+            } finally {
+                cancel?.setOnCancelListener(null)
             }
         }
     }

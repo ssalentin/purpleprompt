@@ -248,12 +248,29 @@ def exercise(apk):
         assert json.load(response)["ok"]
     tap("Gespräch starten")
     wait_state("started", 6)
+    shell("dumpsys", "activity", "service", PACKAGE + "/dev.t3talk.CallService", "nextOpeningAudio")
     wait_state("closed", 6)
     tail = counters()["goodbyeTailMs"]
     print(f"Android closed {tail} ms after the end of the delayed test tone", flush=True)
     assert 550 <= tail <= 4300, "Reply cut short or waited for a fallback timeout"
     assert counters()["dispatches"] == 5, "A goodbye was forwarded to T3"
     single_task()
+    until("ready for delayed join", lambda: locate("Gespräch starten"))
+    with urllib.request.urlopen(BASE + "/next-delay", data=b"", timeout=4) as response:
+        assert json.load(response)["ok"]
+    tap("Gespräch starten")
+    wait_state("started", 7)
+    wait_state("answered", 6)
+    timing = json.loads((OUT / "timing-6.json").read_text())
+    assert timing["capture"] + 500 < timing["answer"], "Did not listen before the delayed SDP answer"
+    assert timing["ready"] <= timing["upload"] <= timing["caughtUp"], "Incorrect capture gate timing"
+    assert timing["caughtUp"] - timing["ready"] < 1100, "Permanent audio backlog"
+    evidence = counters()
+    assert evidence["opening"] == [760, 1180], "Missing or duplicated opening notes: " + repr(evidence)
+    assert all(3 <= evidence[k] <= 12 for k in ("openingLow", "openingHigh")), "Truncated opening audio"
+    print("Both early tones arrived once in order, then live audio caught up", flush=True)
+    tap("Auflegen")
+    wait_state("closed", 7)
     if gain_failure:
         raise gain_failure
     print("Android assistant, overlay and native WebRTC passed:", counters())

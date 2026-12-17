@@ -16,6 +16,7 @@ import android.speech.SpeechRecognizer
 class TalkAssistant : VoiceInteractionService() {
     override fun onReady() {
         super.onReady()
+        RtcPeer.warm(this)
         setDisabledShowContext(VoiceInteractionSession.SHOW_WITH_ASSIST or VoiceInteractionSession.SHOW_WITH_SCREENSHOT)
     }
 

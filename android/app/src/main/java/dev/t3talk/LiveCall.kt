@@ -1,6 +1,7 @@
 package dev.t3talk
 
 import android.os.SystemClock
+import android.os.CancellationSignal
 import dev.t3talk.live.LiveEvent
 import dev.t3talk.live.LiveWire
 import dev.t3talk.live.TranscriptWindow
@@ -19,6 +20,7 @@ internal class LiveCall(
     val directMode get() = modeOverride ?: Talk.projectConversation
     private var initialDirect = false
     private val peer = peerFactory(this)
+    private val join = CancellationSignal()
     private var session = id()
     private var wire: LiveWire? = null
     private val words = TranscriptWindow()
@@ -50,6 +52,12 @@ internal class LiveCall(
     private var lastSignal = 0L
     private var queued = 0
     private var callReady = false
+    private var started = false
+    private var offered = false
+    private var localCapture = false
+    private var signalled = false
+    val buffered get() = !callReady && localCapture
+    private val pendingTurns = linkedMapOf<String, () -> Unit>()
     var began = 0L
         private set
     var muted = false
@@ -67,20 +75,24 @@ internal class LiveCall(
     var hint = ""
         private set
     val busy get() = dispatching + watches.size
-    val listening get() = callReady && !muted && !navigation && !disconnected && !finishing && !ended
+    private val canRecord get() = !muted && !navigation && !disconnected && !finishing && !ended
+    val listening get() = canRecord && (callReady || localCapture)
     val status get() = when {
         disconnected -> "Verbinde erneut"
-        !callReady -> "Verbinde …"
         navigation -> "Ansage läuft"
         finishing -> "Bis bald"
         muted -> "Stummgeschaltet"
+        !listening -> "Verbinde …"
         SystemClock.elapsedRealtime() < speakingUntil -> "T3 spricht"
         else -> "Ich höre zu"
     }
 
     fun start() {
+        if (ended || started) return
+        started = true
         later(34000) { if (!callReady) failed("GPT-Live antwortet nicht. Bitte das Netz prüfen.") }
         peer.connect()
+        syncMic()
     }
 
     private fun later(ms: Long, action: () -> Unit) {
@@ -88,10 +100,11 @@ internal class LiveCall(
     }
 
     override fun offer(sdp: String) {
-        if (ended) return
+        if (ended || offered) return
+        offered = true
         VoiceTiming.mark("offer")
         initialDirect = directMode
-        async({ api.createSession(sdp, voice, initialDirect, speech) }) { result ->
+        async({ api.connect(sdp, voice, initialDirect, speech, join) }) { result ->
             if (ended) return@async
             result.fold({
                 VoiceTiming.mark("answer")
@@ -102,15 +115,39 @@ internal class LiveCall(
         }
     }
 
+    private fun syncMic() {
+        when {
+            !canRecord -> {
+                localCapture = false
+                peer.microphone(false)
+            }
+            callReady -> peer.microphone(true)
+            started -> peer.primeMicrophone()
+        }
+    }
+
+    override fun capturing() {
+        if (!canRecord || !started || callReady || localCapture) return
+        localCapture = true
+        signalListening()
+        Talk.notifyUi()
+    }
+
+    private fun signalListening() {
+        if (!signalled && listening) {
+            signalled = true
+            ready()
+        }
+    }
+
     override fun network(connected: Boolean) {
         if (ended) return
         disconnected = !connected
+        syncMic()
         if (connected) {
             VoiceTiming.mark("dtls")
-            peer.microphone(listening)
             if (!navigation) flush()
         } else {
-            peer.microphone(false)
             val outage = ++lastDisconnect
             later(12000) {
                 if (disconnected && lastDisconnect == outage) failed("Verbindung abgebrochen. Die Aufträge laufen in T3 weiter.")
@@ -150,12 +187,12 @@ internal class LiveCall(
                 callReady = true
                 began = SystemClock.elapsedRealtime()
                 if (muted) wire?.mute(true)?.let(peer::send)
-                peer.microphone(listening)
+                syncMic()
                 if (navigation) peer.playout(false)
-                ready()
+                signalListening()
                 if (directMode != initialDirect) modeChanged()
                 speech.welcome()?.let { greeting ->
-                    later(490) {
+                    later(90) {
                         if (listening && !startedSpeaking && inputFrames < 2 && lastSpeech == 0L && busy == 0) {
                             wire?.greeting(greeting)?.let(peer::send)
                         }
@@ -208,9 +245,11 @@ internal class LiveCall(
                     anonymousReceipt = -1
                     rememberDelegation(e.id)
                 }
+                pendingTurns.remove(e.id)?.invoke()
+                pendingTurns.remove("")?.invoke()
                 val selection = questionTarget ?: Talk.current
                 val conversation = session
-                if (directMode) later(420) {
+                if (directMode && e.id !in delegatedTurns) later(65) {
                     if (!finishing && e.id !in delegatedTurns && e.text.any(Char::isLetterOrDigit)) {
                         rememberDelegation(e.id)
                         if (latestTurn == e.id) words.takeRequest()
@@ -229,8 +268,10 @@ internal class LiveCall(
                 val direct = directMode
                 val start = SystemClock.elapsedRealtime()
                 queued++
+                var consumed = false
+                val key = e.turnId.orEmpty()
                 fun collect() {
-                    if (finishing) return
+                    if (finishing || consumed) return
                     val now = SystemClock.elapsedRealtime()
                     val turnId = e.turnId ?: latestTurn
                     val complete = turnId?.let { finishedTurns[it] }
@@ -243,6 +284,8 @@ internal class LiveCall(
                         later(110, ::collect)
                         return
                     }
+                    consumed = true
+                    pendingTurns.remove(key)
                     queued--
                     if (e.turnId == null && turnId != null && !rememberDelegation(turnId)) return
                     val fragments = if (turnId == null || latestTurn == null || latestTurn == turnId) words.takeRequest() else null
@@ -256,8 +299,12 @@ internal class LiveCall(
                     questionTarget = null
                     submit(request, target.copy(autoSettle = Talk.autoSettle), conversation, e.id, direct)
                 }
-                // The transcript can arrive shortly after its correlated handoff.
-                later(390, ::collect)
+                // ChatGPT supplies a final, correlated transcript. Wake on that exact event.
+                // Keep the quiet-window fallback for a missing final event or API fragments.
+                if (subscription) {
+                    pendingTurns[key] = ::collect
+                    collect()
+                } else later(390, ::collect)
             }
             null -> Unit
         }
@@ -288,6 +335,7 @@ internal class LiveCall(
         farewell = drain
         peer.microphone(false)
         pendingSpeech.clear()
+        watches.values.forEach { it.cancel.cancel() }
         watches.clear()
         hint = ""
         Talk.notifyUi()
@@ -350,7 +398,7 @@ internal class LiveCall(
                     val run = jobs.accepted(it, message, target)
                     val watch = Watch(run, delegation, conversation)
                     watches[run] = watch
-                    later(700) { poll(watch) }
+                    poll(watch)
                     Talk.refreshJobs()
                 }
             }, {
@@ -365,18 +413,21 @@ internal class LiveCall(
         var count = 0
         var lastUpdate = ""
         var failureCount = 0
+        val cancel = CancellationSignal()
     }
 
     private fun poll(w: Watch) {
         if (watches[w.key] !== w) return
-        async({ api.detail(w.key.thread, w.key.run) }) { result ->
-            if (ended || watches[w.key] !== w) return@async
+        val start = SystemClock.elapsedRealtime()
+        val waitMs = if (w.count < 8) 2400 else 4800
+        observe({ api.watch(w.key.thread, w.key.run, waitMs, w.cancel) }) { result ->
+            if (ended || watches[w.key] !== w) return@observe
             result.fold({ job ->
                 val key = jobs.observed(w.key, job)
                 if (key != w.key) {
                     watches.remove(w.key)
                     w.key = key
-                    if (watches.containsKey(key)) return@async
+                    if (watches.containsKey(key)) return@observe
                     watches[key] = w
                 }
                 w.count++
@@ -397,7 +448,11 @@ internal class LiveCall(
                         hint = job.model + " · " + line.take(90)
                         if (w.count % 3 == 1) feedback(w.delegation, "Zwischenstand, Auftrag läuft: $line", false)
                     }
-                    later(if (w.count < 15) 1850 else 4200) { poll(w) }
+                    // Older gateways ignore waitMs. Pace those reads without adding a sleep
+                    // after an actual long poll, and keep each run strictly single-flight.
+                    val elapsed = SystemClock.elapsedRealtime() - start
+                    val pace = if (w.count < 15) 700L else 1850L
+                    later((pace - elapsed).coerceAtLeast(0L)) { poll(w) }
                 }
             }, {
                 if (it is Problem && it.code in setOf("unpaired", "t3_not_found", "run_missing", "t3_forbidden")) {
@@ -406,7 +461,7 @@ internal class LiveCall(
                     hint = it.display()
                     feedback(w.delegation, hint, true)
                     Talk.notifyUi()
-                    return@async
+                    return@observe
                 }
                 w.failureCount++
                 hint = it.display()
@@ -437,13 +492,12 @@ internal class LiveCall(
     fun navigation(paused: Boolean) {
         if (ended || paused == navigation) return
         navigation = paused
+        syncMic()
         if (paused) {
             interruptedSpeech = SystemClock.elapsedRealtime() < speakingUntil
-            peer.microphone(false)
             peer.playout(false)
         } else {
             peer.playout(true)
-            peer.microphone(listening)
             farewell?.resume(SystemClock.elapsedRealtime())
             if (interruptedSpeech && pendingSpeech.isEmpty() && !muted && callReady) {
                 feedback(null, "Navigation interrupted the last sentence. Briefly repeat the point that was missed in the selected language. Do not start a new task.", true)
@@ -457,9 +511,8 @@ internal class LiveCall(
     fun toggleMute() {
         if (ended || finishing) return
         muted = !muted
-        if (muted) peer.microphone(false)
+        syncMic()
         if (callReady) wire?.mute(muted)?.let(peer::send)
-        if (!muted) peer.microphone(listening)
         Talk.notifyUi()
     }
 
@@ -468,8 +521,11 @@ internal class LiveCall(
     fun close() {
         if (ended) return
         ended = true
+        join.cancel()
         main.removeCallbacksAndMessages(this)
+        watches.values.forEach { it.cancel.cancel() }
         watches.clear()
+        pendingTurns.clear()
         finishedTurns.clear()
         delegatedTurns.clear()
         pendingSpeech.clear()

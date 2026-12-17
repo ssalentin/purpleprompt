@@ -105,6 +105,7 @@ internal class CompactBar(
         val info = when {
             call == null -> Talk.error ?: project
             call.navigation -> "Mikrofon und Stimme pausieren"
+            call.buffered -> "GPT-Live wird verbunden …"
             call.jobs.size > 0 -> call.jobs.summary + "   ·   " + call.hint.ifBlank { project }
             call.hint.isNotBlank() -> call.hint
             else -> project + "   ·   " + call.route
