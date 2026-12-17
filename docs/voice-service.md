@@ -79,9 +79,9 @@ Run `./install.sh` in the repository root. This compiles the service with npm in
 
 ## Thread titles
 
-The project main thread keeps a stable name. Each run in the call has its own short heading so you can tell requests apart. The service, or the phone in direct mode, derives the heading from the current request without an extra model call.
+Follow-up requests preserve the existing thread name. Each run in the call has its own short heading so you can tell requests apart. The service, or the phone in direct mode, derives the heading from the current request without an extra model call.
 
-For new side tasks and free-form work, Talk passes the short heading as a fallback to `t3_thread_launch` with `generateTitle: true`. T3 can replace it in the background independently of the answer.
+For every new thread, including a project’s main thread, Talk passes the short heading as a fallback to `t3_thread_launch` with `generateTitle: true`. T3 can replace it in the background independently of the answer.
 
 On T3 Code 0.1.15, **Settings → Threads → Thread title instructions** can guide the language and format. For example, “Write the title in the language of the first request. Use three to eight words. Name the task and subject. Skip greetings and filler.” This preference may also affect other threads. Talk leaves it unchanged.
 

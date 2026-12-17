@@ -10,11 +10,6 @@ function projectLabel(project: Project, limit = 68) {
   return Array.from(label).slice(0, limit).join("").trim();
 }
 
-// A main thread spans many topics and calls. Its stable label must not drift with the first question.
-export function mainTitle(project: Project) {
-  return "T3 Talk · " + projectLabel(project);
-}
-
 const days = new Map(["heute", "morgen", "übermorgen", "diese Woche", "nächste Woche", "Montag", "Dienstag", "Mittwoch",
   "Donnerstag", "Freitag", "Samstag", "Sonntag", "Wochenende"].map(day => [normalize(day), day]));
 const periods = new Map(["früh", "Vormittag", "Mittag", "Nachmittag", "Abend", "Nacht"].map(s => [normalize(s), s]));

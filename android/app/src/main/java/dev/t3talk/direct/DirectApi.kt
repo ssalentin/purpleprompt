@@ -207,7 +207,6 @@ internal class DirectApi(
             return Dispatch(targetId, sent.string("runId"), "In „$label“ fortgesetzt.", true, project.id,
                 main = isMain, title = label, subject = subject.takeIf { isMain })
         }
-        val title = if (persistent) "T3 Talk · " + displayProject(project.title) else subject
         val model = target.agent?.let { agent ->
             val known = c.models.firstOrNull { it.provider == agent.provider && it.model == agent.model }
                 ?: throw Problem("model", "Bitte wähle das Modell erneut.")
@@ -219,8 +218,8 @@ internal class DirectApi(
             obj("instanceId" to agent.provider, "provider" to agent.provider, "model" to agent.model, "options" to opts)
         }
         val result = mcp.call("t3_thread_launch", obj(
-            "projectId" to project.id, "clientRequestId" to key, "message" to message, "title" to title,
-            "generateTitle" to !persistent, "workspaceStrategy" to if (project.free) null else obj("type" to "root"),
+            "projectId" to project.id, "clientRequestId" to key, "message" to message, "title" to subject,
+            "generateTitle" to true, "workspaceStrategy" to if (project.free) null else obj("type" to "root"),
             "runtimeMode" to c.access.takeIf { it in supportedModes }, "interactionMode" to "default", "modelSelection" to model,
         ))
         val thread = result.string("threadId") ?: throw Problem("invalid", "T3 hat keine Thread-ID übermittelt.")
@@ -230,7 +229,7 @@ internal class DirectApi(
         val scheduled = !persistent && settle.watch(thread, run, target.autoSettle, message)
         return Dispatch(thread, run, if (saved) "Gestartet in " + displayProject(project.title) + "."
             else "Der Auftrag läuft. Android konnte den Hauptthread für den nächsten Anruf nicht speichern.",
-            true, project.id, scheduled, main = persistent, title = title, subject = subject.takeIf { persistent })
+            true, project.id, scheduled, main = persistent, title = subject, subject = subject.takeIf { persistent })
     }
 
     private fun stop(thread: String, run: String?, key: String): Dispatch {

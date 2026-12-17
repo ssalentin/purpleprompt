@@ -6,7 +6,7 @@ import { afterEach, describe, it } from "node:test";
 import { loadConfig } from "../src/config.js";
 import { AutoSettler } from "../src/settle.js";
 import { T3, type T3Transport } from "../src/t3.js";
-import { mainTitle, taskTitle } from "../src/titles.js";
+import { taskTitle } from "../src/titles.js";
 
 const PERSONAL = { id: "proj-personal", title: "personal-assistant" };
 const T3TALK = { id: "proj-talk", title: "t3talk" };
@@ -16,20 +16,6 @@ const NO_PROJECT = { id: "proj-none", title: "No project" };
 const tempDirs: string[] = [];
 afterEach(() => {
   while (tempDirs.length) rmSync(tempDirs.pop()!, { recursive: true, force: true });
-});
-
-describe("mainTitle", () => {
-  it("formats known and custom project labels stably and truncates cleanly by code points", () => {
-    assert.equal(mainTitle(PERSONAL), "T3 Talk · Personal Assistant");
-    assert.equal(mainTitle(T3TALK), "T3 Talk · T3 Talk");
-    assert.equal(mainTitle(NO_PROJECT), "T3 Talk · No Project");
-    assert.equal(mainTitle({ id: "p-ws", title: "  Webshop   API  " }), "T3 Talk · Webshop API");
-
-    const longTitle = "🚀".repeat(80);
-    const formatted = mainTitle({ id: "p-long", title: longTitle });
-    assert.equal(formatted, "T3 Talk · " + "🚀".repeat(68));
-    assert.equal(Array.from(formatted).length, "T3 Talk · ".length + 68);
-  });
 });
 
 describe("taskTitle", () => {
@@ -149,7 +135,7 @@ describe("T3 dispatch title generation and verbatim forwarding", () => {
     return { calls, t3: new T3(transport, config, settler) };
   }
 
-  it("keeps a separate subject for each voice request on the same main and lets T3 retitle side tasks", async () => {
+  it("keeps a separate subject for each voice request on the same main and lets T3 title every new thread", async () => {
     const { calls, t3 } = setup();
     const base = { sessionId: "call", projectId: PERSONAL.id, threadMode: "project" as const, direct: true };
     const message = "Sonst gibt's denn morgen sonst was beim Frühstück zu essen?";
@@ -158,22 +144,22 @@ describe("T3 dispatch title generation and verbatim forwarding", () => {
     assert.equal(first.subject, "Was gibt’s morgen zum Frühstück?");
     assert.equal(next.subject, "Termine für heute");
     assert.equal(next.threadId, first.threadId);
-    assert.equal(first.title, mainTitle(PERSONAL));
+    assert.equal(first.title, first.subject);
     assert.equal(next.title, first.title);
     const side = await t3.dispatch("phone", { ...base, requestId: "side", threadMode: "side", message });
     assert.equal(side.subject, undefined);
     assert.equal(side.title, first.subject);
     const launches = calls.filter(c => c.name === "t3_thread_launch").map(c => c.args);
     assert.deepEqual(launches.map(c => [c.generateTitle, c.title, c.message]), [
-      [false, first.title, message], [true, first.subject, message],
+      [true, first.title, message], [true, first.subject, message],
     ]);
   });
 
-  it("uses generateTitle=false and stable mainTitle for main vs generateTitle=true and friendly fallback for side, keeping messages verbatim", async () => {
+  it("requests generated titles with content-based fallbacks, keeping messages verbatim", async () => {
     const { calls, t3 } = setup();
     const germanQuestion = "Gut, was habe ich morgen für Termine?";
 
-    // 1. Main project thread: stable main title, generateTitle=false, message verbatim.
+    // 1. Main project thread: content-based title, generateTitle=true, message verbatim.
     const mainRes = await t3.dispatch("dev-1", {
       sessionId: "s1",
       requestId: "r-main-1",
@@ -183,11 +169,11 @@ describe("T3 dispatch title generation and verbatim forwarding", () => {
       autoSettle: "lookups",
     });
     assert.equal(mainRes.main, true);
-    assert.equal(mainRes.title, "T3 Talk · Personal Assistant");
+    assert.equal(mainRes.title, "Termine für morgen");
     assert.equal(mainRes.autoSettle, undefined);
     const mainLaunch = calls.find(c => c.name === "t3_thread_launch")!.args;
-    assert.equal(mainLaunch.title, "T3 Talk · Personal Assistant");
-    assert.equal(mainLaunch.generateTitle, false);
+    assert.equal(mainLaunch.title, "Termine für morgen");
+    assert.equal(mainLaunch.generateTitle, true);
     assert.equal(mainLaunch.message, germanQuestion);
 
     // Follow-up on the main thread preserves the stable title and forwards message verbatim.
@@ -201,7 +187,7 @@ describe("T3 dispatch title generation and verbatim forwarding", () => {
     });
     assert.equal(mainFollow.threadId, mainRes.threadId);
     assert.equal(mainFollow.main, true);
-    assert.equal(mainFollow.title, "T3 Talk · Personal Assistant");
+    assert.equal(mainFollow.title, "Termine für morgen");
     const sendCall = calls.find(c => c.name === "t3_thread_send")!.args;
     assert.equal(sendCall.message, followQuestion);
 

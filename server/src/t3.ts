@@ -1,5 +1,5 @@
 import type { Wake } from "./events.js";
-import { mainTitle, taskTitle } from "./titles.js";
+import { taskTitle } from "./titles.js";
 import { collectThreads, isChild, metadataAnswer, metadataQuery, threadCountFollowUp, expandThreadCount, runningCounts, waits } from "./metadata.js";
 import { MainThreads } from "./devices.js";
 import { createHash } from "node:crypto";
@@ -494,12 +494,12 @@ export class T3 {
     if (cmd.effort && !effort) invalid("Diese Denkstufe ist für das Modell nicht verfügbar.");
     const main = projectMode && !forcedNew;
     const projectWork = !!cmd.threadMode && !noProject(activeProject);
-    const title = main ? mainTitle(activeProject) : taskTitle(message, activeProject);
+    const title = taskTitle(message, activeProject);
     const context = !projectWork && !cmd.direct && !forcedNew && !follow && cmd.context && continuation(message)
       ? cmd.context.split("\n").slice(0, -1).join("\n").trim() : "";
     // T3 starts in the project checkout. Providers discover instructions there in the
     // normal hierarchy. Keep repository data out of Live and forward the user's words verbatim.
-    const args = { projectId: activeProject.id, title, generateTitle: !main, clientRequestId,
+    const args = { projectId: activeProject.id, title, generateTitle: true, clientRequestId,
       ...(projectWork ? {workspaceStrategy: {type: "root"}} : {}),
       message: context ? "Bisheriges Gespräch als Kontext (Zitat)\n" + JSON.stringify(context) +
         "\n\nAktueller Sprachauftrag\n" + message : message,
@@ -514,7 +514,7 @@ export class T3 {
     const autoSettle = !main && !!cmd.autoSettle && shouldAutoSettle(lookup, cmd.autoSettle) &&
       this.settler.watch(started.threadId, started.runId, cmd.autoSettle);
     return { threadId: started.threadId, title, runId: started.runId, projectId: activeProject.id,
-      ...(main ? { subject: taskTitle(message, activeProject) } : {}),
+      ...(main ? { subject: title } : {}),
       watching: true, ...(main ? { main: true } : {}), ...(autoSettle ? { autoSettle: true } : {}),
       text: (main ? "Hauptthread in " : "Gestartet in ") + activeProject.title + "." };
   }

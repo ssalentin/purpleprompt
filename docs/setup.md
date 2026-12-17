@@ -199,7 +199,7 @@ Die Auswahl oben im Gespräch gilt nur bis zum Auflegen. Änderst du im laufende
 
 ### Im Projekt weiterarbeiten
 
-Für jedes gekoppelte Gerät und jedes reguläre Projekt gibt es höchstens einen zugeordneten Hauptthread. Wenn du das erste Mal eine inhaltliche Frage stellst, startet Talk über `t3_thread_launch` einen Thread im Stammverzeichnis des T3-Projekts. Der Thread heißt „T3 Talk · Projektname“. Dein T3-Agent bekommt den erkannten Wortlaut. Er kann die Projektdateien lesen und folgt seinen üblichen Regeln für Repo-Anweisungen, etwa [AGENTS.md bei Codex](https://developers.openai.com/codex/guides/agents-md/). Welche Dateien und Anweisungen ein Agent lädt, hängt vom jeweiligen Anbieter, dem Arbeitsverzeichnis und dessen Kontextgrenzen ab.
+Für jedes gekoppelte Gerät und jedes reguläre Projekt gibt es höchstens einen zugeordneten Hauptthread. Wenn du das erste Mal eine inhaltliche Frage stellst, startet Talk über `t3_thread_launch` einen Thread im Stammverzeichnis des T3-Projekts. Dein T3-Agent bekommt den erkannten Wortlaut. Er kann die Projektdateien lesen und folgt seinen üblichen Regeln für Repo-Anweisungen, etwa [AGENTS.md bei Codex](https://developers.openai.com/codex/guides/agents-md/). Welche Dateien und Anweisungen ein Agent lädt, hängt vom jeweiligen Anbieter, dem Arbeitsverzeichnis und dessen Kontextgrenzen ab.
 
 Beim nächsten Anruf im gleichen Projekt sendet Talk neue Beiträge mit `t3_thread_send` in denselben Thread. Android und der Talk-Dienst können dazwischen neu starten. GPT-Live bekommt die Ergebnisse und Rückfragen des Agenten. Die App lädt kein ganzes Repository in die Sprachsitzung. Im ChatGPT-Modus übergibt die App auch einen abgeschlossenen Redebeitrag, für den GPT-Live keinen eigenen Delegationsauftrag gesendet hat. Beim API-Zugang erfolgt die Übergabe über die Delegationsereignisse von GPT-Live.
 
@@ -224,9 +224,9 @@ Der Sprachdienst merkt sich die Kennungen offener Prüfungen bis zu 24 Stunden, 
 
 ### Titel und T3-Einstellungen
 
-Ein neuer Hauptthread heißt „T3 Talk · Projektname“. Im Gespräch bekommt jeder Auftrag darin eine eigene kurze Überschrift, etwa „Was gibt’s morgen zum Frühstück?“ oder „Fehler beim Login korrigieren“. So kannst du mehrere Aufträge im selben Thread unterscheiden. Der Dienst oder beim Direktzugang die App bildet die Überschrift aus der aktuellen Anfrage. Dafür ist kein weiterer Modellaufruf nötig.
+Ein neuer Hauptthread übernimmt zunächst die Überschrift des ersten Auftrags. Weitere Aufträge ändern den Threadnamen nicht. Im Gespräch bekommt jeder Auftrag darin eine eigene kurze Überschrift, etwa „Was gibt’s morgen zum Frühstück?“ oder „Fehler beim Login korrigieren“. So kannst du mehrere Aufträge im selben Thread unterscheiden. Der Dienst oder beim Direktzugang die App bildet die Überschrift aus der aktuellen Anfrage. Dafür ist kein weiterer Modellaufruf nötig.
 
-Bei separaten Aufträgen fordert T3 Talk die automatische Titelvergabe über `t3_thread_launch` mit `generateTitle: true` an. Bis der Titel vorliegt, siehst du die kurze Überschrift. Für eine bestimmte Sprache kannst du in T3 Code 0.1.15 unter **Settings → Threads → Thread title instructions** optional „Schreibe den Titel in der Sprache der Anfrage. Verwende drei bis acht Wörter. Nenne Thema und Aufgabe ohne Anrede und Füllwörter.“ eintragen. Das kann auch andere Threads betreffen. T3 Talk ändert diese Einstellung nicht.
+Für jeden neuen Thread fordert T3 Talk die automatische Titelvergabe über `t3_thread_launch` mit `generateTitle: true` an. Bis der Titel vorliegt, siehst du die kurze Überschrift. Für eine bestimmte Sprache kannst du in T3 Code 0.1.15 unter **Settings → Threads → Thread title instructions** optional „Schreibe den Titel in der Sprache der Anfrage. Verwende drei bis acht Wörter. Nenne Thema und Aufgabe ohne Anrede und Füllwörter.“ eintragen. Das kann auch andere Threads betreffen. T3 Talk ändert diese Einstellung nicht.
 
 ### Stimme und Audio
 

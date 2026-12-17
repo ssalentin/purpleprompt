@@ -290,7 +290,7 @@ describe("Project thread continuity", () => {
     assert.equal(explicit.threadId, other.threadId);
   });
 
-  it("sets generateTitle=false with stable main title vs generateTitle=true with friendly fallback for side, keeping messages verbatim", async () => {
+  it("sets generateTitle=true with a friendly fallback for both main and side threads, keeping messages verbatim", async () => {
     const { t3, calls } = setup();
     const germanQ = "Gut, was habe ich morgen für Termine?";
     const main = await t3.dispatch("phone-1", {
@@ -302,11 +302,11 @@ describe("Project thread continuity", () => {
       autoSettle: "lookups",
     });
     assert.equal(main.main, true);
-    assert.equal(main.title, "T3 Talk · Personal");
+    assert.equal(main.title, "Termine für morgen");
     assert.equal(main.autoSettle, undefined);
     const mainLaunch = calls.find(c => c.name === "t3_thread_launch")!.args;
-    assert.equal(mainLaunch.generateTitle, false);
-    assert.equal(mainLaunch.title, "T3 Talk · Personal");
+    assert.equal(mainLaunch.generateTitle, true);
+    assert.equal(mainLaunch.title, "Termine für morgen");
     assert.equal(mainLaunch.message, germanQ);
 
     const sideDe = await t3.dispatch("phone-1", {
@@ -351,7 +351,7 @@ describe("Project thread continuity", () => {
     });
     assert.equal(nextMain.threadId, main.threadId);
     assert.equal(nextMain.main, true);
-    assert.equal(nextMain.title, "T3 Talk · Personal");
+    assert.equal(nextMain.title, "Termine für morgen");
     assert.equal(calls.at(-1)?.name, "t3_thread_send");
     assert.equal(calls.at(-1)?.args.message, "Und zeig mir die Notizen dazu.");
   });
@@ -575,11 +575,11 @@ describe("Project thread continuity", () => {
     assert.equal(firstPersonal.status, 200);
     assert.equal(firstPersonal.body.main, true);
     assert.equal(firstPersonal.body.projectId, PERSONAL_ID);
-    assert.equal(firstPersonal.body.title, "T3 Talk · Personal");
+    assert.equal(firstPersonal.body.title, "Termine für morgen");
     assert.equal("autoSettle" in firstPersonal.body, false);
     const launchPersonal = calls.find(c => c.name === "t3_thread_launch")!.args;
-    assert.equal(launchPersonal.generateTitle, false);
-    assert.equal(launchPersonal.title, "T3 Talk · Personal");
+    assert.equal(launchPersonal.generateTitle, true);
+    assert.equal(launchPersonal.title, "Termine für morgen");
     assert.equal(launchPersonal.message, "Gut, was habe ich morgen für Termine?");
     assert.deepEqual(launchPersonal.workspaceStrategy, { type: "root" });
 
@@ -612,9 +612,9 @@ describe("Project thread continuity", () => {
     assert.equal(firstShop.status, 200);
     assert.equal(firstShop.body.main, true);
     assert.equal(firstShop.body.projectId, SHOP_ID);
-    assert.equal(firstShop.body.title, "T3 Talk · Webshop");
+    assert.equal(firstShop.body.title, "Versandarten prüfen");
     assert.notEqual(firstShop.body.threadId, firstPersonal.body.threadId);
-    assert.equal(calls.filter(c => c.name === "t3_thread_launch").at(-1)?.args.generateTitle, false);
+    assert.equal(calls.filter(c => c.name === "t3_thread_launch").at(-1)?.args.generateTitle, true);
 
     const secondShop = await httpJson(baseUrl, "POST", "/v1/dispatch", {
       headers: auth,
