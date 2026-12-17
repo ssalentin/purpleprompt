@@ -1,135 +1,83 @@
 <p align="center">
-  <img src="assets/t3talk.png" alt="T3 Talk. Dein T3 Code. Jetzt mit Stimme." width="100%">
+  <img src="assets/t3talk.png" alt="T3 Talk. Talk to your T3 Code projects from Android." width="100%">
 </p>
 
 # T3 Talk
 
-[English](README.en.md) · [14 Sekunden Demo](assets/t3talk-demo.mp4) · [Rundgang](docs/tour.html) · [Einrichtung](docs/setup.md) · [Tests](docs/testing.md) · [Datenschutz](SECURITY.md)
+**A voice assistant for your [T3 Code](https://t3.codes/) projects on Android.** Hold the assistant button, ask a question and keep using your phone. The agent works in your repository. You hear the result and can follow up in the same thread, even on your next call.
 
-Halte die Assistententaste deines Android-Handys gedrückt und sprich mit deinen [T3-Code](https://t3.codes/)-Projekten. Deine Agenten arbeiten weiter, während du redest oder eine andere App öffnest. Rückfragen und Ergebnisse hörst du direkt im Gespräch.
+[Connect your phone](#connect-your-phone) · [Choose a voice](#choose-a-voice) · [Project memory](#project-memory) · [Build from source](#build-from-source) · [Privacy](#privacy)
 
-> „Prüf bitte im Webshop, warum die Anmeldung abbricht.“
->
-> „Wie viele Threads laufen gerade in T3?“
->
-> „Und was hat der Agent im Webshop herausgefunden?“
-
-T3 Talk besteht aus einer nativen Android-App und einem kleinen Dienst auf deinem T3-Server. Er verwendet die [MCP-Schnittstelle von T3 Code](https://t3.codes/docs/outside-agents). Für die Stimme verbindet sich das Handy direkt per WebRTC mit GPT-Live. Deine Repositories, Werkzeuge und Modelle bleiben in T3 konfiguriert.
+> “Check the Android build in the shop project.”<br>
+> “While that runs, how many threads are active in T3?”<br>
+> “What failed in the build?”
 
 <p align="center">
-  <img src="assets/screens/talk.webp" width="31%" alt="Im Gespräch mit zwei Aufträgen">
-  &nbsp;&nbsp;<img src="assets/screens/compact.webp" width="31%" alt="Kompaktansicht über einer gezeichneten Navigationskarte">
-  &nbsp;&nbsp;<img src="assets/screens/jobs.webp" width="31%" alt="Ein Auftrag läuft, ein weiterer ist erledigt">
+  <img src="assets/screens/talk-en.webp" width="31%" alt="Listening while Gemini Neon checks an Android build">
+  &nbsp;&nbsp;<img src="assets/screens/compact-en.webp" width="31%" alt="Compact voice controls with a live test update over a navigation map">
+  &nbsp;&nbsp;<img src="assets/screens/jobs-en.webp" width="31%" alt="Running and completed tasks from the current call">
 </p>
-<p align="center"><sub>Android-Ansichten mit Beispieldaten und einer gezeichneten Karte. Die Oberfläche ist deutschsprachig.</sub></p>
+<p align="center"><sub>Android views with sample tasks and an illustrated map.</sub></p>
 
-## Ein Projekt, ein Verlauf
+## Connect your phone
 
-Wähle unter **Einstellungen → Standardprojekt** den Ort für neue Gespräche und Threads. Schalte **Projektnamen erkennen** ein, wenn du auch per Sprache zwischen Projekten wechseln möchtest. Wenn du das Projekt oben in der App wechselst, gilt die Auswahl nur für das aktuelle Gespräch.
+> **Version guide** · Direct MCP is in development for 0.5. The 0.4 APK uses the [voice service](docs/voice-service.md).
 
-| Wenn du … | passiert Folgendes |
-| --- | --- |
-| im Webshop einen Build prüfen lässt | T3 Talk beginnt beim ersten Auftrag einen Hauptthread im Projektverzeichnis. Der T3-Agent kann Dateien lesen und die üblichen Repo-Anweisungen wie `AGENTS.md` berücksichtigen. |
-| auflegst und später im selben Projekt fragst „Wo waren wir?“ | T3 setzt auf diesem Handy denselben Hauptthread fort. |
-| „Schau parallel nach, was heute im Kalender steht“ sagst | Ein eigener Auftrag läuft neben dem Hauptthread. Auto-Settle kann den neuen Thread nach einer erfolgreichen Auskunft ablegen. |
-| „Wie viele Threads laufen gerade in T3?“ fragst | Der Dienst liest die Metadaten direkt über MCP. Dafür entsteht kein Thread. |
-| **No Project** wählst | Du kannst dich mit GPT-Live über allgemeine Themen unterhalten. Konkrete Aufträge kann GPT-Live weiterhin an T3 übergeben. |
+Use **Android 8 or later** and a [T3 Code MCP address](https://t3.codes/docs/outside-agents) your phone can reach over HTTPS. T3 Connect works as the network route. T3 Talk uses the MCP server built into T3 Code.
 
-Unter **Einstellungen → Projektverlauf** kannst du einen vorhandenen Thread zum Hauptthread machen oder neu beginnen. Der bisherige Verlauf bleibt in T3 erhalten. [Mehr zu Projekten und Auto-Settle](docs/setup.md#projekte-und-gesprächsverlauf)
+1. Install the Android APK. You can also [build it locally](#build-from-source).
+2. In T3 Code, open **Settings → Sharing & access** and copy **MCP URL**. It should look like `https://your-environment.example/mcp`. A `localhost` address on your computer points to the phone when opened on Android.
+3. In T3 Talk, tap **Connect to T3 Code**, paste the address and check the host. Approve access in your browser and return to the app. Choose the permissions you want T3 Talk to have.
+4. Choose your default project. Tap the microphone, grant microphone access and try **“Which projects do I have in T3?”**
 
-## Während des Gesprächs
+With Android speech, that is the entire setup. There is no separate T3 Talk process to install, no custom MCP server and no OpenAI key to enter.
 
-- **Sprich einfach weiter.** Du kannst eine Antwort unterbrechen. Bei „Tschüss“ wartet die App auf den gesprochenen Abschied. „Leg auf“ und die rote Taste beenden das Gespräch sofort. Bereits gestartete Aufträge laufen in T3 weiter.
-- **Sieh nach, wer woran arbeitet.** Die Startseite zählt Aufträge des aktuellen oder letzten Gesprächs. „Alle Projekte“ zeigt auch andere Threads und trennt Unteragenten. Tippe auf einen Auftrag, um die letzte Antwort und die Schritte des Agenten zu sehen.
-- **Lass die Karte im Blick.** Die verschiebbare Kompaktansicht zeigt Gesprächsstatus und Aufträge. Wenn die Navigation vorübergehend den Audiofokus anfordert, pausieren Mikrofon und Ausgabe. Danach geht es weiter.
+## Choose a voice
 
-## In fünf Schritten zum ersten Gespräch
-
-Du brauchst ein Handy ab **Android 8**, T3 Code mit aktiviertem MCP, Node.js ab 22.18, einen Sprachzugang und eine vom Handy erreichbare private HTTPS-Adresse. Für den APK-Build brauchst du zusätzlich JDK 21 und das Android SDK. Du brauchst weder Android Auto noch eine Freisprechanlage.
-
-### 1. Sprachzugang wählen
-
-| Zugang | Einrichtung auf dem Server | Stimmen |
+| Voice | What you need | How it feels |
 | --- | --- | --- |
-| ChatGPT über Codex | `codex login`, dann `codex login status`. Die App nutzt den experimentellen Echtzeitmodus des lokalen Codex App Servers. | Hörproben und Stimmen aus deinem Konto. Eine bestätigte Änderung gilt kontoweit. |
-| OpenAI API | `TALK_VOICE=api` und `OPENAI_API_KEY` setzen. [GPT-Live](https://developers.openai.com/api/docs/guides/live-conversations) wird über die API abgerechnet. | Modell und Stimme pro Sitzung. |
+| **Android speech** | Your phone’s speech recognition and text-to-speech services | Take turns speaking. After each reply the microphone opens again. |
+| **GPT-Live with ChatGPT** | The [optional voice service](docs/voice-service.md) and a signed-in Codex installation | Talk and listen at the same time. Account voices, natural acknowledgments and interruptions depend on Codex and your account. |
+| **GPT-Live with the OpenAI API** | An OpenAI project with [API billing](https://developers.openai.com/api/docs/models/gpt-live-1.1) | Full-duplex audio with a choice of model and voice for each session. |
 
-T3 Talk wechselt nie automatisch auf die kostenpflichtige API. Der ChatGPT-Weg hängt von der installierten Codex-Version, dem Konto und seinen Nutzungsgrenzen ab.
+T3 access and voice access are separate. Approving T3 does not grant access to GPT-Live. T3 Talk never switches to a paid API automatically. The ChatGPT route uses an experimental Codex interface. Changing a ChatGPT voice affects the whole account and requires confirmation.
 
-### 2. Den Dienst einrichten
+## Project memory
 
-Führe die Befehle im geklonten Repository unter demselben Benutzer wie T3 Code und Codex aus.
+- **One main thread per project.** The agent starts in the project directory with its usual repository access and instructions, including `AGENTS.md` where supported. Pick an existing thread or start over without deleting the old one.
+- **Side tasks.** Say “In parallel, look up my next train” to start a separate thread. T3 can generate a title for it. Auto-Settle keeps successful one-off lookups out of your active list. Main threads, errors and unanswered questions stay visible.
+- **Quick status checks.** “How many threads are running in T3?” reads the thread list over MCP. It does not create another thread. The call view counts only work from that conversation.
+- **No Project.** Talk about general topics without a persistent project thread. With GPT-Live, ordinary conversation stays in the voice session until a task needs T3.
 
-```sh
-(cd server && npm ci --ignore-scripts && npm run build)
-mkdir -p "$HOME/.config/t3talk"
-test -e "$HOME/.config/t3talk/env" || install -m 600 server/.env.example "$HOME/.config/t3talk/env"
-```
+There is no required change to T3’s global settings. If titles come back in the wrong language, see [optional title preferences](docs/voice-service.md#thread-titles).
 
-Setze in `~/.config/t3talk/env` die Variable `TALK_URL` auf deine private HTTPS-Adresse und `T3_PROJECT` auf einen Projektnamen aus deinem T3. Die [Vorlage](server/.env.example) wählt `full-access`. Ein gekoppeltes Gerät kann damit Aufgaben mit den Rechten deiner T3-Agenten starten. [Details zu den Zugriffsmodi](SECURITY.md).
+## Use it hands-free
 
-```sh
-node --env-file="$HOME/.config/t3talk/env" server/dist/src/index.js
-```
+Choose T3 Talk as your **default digital assistant** in Android settings. Some phones also need a separate gesture or power-button assignment. You can always start from the microphone button. You can use your phone on its own without Android Auto.
 
-Leite deine HTTPS-Adresse an `127.0.0.1:9130` weiter. T3 Talk meldet sich lokal über OAuth mit PKCE am MCP-Endpunkt `http://127.0.0.1:3773/mcp` an. Der MCP-Port bleibt auf Loopback. Siehe [Caddy-Beispiel](deploy/Caddyfile.example) und [Installation als dauerhafter Dienst](docs/setup.md).
+- **See what is happening.** The voice animation follows the conversation. A separate panel shows the current task, the model and the latest step. Questions that need your attention come first.
+- **Keep the map visible.** Switch between full screen and a draggable overlay. Grant Android’s display-over-other-apps permission to keep the floating controls when switching apps. Navigation prompts can pause the mic and playback when Android grants them audio focus.
+- **Read the details.** Open a task for its answer, activity and conversation history. Markdown includes headings, links, lists, tables and code blocks with a copy action.
+- **Finish naturally.** Say “Goodbye” to hear the farewell, or “Hang up” to end immediately. T3 keeps working after the call.
 
-### 3. App installieren
+## Build from source
 
-Aus dem Stammverzeichnis kannst du die Android-App selbst bauen.
-
-```sh
-(cd android && ./gradlew :app:assembleDebug)
-adb install -r android/app/build/outputs/apk/debug/app-debug.apk
-```
-
-Alternativ kannst du die APK aufs Handy kopieren und dort öffnen. Für dauerhafte Updates empfiehlt sich eine [eigene signierte Version](docs/setup.md#signierte-apk).
-
-### 4. Handy koppeln
-
-Erzeuge in einem zweiten Terminal aus dem Stammverzeichnis einen einmaligen Link.
+Use JDK 21, Android SDK Platform 36 and Build Tools 35.0.0 and 36.0.0.
 
 ```sh
-node --env-file="$HOME/.config/t3talk/env" server/dist/src/admin.js pair
+cd android
+./gradlew :app:assembleDebug
+adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
 
-Öffne den Link auf dem Handy oder kopiere ihn und tippe in T3 Talk auf **Handy koppeln → Kopplungslink einfügen**. Bestätige die angezeigte Adresse. Der Link gilt zehn Minuten. Die App schützt den Gerätezugang mit einem Schlüssel aus dem Android Keystore.
+You can also copy the APK to your phone and open it there. To update an existing installation, use the same package and signing certificate. Debug builds install separately. See [release signing](docs/voice-service.md#sign-an-apk).
 
-### 5. Lossprechen
+## Privacy
 
-Tippe aufs Mikrofon, erlaube den Zugriff und warte auf den kurzen Ton. Probiere „Welche T3-Projekte habe ich?“ und danach „Wie viele Threads laufen gerade in T3?“.
+Your chosen T3 environment receives the requests you send to agents. Its normal thread history and permissions apply. Settling a thread preserves that history. Android speech may use a network service depending on your device, provider and language packs.
 
-| Unter Einstellungen | Das kannst du ändern |
-| --- | --- |
-| Digitaler Assistent | T3 Talk als Standard wählen. Je nach Hersteller zusätzlich die Seitentaste unter „Gesten“ oder „Tasten“ belegen. |
-| Kompaktansicht | Direkt über der aktuellen App starten. Für eine dauerhaft schwebende Karte beim Appwechsel „Über anderen Apps einblenden“ erlauben. |
-| Stimme & Gespräch | Sprache, Stimme, Begrüßung, Tempo, Stil, Stimmlage, Zuhörreaktionen und Zwischenfragen. GPT-Live interpretiert die Sprechwünsche, die genaue Umsetzung variiert. |
-| Audio-Boost | Aus, +3 oder +6 dB für die empfangene Stimme am Handylautsprecher. Beim Wechsel zu Hörer oder Headset bleibt der Originalpegel erhalten. |
-| Standardprojekt | Projekt oder Servervorgabe wählen, auf Wunsch Projektnamen beim Sprechen erkennen. |
-| Modell für neue Threads | Modell und verfügbare Denkstufe für den nächsten neuen T3-Thread festlegen. Bestehende Threads behalten ihre Konfiguration. |
-| Projektverlauf | Den Hauptthread des aktuellen Projekts öffnen, wechseln oder neu beginnen. |
-| Auto-Settle | Nur kurze Auskünfte, alle erfolgreich abgeschlossenen Einzelaufträge oder aus. Hauptthreads, Rückfragen und Fehler bleiben erhalten. |
+With GPT-Live, audio travels directly between the phone and OpenAI over WebRTC. T3 Talk keeps a short opening buffer in memory while connecting and saves no call recordings. Android Keystore protects stored credentials. Review and revoke MCP access in **T3 Code → Settings → Sharing & access**.
 
-<details>
-<summary>Stimmen, Audio-Boost und die Arbeit eines Agenten ansehen</summary>
-<p align="center">
-  <img src="assets/screens/speech.webp" width="31%" alt="Stimme und Gespräch konfigurieren">
-  &nbsp;&nbsp;<img src="assets/screens/boost.webp" width="31%" alt="Die Stimme am Lautsprecher mit bis zu sechs Dezibel verstärken">
-  &nbsp;&nbsp;<img src="assets/screens/details.webp" width="31%" alt="Modell, letzte Antwort und Aktivität des Agenten">
-</p>
-</details>
+[Voice service and signing](docs/voice-service.md) · [Verification](docs/testing.md) · [Security](SECURITY.md) · [Release notes](CHANGELOG.md)
 
-## Wie die Verbindung funktioniert
-
-```mermaid
-flowchart LR
-  A[Android · T3 Talk] <-->|WebRTC · Sprache| L[GPT-Live]
-  A <-->|Privates HTTPS · Aufträge| G[T3 Talk Dienst]
-  G <-->|OAuth · Standard-MCP| T[T3 Code]
-  G -->|Sprachverbindung einrichten| C[Codex oder OpenAI API]
-  T --> R[Projekte und Agenten]
-```
-
-[Architektur und Fehlerbehebung](docs/setup.md) · [Interaktives Schaubild zum lokalen Öffnen](docs/konzept.html) · [Testverfahren](docs/testing.md) · [Änderungen](CHANGELOG.md) · [Pressebild DE](assets/t3talk.png) · [Social card EN](assets/t3talk-en.png)
-
-T3 Talk ist ein unabhängiges Community-Projekt. T3 Code und OpenAI sind die jeweiligen Anbieter der angebundenen Dienste.
+T3 Talk is an independent community project. It is not affiliated with T3 Code or OpenAI.

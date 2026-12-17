@@ -1,6 +1,6 @@
 # Änderungen
 
-[Einrichtung und Aktualisierung](docs/setup.md#koppeln-und-aktualisieren) · [English overview](README.en.md)
+[Einrichtung und Aktualisierung](docs/setup.md#koppeln-und-aktualisieren) · [English overview](README.md)
 
 ## 0.3.0
 
