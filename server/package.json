@@ -1,0 +1,18 @@
+{
+  "name": "t3talk-gateway",
+  "description": "A private voice bridge from T3 Talk to T3 Code",
+  "private": true,
+  "type": "module",
+  "version": "0.1.0",
+  "engines": { "node": ">=22.18" },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "start": "node dist/src/index.js",
+    "pair": "node dist/src/admin.js pair",
+    "test": "npm run build && node --test dist/test/*.test.js"
+  },
+  "devDependencies": {
+    "@types/node": "22.19.11",
+    "typescript": "5.9.3"
+  }
+}

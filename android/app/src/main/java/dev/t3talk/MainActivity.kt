@@ -1,0 +1,596 @@
+package dev.t3talk
+
+import android.Manifest
+import android.app.Activity
+import android.app.KeyguardManager
+import android.app.role.RoleManager
+import android.content.ComponentName
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.graphics.Color
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.os.SystemClock
+import android.provider.Settings
+import android.service.voice.VoiceInteractionService
+import android.util.TypedValue
+import android.view.Gravity
+import android.view.View
+import android.view.WindowInsets
+import android.view.inputmethod.EditorInfo
+import android.widget.FrameLayout
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.TextView
+import android.widget.Toast
+import dev.t3talk.security.PairingData
+import dev.t3talk.security.PairingInput
+import java.util.Locale
+import kotlin.math.min
+
+class MainActivity : Activity() {
+    private lateinit var screen: Home
+    private var panel: Panel? = null
+    private var pendingStart = false
+    private var resumed = false
+    private var asking = false
+    private var permissionAction = false
+    private var pendingPair: PairingData? = null
+    private var lastStart = -2000L
+    private var refreshed = 0L
+    private val feed by lazy { Jobs(this) }
+
+    override fun onCreate(state: Bundle?) {
+        super.onCreate(state)
+        Talk.initialize(this)
+        screen = Home()
+        if (state == null) consume(intent)
+        setIntent(Intent())
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        consume(intent)
+        setIntent(Intent())
+        render()
+    }
+
+    private fun consume(incoming: Intent) {
+        when {
+            incoming.action == Intent.ACTION_VIEW -> {
+                pendingStart = false
+                val raw = incoming.dataString ?: return
+                pendingPair = runCatching { PairingInput.parse(raw) }.getOrElse {
+                    toast("Dieser Kopplungslink ist ungültig.")
+                    null
+                }
+            }
+            isAssistantIntent(incoming) -> {
+                panel?.dismiss()
+                if (Talk.call == null) pendingStart = true
+            }
+        }
+    }
+
+    internal fun isAssistantIntent(incoming: Intent): Boolean {
+        val name = incoming.component?.className
+        // Explicit intents to the public launcher must never switch on the microphone.
+        if (name != MainActivity::class.java.name && name != AssistantComponent) return false
+        return incoming.action in setOf(Intent.ACTION_ASSIST, "android.intent.action.VOICE_ASSIST", Intent.ACTION_VOICE_COMMAND)
+    }
+
+    override fun onStart() {
+        super.onStart()
+        Talk.changed = ::render
+        Talk.meter = { screen.orbit.amplitude = it }
+        render()
+        main.post(tick)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        resumed = true
+        render()
+        if (Talk.api != null && !Talk.loading && Talk.call == null && (Talk.catalog == null || Talk.error != null)) Talk.refresh()
+    }
+
+    override fun onPause() { resumed = false; super.onPause() }
+
+    override fun onStop() {
+        Talk.changed = null
+        Talk.meter = null
+        main.removeCallbacks(tick)
+        super.onStop()
+    }
+
+    override fun onDestroy() { panel?.dismiss(); super.onDestroy() }
+
+    private val tick = object : Runnable {
+        override fun run() {
+            if (isDestroyed) return
+            val now = SystemClock.elapsedRealtime()
+            screen.render()
+            if (Talk.paired && Talk.catalog != null && now - refreshed > if (Talk.call == null) 21000 else 8000) {
+                refreshed = now
+                Talk.refreshJobs()
+            }
+            main.postDelayed(this, 750)
+        }
+    }
+
+    private fun render() {
+        if (isFinishing || isDestroyed) return
+        screen.render()
+        if (!resumed || Talk.loading || Talk.pairing) return
+        pendingPair?.let { data ->
+            pendingPair = null
+            confirmPair(data)
+            return
+        }
+        if (pendingStart && !asking && !getSystemService(KeyguardManager::class.java).isKeyguardLocked) {
+            pendingStart = false
+            if (!Talk.paired) connect()
+            else if (Talk.call == null && Talk.catalog != null) startConversation()
+        }
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus && ::screen.isInitialized) render()
+    }
+
+    private fun startConversation() {
+        if (!Talk.paired) { connect(); return }
+        if (Talk.catalog == null) { pendingStart = true; Talk.refresh(); return }
+        if (Talk.call != null || asking || !resumed) return
+        val now = SystemClock.elapsedRealtime()
+        if (now - lastStart < 800L) return
+        val permissions = mutableListOf<String>()
+        val firstAsk = !getSharedPreferences("onboarding", MODE_PRIVATE).getBoolean("asked", false)
+        if (!granted(Manifest.permission.RECORD_AUDIO)) permissions += Manifest.permission.RECORD_AUDIO
+        if (firstAsk && Build.VERSION.SDK_INT >= 33 && !granted(Manifest.permission.POST_NOTIFICATIONS))
+            permissions += Manifest.permission.POST_NOTIFICATIONS
+        if (permissions.isNotEmpty()) {
+            asking = true
+            permissionAction = true
+            getSharedPreferences("onboarding", MODE_PRIVATE).edit().putBoolean("asked", true).apply()
+            requestPermissions(permissions.toTypedArray(), REQ_AUDIO)
+            return
+        }
+        lastStart = now
+        runCatching { CallService.action(this, CallService.START) }.onFailure {
+            Talk.error = "Android hat den Start verhindert. Bitte die App erneut öffnen."
+            screen.render()
+        }
+    }
+
+    private fun granted(permission: String) = checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
+
+    override fun onRequestPermissionsResult(code: Int, permissions: Array<out String>, results: IntArray) {
+        super.onRequestPermissionsResult(code, permissions, results)
+        asking = false
+        if (code == REQ_AUDIO && permissionAction) {
+            permissionAction = false
+            if (granted(Manifest.permission.RECORD_AUDIO)) {
+                pendingStart = true
+                render()
+            } else {
+                val p = open("Mikrofon freigeben")
+                p.column.add(label("Damit GPT-Live dich hören kann, erlaube T3 Talk den Mikrofonzugriff während der Nutzung.", 16, soft))
+                p.column.add(button("App-Berechtigungen öffnen") {
+                    p.dismiss()
+                    startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
+                }, top = 24)
+                p.show()
+            }
+        } else if (code == REQ_BT) settings()
+    }
+
+    internal fun open(title: String): Panel {
+        panel?.dismiss()
+        return Panel(this, title).also { panel = it }
+    }
+
+    internal fun toast(text: String) = Toast.makeText(this, text, Toast.LENGTH_LONG).show()
+    internal fun nextCall() { if (Talk.call == null) startConversation() }
+
+    private fun openSetup() {
+        runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(BuildConfig.DEFAULT_SERVER + "/"))) }
+            .onFailure { toast("Bitte öffne die Einrichtungsseite in deinem Browser.") }
+    }
+
+    private fun connect() {
+        if (Talk.pairing || Talk.loading) return
+        val p = open("Server verbinden")
+        val box = p.column
+        if (BuildConfig.DEFAULT_SERVER.isNotBlank()) {
+            box.add(label("Öffne die private Einrichtungsseite mit aktivem Tailscale. Tippe auf „Kopplungslink erstellen“ und kehre hierher zurück.", 15, soft))
+            box.add(button("Einrichtungsseite öffnen", action = ::openSetup), top = 17)
+        }
+        box.add(label("Kopplungslink einfügen", 16, light, true), top = 18)
+        val field = box.add(field("https://…/#pair=…"), top = 12)
+        field.inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+        val error = box.add(label("", 14, pink), top = 8)
+        error.visibility = View.GONE
+        fun parse() {
+            val data = runCatching { PairingInput.parse(field.text.toString()) }
+            data.fold({
+                field.text.clear()
+                confirmPair(it)
+            }, {
+                error.visibility = View.VISIBLE
+                error.setText(R.string.paste_complete_link)
+            })
+        }
+        field.imeOptions = EditorInfo.IME_ACTION_DONE
+        field.setOnEditorActionListener { _, _, _ -> parse(); true }
+        box.add(button("Verbinden", BuildConfig.DEFAULT_SERVER.isBlank(), ::parse), top = 14)
+        p.show()
+    }
+
+    private fun confirmPair(data: PairingData) {
+        if (Talk.call != null) { toast("Beende vor dem Serverwechsel das Gespräch."); return }
+        val p = open(if (Talk.paired) "Server wechseln?" else "Handy koppeln")
+        p.column.add(label(data.baseUrl, 18, lilac, true))
+        p.column.add(label(if (Talk.paired) "Die neue Adresse ersetzt deine bestehende Verbindung. Prüfe, ob sie zu deinem Server gehört."
+            else "Dieser Server verbindet GPT-Live mit deinen Projekten in T3 Code. Prüfe kurz die Adresse.", 15, soft), top = 15)
+        p.column.add(button("Mit diesem Server verbinden") {
+            p.dismiss()
+            Talk.pair(data)
+        }, top = 22)
+        p.show()
+    }
+
+    private fun projects() {
+        val c = Talk.catalog ?: return connect()
+        val p = open("Projekt wählen")
+        Talk.target?.let { job ->
+            p.column.add(row(R.drawable.thread, job.title, "Aktueller Thread · " + job.project, checked = true) { p.dismiss() })
+            p.column.add(row(R.drawable.plus, "Neuer Thread", "Auswahl lösen") { Talk.selectThread(null); p.dismiss() })
+        }
+        p.column.add(row(R.drawable.auto, "Automatisch", "Alle Projekte · Standard " + c.project(c.defaultProject),
+            checked = Talk.projectId == "auto" && Talk.target == null) { Talk.chooseProject("auto"); p.dismiss() })
+        c.projects.sortedWith(compareBy<Project> { it.id != c.defaultProject }.thenBy { it.title }).forEach { project ->
+            p.column.add(row(if (project.id == c.defaultProject) R.drawable.person else R.drawable.folder,
+                displayProject(project.title), if (project.id == c.defaultProject) "Standard" else null,
+                checked = project.id == Talk.projectId && Talk.target == null) {
+                Talk.chooseProject(project.id)
+                p.dismiss()
+            })
+        }
+        p.show()
+    }
+
+    private fun isDefault(): Boolean = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q)
+        getSystemService(RoleManager::class.java).isRoleHeld(RoleManager.ROLE_ASSISTANT)
+    else VoiceInteractionService.isActiveService(this, ComponentName(this, TalkAssistant::class.java))
+
+    private fun assistantSettings() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val roles = getSystemService(RoleManager::class.java)
+            if (roles.isRoleAvailable(RoleManager.ROLE_ASSISTANT) && !isDefault()) {
+                if (runCatching { startActivity(roles.createRequestRoleIntent(RoleManager.ROLE_ASSISTANT)) }.isSuccess) return
+            }
+        }
+        if (runCatching { startActivity(Intent(Settings.ACTION_VOICE_INPUT_SETTINGS)) }.isFailure)
+            runCatching { startActivity(Intent(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS)) }
+    }
+
+    private fun agents(c: Catalog) {
+        val p = open("Modell für neue Threads")
+        p.column.add(row(R.drawable.auto, "Standard", "Vorgabe des Servers oder Projekts", checked = Talk.agent == null) {
+            Talk.chooseAgent(null); p.dismiss()
+        })
+        c.models.forEach { agent ->
+            val selected = Talk.agent?.let { it.model == agent.model && it.provider == agent.provider } == true
+            p.column.add(row(R.drawable.wave, agent.label, agent.provider, checked = selected) {
+                if (agent.levels.isEmpty()) {
+                    Talk.chooseAgent(agent)
+                    p.dismiss()
+                } else {
+                    val levels = open("Denkstufe")
+                    levels.column.add(label(agent.label, 16, lilac, true))
+                    levels.column.add(row(R.drawable.auto, "Standard", agent.defaultLevel, checked = !selected || Talk.agent?.effort == null) {
+                        Talk.chooseAgent(agent)
+                        levels.dismiss()
+                    })
+                    agent.levels.forEach { effort ->
+                        levels.column.add(row(R.drawable.wave, effort, checked = selected && Talk.agent?.effort == effort) {
+                            Talk.chooseAgent(agent.copy(effort = effort))
+                            levels.dismiss()
+                        })
+                    }
+                    levels.show()
+                }
+            })
+        }
+        p.show()
+    }
+
+    private fun settings() {
+        val p = open("Einstellungen")
+        val box = p.column
+        val c = Talk.catalog
+        box.add(row(R.drawable.phone, "Digitaler Assistent", if (isDefault()) "T3 Talk ist als Standard gewählt" else "T3 Talk als Standard wählen") {
+            p.dismiss()
+            assistantSettings()
+        })
+        box.add(label("Bei vielen Geräten kannst du unter „Gesten“ oder „Tasten“ langes Drücken der Einschalttaste dem digitalen Assistenten zuweisen.", 14, soft))
+        if (Build.VERSION.SDK_INT >= 31) {
+            box.add(row(R.drawable.bluetooth, "Bluetooth-Headsets",
+                if (granted(Manifest.permission.BLUETOOTH_CONNECT)) "Für Gespräche aktiviert" else "Optional · Headset freigeben") {
+                if (!granted(Manifest.permission.BLUETOOTH_CONNECT)) {
+                    requestPermissions(arrayOf(Manifest.permission.BLUETOOTH_CONNECT), REQ_BT)
+                } else startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS))
+            }, top = 8)
+        }
+        if (c != null) {
+            box.add(row(R.drawable.auto, "Modell für neue Threads", Talk.agent?.display ?: "Standard") { agents(c) })
+            if (c.mode == "chatgpt") {
+                box.add(row(R.drawable.thread, "Übergabe an T3",
+                    if (Talk.forwardAll) "Jeden Redebeitrag direkt senden" else "Im Gespräch bei Bedarf") {
+                    val choice = open("Übergabe an T3")
+                    choice.column.add(row(R.drawable.wave, "Im Gespräch", "GPT-Live spricht mit dir und übergibt Aufgaben an T3.",
+                        checked = !Talk.forwardAll) {
+                        Talk.forwardEveryTurn(false)
+                        choice.dismiss()
+                    })
+                    choice.column.add(row(R.drawable.thread, "Direkt an T3",
+                        "Jeder abgeschlossene Redebeitrag geht als Auftrag an T3. Für einen festen Gesprächsverlauf vorher einen Thread wählen.",
+                        checked = Talk.forwardAll) {
+                        Talk.forwardEveryTurn(true)
+                        choice.dismiss()
+                    })
+                    choice.column.add(label("Gilt ab dem nächsten Gespräch.", 14, soft), top = 14)
+                    choice.show()
+                })
+            }
+            box.add(row(R.drawable.wave, "GPT-Live", c.source + if (c.voices.size > 1) " · " + Talk.voice else " · Stimme aus Codex",
+                action = if (c.voices.size <= 1) null else ({
+                    val voices = open("Stimme beim nächsten Anruf")
+                    c.voices.forEach { name ->
+                        voices.column.add(row(R.drawable.speaker, name.replaceFirstChar { it.uppercase() }, checked = name == Talk.voice) {
+                            Talk.chooseVoice(name); voices.dismiss()
+                        })
+                    }
+                    voices.show()
+                })))
+            box.add(row(R.drawable.key, "T3 Code", if (c.access == "full-access") "Full Access" else c.access))
+        }
+        box.add(row(R.drawable.link, if (Talk.paired) "Server" else "Server verbinden", Talk.api?.address) { connect() })
+        if (Talk.paired) {
+            box.add(row(R.drawable.refresh, "Verbindung aktualisieren") { p.dismiss(); Talk.refresh() })
+            if (Talk.call == null) box.add(row(R.drawable.close, "Kopplung aufheben", color = pink) {
+                val q = open("Kopplung aufheben?")
+                q.column.add(label("Der Server widerruft den Zugang dieses Handys. Zum erneuten Verbinden brauchst du einen neuen Kopplungslink.", 15, soft))
+                q.column.add(button("Kopplung aufheben") { q.dismiss(); Talk.disconnect() }, top = 20)
+                q.show()
+            })
+        }
+        box.add(label("T3 Talk  " + BuildConfig.VERSION_NAME, 13, soft), top = 13)
+        p.show()
+    }
+
+    private inner class Home {
+        val orbit = Orbit(this@MainActivity)
+        private val back = Backdrop(this@MainActivity)
+        private val project = label("", 15, light, true).single()
+        private val projectIcon = image(R.drawable.person)
+        private val status = label("", 29, light, true).single()
+        private val sub = label("", 15, soft).single()
+        private val jobs = label("", 15, light).single()
+        private val activity = label("", 13, soft).single()
+        private val dot = View(this@MainActivity)
+        private val power: ImageView
+        private val left: ImageView
+        private val right: ImageView
+        private val projectButton = line()
+        private val listButton = line()
+        private val buttons = line()
+        private val beginSetup = button("Handy koppeln") {
+            when {
+                Talk.paired -> Talk.refresh()
+                BuildConfig.DEFAULT_SERVER.isNotBlank() -> openSetup()
+                else -> connect()
+            }
+        }
+        private val setupError = label("", 14, pink)
+        private var lastMode = ""
+        private var lastError: String? = null
+        init {
+            val root = line(false)
+            val compact = resources.configuration.screenHeightDp < 640
+            val horizontal = resources.configuration.screenWidthDp > resources.configuration.screenHeightDp
+            val gutter = if (compact) 18 else 24
+            if (Build.VERSION.SDK_INT >= 30) window.setDecorFitsSystemWindows(false)
+            back.setOnApplyWindowInsetsListener { _, insets ->
+                if (Build.VERSION.SDK_INT >= 30) {
+                    val safe = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
+                    back.setPadding(safe.left, safe.top, safe.right, safe.bottom)
+                }
+                insets
+            }
+            val width = if (resources.configuration.screenWidthDp < if (horizontal) 910 else 520)
+                WIDE else dp(if (horizontal) 910 else 520)
+            back.addView(root, FrameLayout.LayoutParams(width, WIDE, Gravity.CENTER))
+            root.setPadding(dp(gutter), dp(if (compact) 3 else 12), dp(gutter), dp(if (compact) 8 else 22))
+            root.gravity = Gravity.CENTER_HORIZONTAL
+            val top = root.add(line(), WIDE, 48)
+            top.add(image(R.drawable.wave, 0xffd3afff.toInt()), 27, 27, end = 9)
+            top.add(label("T3 Talk", 23, light, true).apply { letterSpacing = -.025f }, 0, WRAP, 1f)
+            top.add(circle(R.drawable.gear, "Einstellungen", 24, 48, light, Color.TRANSPARENT, ::settings), 48, 48)
+
+            val row = if (horizontal) root.add(line(), WIDE, 0, 1f) else root
+            val upper = if (horizontal) row.add(line(false), 0, WIDE, 1f).apply { gravity = Gravity.CENTER_HORIZONTAL } else root
+            val lower = if (horizontal) row.add(line(false), 0, WIDE, 1.08f).apply { gravity = Gravity.CENTER } else root
+            projectButton.apply {
+                background = press(0x0dffffff, 30, 0x20ffffff)
+                pad(16, 8)
+                isFocusable = true
+                minimumHeight = dp(46)
+                setOnClickListener { projects() }
+            }
+            projectButton.add(projectIcon, 18, 18, end = 10)
+            project.maxWidth = dp(min(if (horizontal) 210 else 270, (resources.configuration.screenWidthDp * .55f).toInt()))
+            projectButton.add(project, WRAP)
+            projectButton.add(image(R.drawable.down, soft), 17, 17, start = 10)
+            upper.add(projectButton, WRAP, WRAP, top = if (compact) 5 else 22)
+            upper.add(orbit, WIDE, 0, 1f)
+            orbit.contentDescription = "Gespräch starten"
+            orbit.setOnClickListener { if (Talk.call == null) startConversation() }
+            status.gravity = Gravity.CENTER
+            status.letterSpacing = -.03f
+            status.setAutoSizeTextTypeUniformWithConfiguration(17, 29, 1, TypedValue.COMPLEX_UNIT_SP)
+            status.accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+            lower.add(status, WIDE, 40)
+            sub.gravity = Gravity.CENTER
+            lower.add(sub, WIDE, WRAP, top = 5)
+            if (!horizontal) lower.gap(if (compact) 14 else 32)
+            listButton.apply {
+                pad(16, 10)
+                minimumHeight = dp(if (compact) 50 else 60)
+                background = press(0x0bffffff, 17, 0x17ffffff)
+                isFocusable = true
+                setOnClickListener { when {
+                    Talk.catalog != null -> feed.listJobs()
+                    Talk.paired -> Talk.refresh()
+                    else -> connect()
+                } }
+            }
+            listButton.add(dot, 8, 8, end = 12)
+            val column = listButton.add(line(false), 0, WRAP, 1f)
+            column.add(jobs)
+            column.add(activity, top = 3)
+            listButton.add(image(R.drawable.log), 22, 22, start = 8)
+            lower.add(listButton, top = if (horizontal) 14 else 0)
+            lower.add(buttons, WIDE, WRAP, top = if (compact) 14 else 24)
+            setupError.gravity = Gravity.CENTER
+            lower.add(setupError, top = 12)
+            lower.add(beginSetup, top = if (horizontal) 18 else 8)
+            buttons.gravity = Gravity.CENTER
+            val mainSize = if (compact) 66 else 78
+            val sideSize = if (compact) 50 else 58
+            left = buttons.add(circle(R.drawable.text_input, "T3 schreiben", 24, sideSize) {
+                if (Talk.call != null) CallService.action(this@MainActivity, CallService.MUTE)
+                else if (Talk.catalog != null) feed.write() else connect()
+            }, sideSize, sideSize)
+            power = buttons.add(circle(R.drawable.mic, "Gespräch starten", 32, mainSize, ink, lilac) {
+                if (Talk.call != null) CallService.action(this@MainActivity, CallService.END)
+                else startConversation()
+            }, mainSize, mainSize, start = gutter, end = gutter)
+            right = buttons.add(circle(R.drawable.speaker, "Audioausgabe", 24, sideSize) {
+                if (Talk.call == null) Talk.catalog?.let(::agents) ?: settings() else {
+                    val route = Talk.call?.route.orEmpty()
+                    if (route in listOf("Hörer", "Lautsprecher")) CallService.action(this@MainActivity, CallService.ROUTE)
+                    else toast("Audio über $route")
+                }
+            }, sideSize, sideSize)
+            setContentView(back)
+        }
+
+        fun render() {
+            val call = Talk.call
+            val catalog = Talk.catalog
+            val connected = catalog != null
+            val mode = when {
+                call != null && call.muted -> "muted"
+                call != null -> "live"
+                connected -> "idle"
+                else -> "pair"
+            }
+            val waiting = Talk.loading || Talk.pairing
+            projectButton.visibility = if (connected) View.VISIBLE else View.GONE
+            listButton.visibility = projectButton.visibility
+            buttons.visibility = projectButton.visibility
+            beginSetup.visibility = if (connected || waiting) View.GONE else View.VISIBLE
+            beginSetup.text = if (Talk.paired) getString(R.string.retry) else getString(R.string.pair_phone)
+            setupError.text = Talk.error.orEmpty()
+            setupError.visibility = if (!connected && !waiting && Talk.error != null) View.VISIBLE else View.GONE
+            val dest = Talk.target
+            project.text = dest?.title ?: catalog?.project(Talk.projectId) ?: if (Talk.loading) "Verbindung …" else "Server verbinden"
+            projectIcon.setImageResource(when {
+                dest != null -> R.drawable.thread
+                !connected -> R.drawable.link
+                Talk.projectId == "auto" -> R.drawable.auto
+                Talk.projectId == catalog?.defaultProject -> R.drawable.person
+                else -> R.drawable.folder
+            })
+            if (mode != lastMode) {
+                power.setImageResource(if (call != null) R.drawable.call_end else if (connected) R.drawable.mic else R.drawable.link)
+                power.background = press(if (call != null) 0xffff7587.toInt() else lilac, 99)
+                power.setColorFilter(if (call != null) 0xff310914.toInt() else 0xff30184b.toInt())
+                power.contentDescription = if (call != null) "Auflegen" else if (connected) "Gespräch starten" else "Server verbinden"
+                left.setImageResource(if (call == null) R.drawable.text_input else if (call.muted) R.drawable.mic else R.drawable.mic_off)
+                left.background = press(if (call?.muted == true) 0xff78405e.toInt() else quiet, 99)
+                left.contentDescription = if (call == null) "T3 schreiben" else if (call.muted) "Mikrofon einschalten" else "Stummschalten"
+                left.visibility = if (connected) View.VISIBLE else View.INVISIBLE
+                right.visibility = left.visibility
+                orbit.isClickable = connected && call == null
+                orbit.isFocusable = orbit.isClickable
+                orbit.contentDescription = if (orbit.isClickable) power.contentDescription else null
+                lastMode = mode
+            }
+            right.setImageResource(when {
+                call == null -> R.drawable.auto
+                call.route == "Hörer" -> R.drawable.phone
+                call.route.startsWith("Bluetooth") -> R.drawable.bluetooth
+                call.route == "Lautsprecher" -> R.drawable.speaker
+                else -> R.drawable.headset
+            })
+            right.contentDescription = if (call == null) "Modell wählen" else "Audioausgabe · " + call.route
+            val seconds = if (call != null && call.began != 0L) (SystemClock.elapsedRealtime() - call.began) / 1000 else 0L
+            val duration = String.format(Locale.ROOT, "%02d:%02d", seconds / 60, seconds % 60)
+            val title = when {
+                call != null -> call.status
+                Talk.pairing -> "Kopple Gerät …"
+                Talk.loading && !connected -> "Verbinde …"
+                connected -> "Bereit"
+                Talk.paired -> "Verbindung prüfen"
+                else -> "Willkommen"
+            }
+            if (status.text != title) status.text = title
+            sub.text = when {
+                call != null && call.began != 0L -> (if (call.directMode) "Direkt an T3" else "GPT-Live") + "  ·  $duration"
+                call != null -> "GPT-Live  ·  " + catalog?.source
+                connected -> "Tippe auf das Mikrofon"
+                Talk.loading || Talk.pairing -> "T3 Talk"
+                Talk.paired -> "Tippe für einen neuen Versuch"
+                else -> "Verbinde dein Handy mit T3 Code"
+            }
+            orbit.mode = when {
+                call?.muted == true -> Orbit.Mode.MUTED
+                call != null && !call.listening -> Orbit.Mode.CONNECTING
+                title == "T3 spricht" -> Orbit.Mode.SPEAKING
+                call != null -> Orbit.Mode.LISTENING
+                else -> Orbit.Mode.STILL
+            }
+            val count = maxOf(Talk.activeCount, call?.busy ?: 0)
+            val note = call?.hint?.takeIf { it.isNotBlank() } ?: Talk.error
+                ?: Talk.jobs.firstOrNull { it.live }?.let { it.model + " · " + it.title }
+            jobs.text = when {
+                !connected && Talk.paired -> "Server erneut verbinden"
+                !connected -> "Handy koppeln"
+                count == 0 -> "Aufträge und Verlauf"
+                count == 1 -> "1 Auftrag läuft"
+                else -> "$count Aufträge laufen"
+            }
+            activity.text = note.orEmpty()
+            activity.setTextColor(if (Talk.error != null) pink else soft)
+            activity.visibility = if (note.isNullOrBlank()) View.GONE else View.VISIBLE
+            dot.background = rounded(when {
+                Talk.error != null -> pink
+                connected -> green
+                else -> lilac
+            })
+            if (connected && Talk.error != null && Talk.error != lastError && resumed) toast(Talk.error!!)
+            lastError = Talk.error
+        }
+    }
+
+    companion object {
+        const val AssistantComponent = "dev.t3talk.Assistant"
+        private const val REQ_AUDIO = 10
+        private const val REQ_BT = 11
+    }
+}

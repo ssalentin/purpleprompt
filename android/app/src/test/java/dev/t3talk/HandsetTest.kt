@@ -1,0 +1,197 @@
+package dev.t3talk
+
+import android.Manifest
+import android.app.Application
+import android.app.Dialog
+import android.content.ComponentName
+import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.net.Uri
+import android.view.View
+import android.view.ViewGroup
+import android.widget.ImageView
+import android.widget.TextView
+import org.junit.After
+import org.junit.Assert.*
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.android.controller.ActivityController
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import org.robolectric.annotation.LooperMode
+import org.robolectric.shadows.ShadowDialog
+import java.io.File
+
+/**
+ * Render the same Activity and dialogs shipped in the APK with Android's native graphics.
+ * Screenshots are build outputs for manual inspection, never captured from a user's phone.
+ */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [36], qualifiers = "de-rDE-w412dp-h892dp-xxhdpi")
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@LooperMode(LooperMode.Mode.PAUSED)
+class HandsetTest {
+    private val app: Application get() = RuntimeEnvironment.getApplication()
+    private var screen: ActivityController<MainActivity>? = null
+    private val api = DemoApi()
+    private fun start(intent: Intent = Intent(app, MainActivity::class.java).setAction(Intent.ACTION_MAIN)): MainActivity {
+        val controller = Robolectric.buildActivity(MainActivity::class.java, intent).setup()
+        screen = controller
+        until { !Talk.loading }
+        advance(50)
+        return controller.get()
+    }
+
+    @After fun reset() {
+        Talk.call?.close()
+        Talk.call = null
+        screen?.pause()?.stop()?.destroy()
+        Talk.api = null
+        Talk.catalog = null
+        Talk.jobs = emptyList()
+        Talk.activeCount = 0
+        Talk.target = null
+        Talk.error = null
+    }
+
+    @Test fun noSilentPairOrVoiceStartFromExternalIntents() {
+        val link = "t3talk://pair?server=https%3A%2F%2Ftalk.example.org&code=demo_ticket_123"
+        val a = start(Intent(Intent.ACTION_VIEW, Uri.parse(link)).setComponent(ComponentName(app, "dev.t3talk.Launcher")))
+        assertNull(Talk.api)
+        assertNull(Talk.call)
+        assertNull(a.intent.data)
+        val confirm = ShadowDialog.getLatestDialog()
+        assertTrue(confirm.isShowing)
+        assertNotNull(confirm.content().text("https://talk.example.org"))
+        assertFalse(confirm.content().elements().filterIsInstance<TextView>().any { it.text.contains("demo_ticket") })
+        confirm.dismiss()
+        val fakeAssist = Intent(Intent.ACTION_ASSIST).setComponent(ComponentName(app, "dev.t3talk.Launcher"))
+        assertFalse(a.isAssistantIntent(fakeAssist))
+        assertTrue(a.isAssistantIntent(Intent(Intent.ACTION_ASSIST).setComponent(ComponentName(app, MainActivity.AssistantComponent))))
+        assertTrue(a.isAssistantIntent(Intent(app, MainActivity::class.java).setAction(Intent.ACTION_ASSIST)))
+        assertFalse(a.isAssistantIntent(Intent(Intent.ACTION_MAIN).setComponent(ComponentName(app, MainActivity.AssistantComponent))))
+        assertNull(shadowOf(app).nextStartedService)
+    }
+
+    @Test fun assistantStartsForegroundConversationOnlyAfterMicGrant() {
+        val a = start()
+        withCatalog(api)
+        shadowOf(app).denyPermissions(Manifest.permission.RECORD_AUDIO)
+        val assist = Intent(app, MainActivity::class.java).setAction(Intent.ACTION_ASSIST)
+        screen!!.newIntent(assist)
+        val req = shadowOf(a).lastRequestedPermission
+        assertTrue(req.requestedPermissions.contains(Manifest.permission.RECORD_AUDIO))
+        assertNull(shadowOf(app).nextStartedService)
+        shadowOf(app).grantPermissions(Manifest.permission.RECORD_AUDIO)
+        a.onRequestPermissionsResult(req.requestCode, req.requestedPermissions, IntArray(req.requestedPermissions.size))
+        val intent = shadowOf(app).nextStartedService
+        assertEquals(CallService.START, intent.action)
+        assertEquals(CallService::class.java.name, intent.component?.className)
+        screen!!.newIntent(assist)
+        assertNull(shadowOf(app).nextStartedService)
+    }
+
+    @Test fun portraitHomeAndActivity() {
+        val a = start()
+        val root = a.content()
+        root.capture("welcome")
+        withCatalog(api)
+        assertNotNull(root.text("Bereit"))
+        root.capture("ready")
+        assertNotNull(root.text("Personal Assistant"))
+        val peer = DemoPeer()
+        val call = peer.newCall(api)
+        Talk.call = call
+        call.start()
+        until { call.listening }
+        advance(42000)
+        assertTrue(peer.mic)
+        assertNotNull(root.text("Ich höre zu"))
+        assertNotNull(root.text("2 Aufträge laufen"))
+        root.capture("talk")
+        call.toggleMute()
+        assertFalse(peer.mic)
+        assertNotNull(root.text("Stummgeschaltet"))
+        call.toggleMute()
+        root.press("Personal Assistant")
+        var dialog = ShadowDialog.getLatestDialog()
+        assertNotNull(dialog.content().text("Automatisch"))
+        root.capture("projects", dialog)
+        dialog.content().press("Automatisch")
+        assertEquals("auto", Talk.projectId)
+        root.press("2 Aufträge laufen")
+        dialog = ShadowDialog.getLatestDialog()
+        until { dialog.content().hasText(api.jobs.first().title) }
+        root.capture("jobs", dialog)
+        dialog.content().press(api.jobs.first().title)
+        dialog = ShadowDialog.getLatestDialog()
+        until { dialog.content().hasText("Aktivität") }
+        root.capture("details", dialog)
+        dialog.dismiss()
+        root.elements().first { it.contentDescription == "Einstellungen" }.performClick()
+        dialog = ShadowDialog.getLatestDialog()
+        assertNotNull(dialog.content().text("Digitaler Assistent"))
+        root.capture("settings", dialog)
+    }
+
+    @Test @Config(qualifiers = "de-rDE-w320dp-h568dp-xhdpi")
+    fun smallPhone() = compact("small")
+
+    @Test @Config(qualifiers = "de-rDE-w800dp-h360dp-land-xhdpi")
+    fun landscapePhone() = compact("landscape")
+
+    private fun compact(name: String) {
+        val root = start().content()
+        withCatalog(api)
+        root.capture(name)
+        val button = root.elements().filterIsInstance<ImageView>().single { it.contentDescription == "Gespräch starten" }
+        val coords = IntArray(2)
+        button.getLocationInWindow(coords)
+        assertTrue("Start must fit", button.width >= button.context.dp(48) && coords[1] + button.height <= root.height)
+        assertTrue("Orbit must stay visible", root.elements().filterIsInstance<Orbit>().first().height > 0)
+    }
+
+    private fun MainActivity.content() = findViewById<ViewGroup>(android.R.id.content).getChildAt(0)
+    private fun Dialog.content() = findViewById<ViewGroup>(android.R.id.content).getChildAt(0)
+    private fun View.elements(): Sequence<View> = sequence {
+        yield(this@elements)
+        if (this@elements is ViewGroup) for (i in 0 until childCount) yieldAll(getChildAt(i).elements())
+    }
+    private fun View.hasText(value: String) = elements().any { it is TextView && it.text.toString() == value }
+    private fun View.text(value: String) = elements().filterIsInstance<TextView>().first { it.text.toString() == value }
+    private fun View.press(value: String) {
+        var v: View = text(value)
+        while (!v.isClickable) v = v.parent as View
+        check(v.performClick())
+        advance(40)
+    }
+
+    private fun View.capture(name: String, panel: Dialog? = null) {
+        advance(40)
+        val w = resources.displayMetrics.widthPixels
+        val h = resources.displayMetrics.heightPixels
+        fun exact(px: Int) = View.MeasureSpec.makeMeasureSpec(px, View.MeasureSpec.EXACTLY)
+        measure(exact(w), exact(h))
+        layout(0, 0, w, h)
+        val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bmp)
+        draw(canvas)
+        if (panel != null) {
+            val child = panel.content()
+            val maxHeight = (h * .85).toInt()
+            child.measure(exact(w), View.MeasureSpec.makeMeasureSpec(maxHeight, View.MeasureSpec.AT_MOST))
+            child.layout(0, 0, w, child.measuredHeight)
+            canvas.drawColor(0x94000000.toInt())
+            canvas.translate(0f, (h - child.height).toFloat())
+            child.draw(canvas)
+        }
+        val dir = File("build/screens").also { it.mkdirs() }
+        File(dir, "$name.png").outputStream().use { check(bmp.compress(Bitmap.CompressFormat.PNG, 100, it)) }
+        bmp.recycle()
+    }
+}

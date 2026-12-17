@@ -1,0 +1,202 @@
+package dev.t3talk
+
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import dev.t3talk.security.DeviceCredentials
+import dev.t3talk.security.PairingData
+import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.IOException
+import java.util.UUID
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+
+internal val main = Handler(Looper.getMainLooper())
+private val workers = Executors.newFixedThreadPool(6)
+
+internal fun <T> async(block: () -> T, done: (Result<T>) -> Unit) {
+    workers.execute {
+        val result = runCatching(block)
+        main.post { done(result) }
+    }
+}
+
+internal fun Throwable?.display(): String = when (this) {
+    is Problem -> message ?: "Verbindung fehlgeschlagen."
+    is java.net.SocketTimeoutException -> "Der Server braucht länger. Schau in den Aufträgen nach."
+    is javax.net.ssl.SSLException -> "Die sichere Verbindung ist fehlgeschlagen. Serveradresse prüfen."
+    is IOException -> "Server nicht erreichbar. Prüfe Internet und privates Netzwerk."
+    else -> "Verbindung fehlgeschlagen. Bitte erneut versuchen."
+}
+
+internal class Problem(val code: String, message: String) : IOException(message)
+internal data class Project(val id: String, val title: String)
+internal data class Agent(
+    val provider: String, val model: String, val label: String,
+    val levels: List<String> = emptyList(), val defaultLevel: String? = null, val effort: String? = null,
+) {
+    val display get() = if (effort == null) label else "$label · $effort"
+}
+internal data class Catalog(
+    val projects: List<Project>,
+    val defaultProject: String,
+    val models: List<Agent>,
+    val mode: String,
+    val voices: List<String>,
+    val access: String,
+) {
+    fun project(id: String) = if (id == "auto") "Automatisch" else
+        projects.firstOrNull { it.id == id }?.title?.let(::displayProject) ?: "Projekt wählen"
+
+    val source get() = if (mode == "chatgpt") "ChatGPT-Abo" else "OpenAI API"
+}
+
+internal fun displayProject(title: String) = when (title.lowercase()) {
+    "personal-assistant" -> "Personal Assistant"
+    "no project" -> "Ohne Projekt"
+    "t3talk" -> "T3 Talk"
+    else -> title.replaceFirstChar { it.uppercase() }
+}
+internal data class ActivityLine(val text: String, val time: String, val kind: String)
+internal data class Job(
+    val id: String, val title: String, val status: String, val projectId: String,
+    val project: String, val model: String, val runId: String?, val updatedAt: String,
+    val text: String, val answer: String, val waiting: Boolean, val activity: List<ActivityLine>,
+    val link: String?, val children: Int, val parent: String?,
+) {
+    val live get() = status in setOf("preparing", "queued", "starting", "running", "waiting")
+    val state get() = when {
+        waiting -> "Rückfrage"
+        status == "waiting" -> "Wartet"
+        status == "queued" -> "Warteschlange"
+        status == "preparing" || status == "starting" -> "Startet"
+        status == "running" -> "Läuft"
+        status == "failed" -> "Fehler"
+        status in setOf("cancelled", "interrupted", "rolled_back") -> "Gestoppt"
+        status == "found" -> "Treffer"
+        else -> "Fertig"
+    }
+}
+internal data class JobPage(val jobs: List<Job>, val next: Int?, val active: Int)
+internal data class Dispatch(val id: String?, val runId: String?, val text: String, val watching: Boolean)
+internal data class Answer(val sdp: String, val subscription: Boolean) {
+    override fun toString() = "Answer(subscription=$subscription)"
+}
+internal data class Selection(val projectId: String, val agent: Agent?, val threadId: String? = null)
+internal fun id() = UUID.randomUUID().toString()
+
+private fun JSONObject.str(key: String) = (opt(key) as? String)?.takeIf(String::isNotBlank)
+private fun <T> JSONArray?.items(block: (JSONObject) -> T): List<T> =
+    if (this == null) emptyList() else List(length()) { block(getJSONObject(it)) }
+
+private fun job(r: JSONObject) = Job(
+    r.getString("id"), r.getString("title"), r.getString("status"), r.getString("projectId"),
+    displayProject(r.optString("project", "T3")), r.str("model") ?: "", r.str("runId"), r.str("updatedAt").orEmpty(),
+    r.str("text").orEmpty(), r.str("answer").orEmpty(), r.optBoolean("waiting"),
+    r.optJSONArray("activity").items { ActivityLine(it.getString("text"), it.optString("time"), it.optString("kind")) },
+    r.str("link"), r.optInt("children"), r.str("parent"),
+)
+
+internal interface TalkApi {
+    val address: String
+    fun catalog(): Catalog
+    fun createSession(sdp: String, voice: String, direct: Boolean): Answer
+    fun threads(query: String = "", project: String? = null, cursor: Int = 0): JobPage
+    fun detail(thread: String, run: String? = null, full: Boolean = false): Job
+    fun dispatch(session: String, key: String, target: Selection, message: String, context: String, direct: Boolean = false): Dispatch
+    fun interrupt(job: Job): Unit
+    fun revoke(): Unit
+}
+
+/** Android speaks only to the paired server over HTTPS. Audio goes over the separate RTC peer. */
+internal class Gateway(private val device: DeviceCredentials) : TalkApi {
+    override val address get() = device.baseUrl
+    private fun get(path: String, params: Map<String, String?> = emptyMap()) =
+        request(address, path, device.token, params = params)
+
+    override fun catalog(): Catalog {
+        val r = get("bootstrap")
+        val voices = r.getJSONArray("voices")
+        return Catalog(
+            r.getJSONArray("projects").items { Project(it.getString("id"), it.getString("title")) },
+            r.getString("defaultProjectId"),
+            r.optJSONArray("models").items {
+                val option = it.optJSONArray("options")?.optJSONObject(0)
+                val levels = option?.optJSONArray("values")
+                Agent(it.getString("provider"), it.getString("model"), it.getString("label"),
+                    if (levels == null) emptyList() else List(levels.length()) { n -> levels.getString(n) },
+                    option?.str("default"))
+            },
+            r.getString("mode"), List(voices.length()) { voices.getString(it) }, r.getString("access"),
+        )
+    }
+
+    override fun createSession(sdp: String, voice: String, direct: Boolean): Answer {
+        val r = request(address, "session", device.token, JSONObject().put("sdp", sdp).put("voice", voice).put("direct", direct))
+        return Answer(r.getString("sdp"), r.getString("mode") == "chatgpt")
+    }
+
+    override fun threads(query: String, project: String?, cursor: Int): JobPage {
+        val r = get("threads", mapOf("q" to query, "project" to project, "cursor" to cursor.toString()))
+        return JobPage(r.getJSONArray("threads").items(::job),
+            if (r.isNull("nextCursor")) null else r.optInt("nextCursor"), r.optInt("activeCount"))
+    }
+
+    override fun detail(thread: String, run: String?, full: Boolean): Job =
+        job(get("thread", mapOf("id" to thread, "run" to run, "full" to if (full) "1" else "0")))
+
+    override fun dispatch(session: String, key: String, target: Selection, message: String, context: String, direct: Boolean): Dispatch {
+        val payload = JSONObject().put("sessionId", session).put("requestId", key).put("projectId", target.projectId)
+            .put("threadId", target.threadId).put("message", message).put("context", context.takeIf(String::isNotBlank))
+            .put("provider", target.agent?.provider).put("model", target.agent?.model)
+            .put("effort", target.agent?.effort).put("direct", direct)
+        val r = request(address, "dispatch", device.token, payload)
+        return Dispatch(r.str("threadId"), r.str("runId"), r.getString("text"), r.getBoolean("watching"))
+    }
+
+    override fun interrupt(job: Job) {
+        request(address, "interrupt", device.token, JSONObject()
+            .put("threadId", job.id).put("requestId", id()).put("runId", job.runId))
+    }
+
+    override fun revoke() { request(address, "device", device.token, delete = true) }
+
+    companion object {
+        private val client = OkHttpClient.Builder()
+            .connectTimeout(9, TimeUnit.SECONDS).readTimeout(35, TimeUnit.SECONDS)
+            .callTimeout(40, TimeUnit.SECONDS).followSslRedirects(false).followRedirects(false)
+            .retryOnConnectionFailure(false).build()
+
+        fun pair(data: PairingData): DeviceCredentials {
+            val r = request(data.baseUrl, "pair", null,
+                JSONObject().put("code", data.code).put("name", Build.MODEL.take(60)))
+            return DeviceCredentials(data.baseUrl, r.getString("token"))
+        }
+
+        private fun request(base: String, endpoint: String, token: String?, body: JSONObject? = null,
+                            params: Map<String, String?> = emptyMap(), delete: Boolean = false): JSONObject {
+            val url = "$base/v1/$endpoint".toHttpUrl().newBuilder()
+            params.forEach { (key, value) -> if (value != null) url.addQueryParameter(key, value) }
+            val builder = Request.Builder().url(url.build()).header("Accept", "application/json")
+            if (token != null) builder.header("Authorization", "Bearer $token")
+            if (body != null) builder.post(body.toString().toRequestBody("application/json".toMediaType()))
+            if (delete) builder.delete()
+            client.newCall(builder.build()).execute().use { response ->
+                val source = response.body.source()
+                if (source.request(2L * 1024 * 1024 + 1)) throw Problem("size", "Die Antwort ist zu groß.")
+                val obj = runCatching { JSONObject(source.readUtf8()) }.getOrNull()
+                if (!response.isSuccessful) {
+                    throw Problem(obj?.str("error") ?: "http", obj?.str("message")?.take(240)
+                        ?: "Der Server antwortet mit HTTP " + response.code + ".")
+                }
+                return obj ?: throw Problem("invalid", "Diese Adresse ist kein T3 Talk Server.")
+            }
+        }
+    }
+}

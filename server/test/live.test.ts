@@ -1,0 +1,798 @@
+import assert from "node:assert/strict";
+import * as fs from "node:fs/promises";
+import * as http from "node:http";
+import * as net from "node:net";
+import type { AddressInfo } from "node:net";
+import * as os from "node:os";
+import * as path from "node:path";
+import { afterEach, describe, it } from "node:test";
+
+import { loadConfig } from "../src/config.js";
+import { Devices } from "../src/devices.js";
+import { PublicError } from "../src/errors.js";
+import { createCall, liveInstructions, voices, type LiveConfig } from "../src/live.js";
+import { gateway } from "../src/server.js";
+import { T3, type T3Transport } from "../src/t3.js";
+
+const VALID_OFFER_SDP = [
+  "v=0",
+  "o=- 4611731400430051336 2 IN IP4 127.0.0.1",
+  "s=-",
+  "t=0 0",
+  "m=audio 9 UDP/TLS/RTP/SAVPF 111",
+  "a=mid:0",
+  "m=application 9 UDP/DTLS/SCTP webrtc-datachannel",
+  "a=mid:1",
+  "",
+].join("\r\n");
+
+const VALID_ANSWER_SDP = [
+  "v=0",
+  "o=- 9999999 2 IN IP4 127.0.0.1",
+  "s=-",
+  "t=0 0",
+  "m=audio 9 UDP/TLS/RTP/SAVPF 111",
+  "m=application 9 UDP/DTLS/SCTP webrtc-datachannel",
+  "",
+].join("\r\n");
+
+const SECRET_API_KEY = "placeholder-test-live-value-0011223344";
+
+const tempDirs: string[] = [];
+const activeServers: Array<http.Server | net.Server> = [];
+
+afterEach(async () => {
+  while (activeServers.length > 0) {
+    const server = activeServers.pop()!;
+    await new Promise<void>((resolve) => {
+      server.close(() => resolve());
+      if ("closeAllConnections" in server && typeof server.closeAllConnections === "function") {
+        server.closeAllConnections();
+      }
+    });
+  }
+  while (tempDirs.length > 0) {
+    const dir = tempDirs.pop()!;
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
+async function makeTempDir(prefix = "t3talk-live-test-"): Promise<string> {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), prefix));
+  tempDirs.push(dir);
+  return dir;
+}
+
+type FakeCodexBehavior =
+  | "ok"
+  | "account_api_key"
+  | "account_null"
+  | "rpc_error_401"
+  | "realtime_error_auth"
+  | "rpc_error_429"
+  | "realtime_error_limit"
+  | "rpc_error_generic"
+  | "eof_early"
+  | "invalid_json"
+  | "bad_sdp"
+  | "hang_after_init";
+
+interface CodexLogEntry {
+  type: "start" | "msg";
+  argv?: string[];
+  cwd?: string;
+  envKeys?: string[];
+  lang?: string;
+  pid?: number;
+  data?: Record<string, unknown>;
+}
+
+async function createFakeCodex(options: {
+  behavior: FakeCodexBehavior;
+  answerSdp?: string;
+  notifyPort?: number;
+}) {
+  const dir = await makeTempDir("t3talk-codex-");
+  const logFile = path.join(dir, "codex.ndjson");
+  const scriptPath = path.join(dir, "fake-codex.mjs");
+  const cfg = {
+    logFile,
+    behavior: options.behavior,
+    answerSdp: options.answerSdp ?? VALID_ANSWER_SDP,
+    notifyPort: options.notifyPort ?? 0,
+  };
+
+  const script = `#!/usr/bin/env node
+import * as fs from "node:fs";
+import * as net from "node:net";
+import { createInterface } from "node:readline";
+
+const cfg = ${JSON.stringify(cfg)};
+const log = (entry) => fs.appendFileSync(cfg.logFile, JSON.stringify(entry) + "\\n");
+const send = (payload) => process.stdout.write(JSON.stringify(payload) + "\\n");
+
+log({
+  type: "start",
+  argv: process.argv.slice(2),
+  cwd: process.cwd(),
+  envKeys: Object.keys(process.env),
+  lang: process.env.LANG,
+  pid: process.pid,
+});
+
+process.on("SIGTERM", () => process.exit(0));
+process.stdin.on("end", () => process.exit(0));
+
+const rl = createInterface({ input: process.stdin });
+rl.on("line", (line) => {
+  const m = JSON.parse(line);
+  log({ type: "msg", data: m });
+
+  if (m.id === 1 && m.method === "initialize") {
+    if (cfg.behavior === "invalid_json") {
+      process.stdout.write("not-valid-json\\n");
+      process.exit(0);
+    }
+    if (cfg.behavior === "eof_early") {
+      process.exit(0);
+    }
+    if (cfg.behavior === "hang_after_init") {
+      if (cfg.notifyPort) {
+        const sock = net.connect(cfg.notifyPort, "127.0.0.1", () => sock.end());
+        sock.on("error", () => {});
+      }
+      return;
+    }
+    send({ id: 1, result: { serverInfo: { name: "fake-codex" } } });
+    return;
+  }
+
+  if (m.id === 2 && m.method === "account/read") {
+    if (cfg.behavior === "rpc_error_401") {
+      send({ id: 2, error: { code: -32000, message: "401 Not authenticated" } });
+      return;
+    }
+    if (cfg.behavior === "account_api_key") {
+      send({ id: 2, result: { account: { type: "apiKey" } } });
+      return;
+    }
+    if (cfg.behavior === "account_null") {
+      send({ id: 2, result: { account: null } });
+      return;
+    }
+    send({ id: 2, result: { account: { type: "chatgpt" } } });
+    return;
+  }
+
+  if (m.id === 3 && m.method === "thread/start") {
+    if (cfg.behavior === "rpc_error_generic") {
+      send({ id: 3, error: { code: -32000, message: "Internal codex error Bearer sk-codex-secret-999" } });
+      return;
+    }
+    send({ id: 3, result: { thread: { id: "codex-thread-42" } } });
+    return;
+  }
+
+  if (m.id === 4 && m.method === "thread/realtime/start") {
+    if (cfg.behavior === "rpc_error_429") {
+      send({ id: 4, error: { code: -32000, message: "HTTP 429 usage limit reached" } });
+      return;
+    }
+    if (cfg.behavior === "realtime_error_auth") {
+      send({ method: "thread/realtime/error", params: { message: "Please sign in with ChatGPT" } });
+      return;
+    }
+    if (cfg.behavior === "realtime_error_limit") {
+      send({ method: "thread/realtime/error", params: { message: "Rate limit exceeded" } });
+      return;
+    }
+    if (cfg.behavior === "bad_sdp") {
+      send({ method: "thread/realtime/sdp", params: { sdp: "not-a-valid-sdp" } });
+      return;
+    }
+    // Emit an unrelated notification before the SDP to verify filtering.
+    send({ method: "thread/realtime/started", params: { threadId: m.params?.threadId } });
+    send({ method: "thread/realtime/sdp", params: { sdp: cfg.answerSdp } });
+  }
+});
+`;
+
+  await fs.writeFile(scriptPath, script, { mode: 0o700 });
+  return {
+    codexPath: scriptPath,
+    async readLog(): Promise<CodexLogEntry[]> {
+      try {
+        const raw = await fs.readFile(logFile, "utf8");
+        return raw
+          .trim()
+          .split("\n")
+          .filter(Boolean)
+          .map((line) => JSON.parse(line) as CodexLogEntry);
+      } catch {
+        return [];
+      }
+    },
+  };
+}
+
+function minimalTransport(): T3Transport {
+  return {
+    async call<T>(name: string): Promise<T> {
+      if (name === "t3_project_list") {
+        return { projects: [{ id: "p1", title: "Personal Assistant" }], nextCursor: null } as T;
+      }
+      if (name === "orchestrator_capabilities") {
+        return { providers: [] } as T;
+      }
+      throw new Error(`Unexpected call: ${name}`);
+    },
+  };
+}
+
+function httpPostJson(
+  baseUrl: string,
+  reqPath: string,
+  payload: unknown,
+  headers: Record<string, string> = {},
+): Promise<{ status: number; text: string; json<T = Record<string, unknown>>(): T }> {
+  return new Promise((resolve, reject) => {
+    const url = new URL(reqPath, baseUrl);
+    const body = Buffer.from(JSON.stringify(payload), "utf8");
+    const req = http.request(
+      {
+        hostname: url.hostname,
+        port: Number(url.port),
+        path: url.pathname + url.search,
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "Content-Length": String(body.length),
+          ...headers,
+        },
+        agent: false,
+      },
+      (res) => {
+        const chunks: Buffer[] = [];
+        res.on("data", (c: Buffer) => chunks.push(c));
+        res.on("end", () => {
+          const text = Buffer.concat(chunks).toString("utf8");
+          resolve({
+            status: res.statusCode ?? 0,
+            text,
+            json<T = Record<string, unknown>>() {
+              return JSON.parse(text) as T;
+            },
+          });
+        });
+      },
+    );
+    req.on("error", reject);
+    req.write(body);
+    req.end();
+  });
+}
+
+describe("createCall SDP and voice validation", () => {
+  it("rejects malformed, oversized, video, or incomplete SDP offers before touching upstream", async () => {
+    let touched = false;
+    const neverFetch: typeof fetch = async () => {
+      touched = true;
+      throw new Error("should not be called");
+    };
+    const neverCodex = async () => {
+      touched = true;
+      return VALID_ANSWER_SDP;
+    };
+
+    const badSdps = [
+      "o=- 1 2\r\nm=audio 9\r\nm=application 9\r\n",
+      VALID_OFFER_SDP + "a=pad:" + "x".repeat(65537),
+      "v=0\r\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\n",
+      "v=0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\n",
+      VALID_OFFER_SDP + "m=video 9 UDP/TLS/RTP/SAVPF 96\r\n",
+    ];
+
+    const apiCfg: LiveConfig = { mode: "api", codex: "codex", apiKey: SECRET_API_KEY };
+    const chatgptCfg: LiveConfig = { mode: "chatgpt", codex: "codex" };
+
+    for (const sdp of badSdps) {
+      await assert.rejects(
+        () => createCall(apiCfg, sdp, "cedar", new AbortController().signal, neverFetch, neverCodex),
+        (err: unknown) => err instanceof PublicError && err.status === 400 && err.code === "bad_input",
+      );
+      await assert.rejects(
+        () => createCall(chatgptCfg, sdp, "default", new AbortController().signal, neverFetch, neverCodex),
+        (err: unknown) => err instanceof PublicError && err.status === 400 && err.code === "bad_input",
+      );
+    }
+    assert.equal(touched, false);
+  });
+
+  it("enforces voice allowlist per auth mode before touching upstream", async () => {
+    let touched = false;
+    const neverFetch: typeof fetch = async () => {
+      touched = true;
+      throw new Error("should not be called");
+    };
+    const neverCodex = async () => {
+      touched = true;
+      return VALID_ANSWER_SDP;
+    };
+
+    await assert.rejects(
+      () =>
+        createCall(
+          { mode: "chatgpt", codex: "codex" },
+          VALID_OFFER_SDP,
+          "cedar",
+          new AbortController().signal,
+          neverFetch,
+          neverCodex,
+        ),
+      (err: unknown) => err instanceof PublicError && err.status === 400 && err.code === "bad_input",
+    );
+
+    for (const invalidApiVoice of ["default", "unknown-voice", ""]) {
+      await assert.rejects(
+        () =>
+          createCall(
+            { mode: "api", codex: "codex", apiKey: SECRET_API_KEY },
+            VALID_OFFER_SDP,
+            invalidApiVoice,
+            new AbortController().signal,
+            neverFetch,
+            neverCodex,
+          ),
+        (err: unknown) => err instanceof PublicError && err.status === 400 && err.code === "bad_input",
+      );
+    }
+    assert.equal(touched, false);
+
+    // Every voice declared in voices.api is accepted in API mode.
+    const okFetch: typeof fetch = async () =>
+      new Response(JSON.stringify({ transport: { sdp: VALID_ANSWER_SDP } }), { status: 200 });
+    for (const voice of voices.api) {
+      const res = await createCall(
+        { mode: "api", codex: "codex", apiKey: SECRET_API_KEY },
+        VALID_OFFER_SDP,
+        voice,
+        new AbortController().signal,
+        okFetch,
+      );
+      assert.equal(res.mode, "api");
+      assert.equal(res.sdp, VALID_ANSWER_SDP);
+    }
+  });
+});
+
+describe("mocked GPT-Live API (mode: api)", () => {
+  it("fails with 503 api_key when apiKey is missing without invoking fetch", async () => {
+    let called = false;
+    const fakeFetch: typeof fetch = async () => {
+      called = true;
+      return new Response("{}");
+    };
+    await assert.rejects(
+      () =>
+        createCall(
+          { mode: "api", codex: "codex", apiKey: undefined },
+          VALID_OFFER_SDP,
+          "cedar",
+          new AbortController().signal,
+          fakeFetch,
+        ),
+      (err: unknown) => err instanceof PublicError && err.status === 503 && err.code === "api_key",
+    );
+    assert.equal(called, false);
+  });
+
+  it("posts the exact GPT-Live session payload and returns the validated answer SDP", async () => {
+    let seenUrl = "";
+    let seenInit: RequestInit | undefined;
+    const fakeFetch: typeof fetch = async (input, init) => {
+      seenUrl = String(input);
+      seenInit = init;
+      return new Response(JSON.stringify({ transport: { sdp: VALID_ANSWER_SDP } }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    };
+
+    const result = await createCall(
+      { mode: "api", codex: "codex", apiKey: SECRET_API_KEY },
+      VALID_OFFER_SDP,
+      "marin",
+      new AbortController().signal,
+      fakeFetch,
+    );
+
+    assert.deepEqual(result, { sdp: VALID_ANSWER_SDP, mode: "api" });
+    assert.equal(seenUrl, "https://api.openai.com/v1/live/sessions");
+    assert.equal(seenInit?.method, "POST");
+    assert.equal(seenInit?.redirect, "error");
+    assert.ok(seenInit?.signal instanceof AbortSignal);
+    const headers = seenInit?.headers as Record<string, string>;
+    assert.equal(headers["Content-Type"], "application/json");
+    assert.equal(headers.Authorization, `Bearer ${SECRET_API_KEY}`);
+
+    const body = JSON.parse(String(seenInit?.body)) as {
+      session: {
+        model: string;
+        instructions: string;
+        audio: { output: { voice: string } };
+        delegation: { type: string };
+      };
+      transport: { type: string; sdp: string };
+    };
+    assert.deepEqual(body, {
+      session: {
+        model: "gpt-live-1.1",
+        instructions: liveInstructions,
+        audio: { output: { voice: "marin" } },
+        delegation: { type: "client" },
+      },
+      transport: { type: "webrtc", sdp: VALID_OFFER_SDP },
+    });
+  });
+
+  it("maps network, HTTP error, abort, and invalid answer payloads cleanly without echoing secrets", async () => {
+    const cfg: LiveConfig = { mode: "api", codex: "codex", apiKey: SECRET_API_KEY };
+
+    // Network error
+    await assert.rejects(
+      () =>
+        createCall(cfg, VALID_OFFER_SDP, "cedar", new AbortController().signal, async () => {
+          throw new Error(`ECONNREFUSED Bearer ${SECRET_API_KEY}`);
+        }),
+      (err: unknown) =>
+        err instanceof PublicError &&
+        err.status === 502 &&
+        err.code === "live_network" &&
+        !err.message.includes(SECRET_API_KEY),
+    );
+
+    // HTTP 401 -> 503 api_key and cancels response body
+    let bodyCancelled = false;
+    await assert.rejects(
+      () =>
+        createCall(cfg, VALID_OFFER_SDP, "cedar", new AbortController().signal, async () => {
+          const stream = new ReadableStream({
+            start(controller) {
+              controller.enqueue(new TextEncoder().encode(`bad key ${SECRET_API_KEY}`));
+            },
+            cancel() {
+              bodyCancelled = true;
+            },
+          });
+          return new Response(stream, { status: 401 });
+        }),
+      (err: unknown) =>
+        err instanceof PublicError &&
+        err.status === 503 &&
+        err.code === "api_key" &&
+        !err.message.includes(SECRET_API_KEY),
+    );
+    assert.equal(bodyCancelled, true);
+
+    // HTTP 429 -> 429 live_limit
+    await assert.rejects(
+      () =>
+        createCall(cfg, VALID_OFFER_SDP, "cedar", new AbortController().signal, async () => {
+          return new Response(`rate limit ${SECRET_API_KEY}`, { status: 429 });
+        }),
+      (err: unknown) =>
+        err instanceof PublicError &&
+        err.status === 429 &&
+        err.code === "live_limit" &&
+        !err.message.includes(SECRET_API_KEY),
+    );
+
+    // HTTP 503 -> 502 live_refused (mentions status, never upstream body/secret)
+    await assert.rejects(
+      () =>
+        createCall(cfg, VALID_OFFER_SDP, "cedar", new AbortController().signal, async () => {
+          return new Response(`upstream secret ${SECRET_API_KEY}`, { status: 503 });
+        }),
+      (err: unknown) =>
+        err instanceof PublicError &&
+        err.status === 502 &&
+        err.code === "live_refused" &&
+        err.message.includes("503") &&
+        !err.message.includes(SECRET_API_KEY),
+    );
+
+    // Invalid answer SDP payloads -> 502 live_protocol
+    const badAnswers = [
+      {},
+      { transport: {} },
+      { transport: { sdp: "not-v0" } },
+      { transport: { sdp: "v=0\r\n" + "a".repeat(262144) } },
+    ];
+    for (const payload of badAnswers) {
+      await assert.rejects(
+        () =>
+          createCall(cfg, VALID_OFFER_SDP, "cedar", new AbortController().signal, async () => {
+            return new Response(JSON.stringify(payload), { status: 200 });
+          }),
+        (err: unknown) => err instanceof PublicError && err.status === 502 && err.code === "live_protocol",
+      );
+    }
+
+    // Caller abort propagates into fetch signal
+    const ac = new AbortController();
+    let passedSignal: AbortSignal | undefined;
+    const pending = createCall(cfg, VALID_OFFER_SDP, "cedar", ac.signal, async (_url, init) => {
+      passedSignal = init?.signal ?? undefined;
+      return await new Promise<Response>((_resolve, reject) => {
+        passedSignal?.addEventListener("abort", () => reject(new Error("aborted")), { once: true });
+      });
+    });
+    assert.ok(passedSignal);
+    assert.equal(passedSignal.aborted, false);
+    ac.abort();
+    assert.equal(passedSignal.aborted, true);
+    await assert.rejects(
+      () => pending,
+      (err: unknown) => err instanceof PublicError && err.status === 502 && err.code === "live_network",
+    );
+  });
+
+  it("integrates with gateway POST /v1/session using mocked GPT-Live API", async () => {
+    const stateDir = await makeTempDir("t3talk-gw-api-");
+    const config = loadConfig({
+      TALK_STATE: stateDir,
+      TALK_URL: "https://talk.example.test",
+      TALK_VOICE: "api",
+      OPENAI_API_KEY: SECRET_API_KEY,
+    });
+
+    let upstreamStatus = 200;
+    const fakeFetch: typeof fetch = async () => {
+      if (upstreamStatus !== 200) return new Response(`err ${SECRET_API_KEY}`, { status: upstreamStatus });
+      return new Response(JSON.stringify({ transport: { sdp: VALID_ANSWER_SDP } }), { status: 200 });
+    };
+
+    const server = gateway(config, new T3(minimalTransport(), config), (cfg, sdp, voice, signal) =>
+      createCall(cfg, sdp, voice, signal, fakeFetch),
+    );
+    activeServers.push(server);
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+    const baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+
+    const code = new Devices(stateDir).issue("admin");
+    const pair = await httpPostJson(baseUrl, "/v1/pair", { code, name: "Phone" });
+    assert.equal(pair.status, 201);
+    const token = pair.json<{ token: string }>().token;
+    const auth = { Authorization: `Bearer ${token}` };
+
+    const ok = await httpPostJson(baseUrl, "/v1/session", { sdp: VALID_OFFER_SDP, voice: voices.api[0] }, auth);
+    assert.equal(ok.status, 201);
+    assert.deepEqual(ok.json(), { sdp: VALID_ANSWER_SDP, mode: "api" });
+    assert.ok(!ok.text.includes(SECRET_API_KEY));
+
+    const badVideo = await httpPostJson(
+      baseUrl,
+      "/v1/session",
+      { sdp: VALID_OFFER_SDP + "m=video 9 UDP/TLS/RTP/SAVPF 96\r\n", voice: "cedar" },
+      auth,
+    );
+    assert.equal(badVideo.status, 400);
+    assert.equal(badVideo.json().error, "bad_input");
+
+    upstreamStatus = 401;
+    const unauth = await httpPostJson(baseUrl, "/v1/session", { sdp: VALID_OFFER_SDP, voice: "cedar" }, auth);
+    assert.equal(unauth.status, 503);
+    assert.equal(unauth.json().error, "api_key");
+    assert.ok(!unauth.text.includes(SECRET_API_KEY));
+
+    upstreamStatus = 429;
+    const limited = await httpPostJson(baseUrl, "/v1/session", { sdp: VALID_OFFER_SDP, voice: "cedar" }, auth);
+    assert.equal(limited.status, 429);
+    assert.equal(limited.json().error, "live_limit");
+    assert.ok(!limited.text.includes(SECRET_API_KEY));
+  });
+});
+
+describe("fake Codex RPC (mode: chatgpt)", () => {
+  it("runs the full Codex app-server handshake, isolates child env, and returns the SDP answer", async () => {
+    const fake = await createFakeCodex({ behavior: "ok" });
+    const prevApiKey = process.env.OPENAI_API_KEY;
+    const prevMcpToken = process.env.T3_MCP_TOKEN;
+    const prevCanary = process.env.T3TALK_TEST_SECRET_CANARY;
+    process.env.OPENAI_API_KEY = SECRET_API_KEY;
+    process.env.T3_MCP_TOKEN = "mcp-secret-must-not-leak";
+    process.env.T3TALK_TEST_SECRET_CANARY = "canary-secret";
+
+    try {
+      const result = await createCall(
+        { mode: "chatgpt", codex: fake.codexPath },
+        VALID_OFFER_SDP,
+        "default",
+        new AbortController().signal,
+      );
+      assert.deepEqual(result, { sdp: VALID_ANSWER_SDP, mode: "chatgpt" });
+    } finally {
+      if (prevApiKey === undefined) delete process.env.OPENAI_API_KEY;
+      else process.env.OPENAI_API_KEY = prevApiKey;
+      if (prevMcpToken === undefined) delete process.env.T3_MCP_TOKEN;
+      else process.env.T3_MCP_TOKEN = prevMcpToken;
+      if (prevCanary === undefined) delete process.env.T3TALK_TEST_SECRET_CANARY;
+      else process.env.T3TALK_TEST_SECRET_CANARY = prevCanary;
+    }
+
+    const entries = await fake.readLog();
+    const start = entries.find((e) => e.type === "start");
+    assert.ok(start);
+    assert.deepEqual(start.argv, ["app-server", "--stdio"]);
+    assert.equal(start.cwd, os.tmpdir());
+    assert.equal(start.lang, "C.UTF-8");
+    assert.ok(!start.envKeys?.includes("OPENAI_API_KEY"));
+    assert.ok(!start.envKeys?.includes("T3_MCP_TOKEN"));
+    assert.ok(!start.envKeys?.includes("T3TALK_TEST_SECRET_CANARY"));
+
+    const msgs = entries.filter((e) => e.type === "msg").map((e) => e.data!);
+    assert.equal(msgs.length, 5);
+    assert.equal(msgs[0].id, 1);
+    assert.equal(msgs[0].method, "initialize");
+    assert.deepEqual(msgs[0].params, {
+      clientInfo: { name: "t3talk", version: "0.1.0" },
+      capabilities: { experimentalApi: true },
+    });
+    assert.deepEqual(msgs[1], { method: "initialized" });
+    assert.deepEqual(msgs[2], { id: 2, method: "account/read", params: { refreshToken: false } });
+    assert.equal(msgs[3].id, 3);
+    assert.equal(msgs[3].method, "thread/start");
+    assert.deepEqual(msgs[3].params, {
+      cwd: os.tmpdir(),
+      ephemeral: true,
+      sandbox: "read-only",
+      approvalPolicy: "never",
+      config: { mcp_servers: {}, web_search: "disabled" },
+      developerInstructions: "Transport setup only. T3 Code handles all work in separate threads.",
+    });
+    assert.equal(msgs[4].id, 4);
+    assert.equal(msgs[4].method, "thread/realtime/start");
+    assert.deepEqual(msgs[4].params, {
+      threadId: "codex-thread-42",
+      clientManagedHandoffs: true,
+      version: "v3",
+      transport: { type: "webrtc", sdp: VALID_OFFER_SDP },
+      prompt: liveInstructions,
+      includeStartupContext: false,
+      model: "gpt-live-1.1-codex",
+      outputModality: "audio",
+    });
+  });
+
+  it("maps Codex auth, rate-limit, protocol, process, and spawn errors cleanly without echoing secrets", async () => {
+    const cases: Array<{ behavior: FakeCodexBehavior; status: number; code: string }> = [
+      { behavior: "account_api_key", status: 503, code: "chatgpt_login" },
+      { behavior: "account_null", status: 503, code: "chatgpt_login" },
+      { behavior: "rpc_error_401", status: 503, code: "chatgpt_login" },
+      { behavior: "realtime_error_auth", status: 503, code: "chatgpt_login" },
+      { behavior: "rpc_error_429", status: 429, code: "live_limit" },
+      { behavior: "realtime_error_limit", status: 429, code: "live_limit" },
+      { behavior: "rpc_error_generic", status: 502, code: "live_codex" },
+      { behavior: "eof_early", status: 502, code: "live_codex" },
+      { behavior: "invalid_json", status: 502, code: "live_codex" },
+      { behavior: "bad_sdp", status: 502, code: "live_protocol" },
+    ];
+
+    for (const c of cases) {
+      const fake = await createFakeCodex({ behavior: c.behavior });
+      await assert.rejects(
+        () =>
+          createCall(
+            { mode: "chatgpt", codex: fake.codexPath },
+            VALID_OFFER_SDP,
+            "default",
+            new AbortController().signal,
+          ),
+        (err: unknown) =>
+          err instanceof PublicError &&
+          err.status === c.status &&
+          err.code === c.code &&
+          !err.message.includes("sk-codex-secret-999"),
+        `behavior=${c.behavior}`,
+      );
+    }
+
+    // Missing binary (ENOENT) fails cleanly with 502 live_codex and no unhandled error event.
+    const missingBin = path.join(await makeTempDir("t3talk-missing-bin-"), "no-such-codex");
+    await assert.rejects(
+      () =>
+        createCall(
+          { mode: "chatgpt", codex: missingBin },
+          VALID_OFFER_SDP,
+          "default",
+          new AbortController().signal,
+        ),
+      (err: unknown) => err instanceof PublicError && err.status === 502 && err.code === "live_codex",
+    );
+  });
+
+  it("terminates a hanging Codex process promptly when AbortSignal aborts", async () => {
+    let markReady!: () => void;
+    const ready = new Promise<void>((resolve) => {
+      markReady = resolve;
+    });
+    const notifyServer = net.createServer((sock) => {
+      sock.destroy();
+      markReady();
+    });
+    activeServers.push(notifyServer);
+    await new Promise<void>((resolve) => notifyServer.listen(0, "127.0.0.1", () => resolve()));
+    const notifyPort = (notifyServer.address() as AddressInfo).port;
+
+    const fake = await createFakeCodex({ behavior: "hang_after_init", notifyPort });
+    const ac = new AbortController();
+
+    const callPromise = createCall(
+      { mode: "chatgpt", codex: fake.codexPath },
+      VALID_OFFER_SDP,
+      "default",
+      ac.signal,
+    );
+
+    await ready;
+    ac.abort();
+
+    await assert.rejects(
+      () => callPromise,
+      (err: unknown) => err instanceof PublicError && err.status === 502 && err.code === "live_codex",
+    );
+  });
+
+  it("integrates with gateway POST /v1/session using the real fake Codex RPC binary", async () => {
+    const okCodex = await createFakeCodex({ behavior: "ok" });
+    const stateDir = await makeTempDir("t3talk-gw-codex-");
+    const config = loadConfig({
+      TALK_STATE: stateDir,
+      TALK_URL: "https://talk.example.test",
+      TALK_VOICE: "chatgpt",
+      CODEX_BIN: okCodex.codexPath,
+    });
+
+    const server = gateway(config, new T3(minimalTransport(), config));
+    activeServers.push(server);
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+    const baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+
+    const code = new Devices(stateDir).issue("admin");
+    const pair = await httpPostJson(baseUrl, "/v1/pair", { code, name: "Phone" });
+    assert.equal(pair.status, 201);
+    const auth = { Authorization: `Bearer ${pair.json<{ token: string }>().token}` };
+
+    const ok = await httpPostJson(baseUrl, "/v1/session", { sdp: VALID_OFFER_SDP, voice: "default" }, auth);
+    assert.equal(ok.status, 201);
+    assert.deepEqual(ok.json(), { sdp: VALID_ANSWER_SDP, mode: "chatgpt" });
+
+    // API voice is rejected in chatgpt mode without invoking Codex a second time.
+    const wrongVoice = await httpPostJson(baseUrl, "/v1/session", { sdp: VALID_OFFER_SDP, voice: "cedar" }, auth);
+    assert.equal(wrongVoice.status, 400);
+    assert.equal(wrongVoice.json().error, "bad_input");
+    const starts = (await okCodex.readLog()).filter((e) => e.type === "start");
+    assert.equal(starts.length, 1);
+
+    // Unauthenticated Codex maps to 503 chatgpt_login through gateway.
+    const authFailCodex = await createFakeCodex({ behavior: "account_null" });
+    const stateDir2 = await makeTempDir("t3talk-gw-codex-unauth-");
+    const config2 = loadConfig({
+      TALK_STATE: stateDir2,
+      TALK_URL: "https://talk.example.test",
+      TALK_VOICE: "chatgpt",
+      CODEX_BIN: authFailCodex.codexPath,
+    });
+    const server2 = gateway(config2, new T3(minimalTransport(), config2));
+    activeServers.push(server2);
+    await new Promise<void>((resolve) => server2.listen(0, "127.0.0.1", () => resolve()));
+    const baseUrl2 = `http://127.0.0.1:${(server2.address() as AddressInfo).port}`;
+    const code2 = new Devices(stateDir2).issue("admin");
+    const pair2 = await httpPostJson(baseUrl2, "/v1/pair", { code: code2, name: "Phone" });
+    const auth2 = { Authorization: `Bearer ${pair2.json<{ token: string }>().token}` };
+
+    const loginErr = await httpPostJson(baseUrl2, "/v1/session", { sdp: VALID_OFFER_SDP, voice: "default" }, auth2);
+    assert.equal(loginErr.status, 503);
+    assert.equal(loginErr.json().error, "chatgpt_login");
+  });
+});

@@ -1,0 +1,160 @@
+package dev.t3talk
+
+import android.Manifest
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.content.pm.ServiceInfo
+import android.media.AudioManager
+import android.media.ToneGenerator
+import android.os.Build
+import android.os.IBinder
+import android.os.PowerManager
+import dev.t3talk.audio.CallAudio
+
+class CallService : Service() {
+    private var audio: CallAudio? = null
+    private var wake: PowerManager.WakeLock? = null
+    private var closing = false
+    private val renew = object : Runnable {
+        override fun run() {
+            if (closing) return
+            wake?.acquire(10 * 60 * 1000L)
+            main.postDelayed(this, 8 * 60 * 1000L)
+        }
+    }
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        val manager = getSystemService(NotificationManager::class.java)
+        manager.createNotificationChannel(NotificationChannel(CHANNEL, "Sprachgespräche", NotificationManager.IMPORTANCE_LOW).apply {
+            setShowBadge(false)
+            lockscreenVisibility = Notification.VISIBILITY_PRIVATE
+        })
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        when (intent?.action) {
+            START -> if (Talk.call == null && !closing) begin()
+            END -> finishCall(null)
+            MUTE -> { Talk.call?.toggleMute(); update() }
+            ROUTE -> audio?.toggleSpeaker()
+        }
+        if (Talk.call == null) stopSelf(startId)
+        return START_NOT_STICKY
+    }
+
+    private fun begin() {
+        val gateway = Talk.api
+        if (gateway == null || checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            finishCall("Bitte öffne T3 Talk und erlaube den Mikrofonzugriff.")
+            return
+        }
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                startForeground(NOTICE, notification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE or
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
+            } else startForeground(NOTICE, notification())
+            val session = LiveCall(gateway, Talk.voice, { RtcPeer(applicationContext, it) }, {
+                update()
+                // A short, distinct cue avoids waiting for a visual state change in the car.
+                runCatching {
+                    val tone = ToneGenerator(AudioManager.STREAM_VOICE_CALL, 36)
+                    tone.startTone(ToneGenerator.TONE_PROP_BEEP, 100)
+                    main.postDelayed({ tone.release() }, 230)
+                }
+            }, ::finishCall)
+            Talk.call = session
+            Talk.error = null
+            Talk.lastHeard = ""
+            Talk.notifyUi()
+            audio = CallAudio(this, { route ->
+                session.route = route
+                Talk.notifyUi()
+                update()
+            }, { finishCall("Gespräch durch einen anderen Anruf oder eine Audio-App unterbrochen.") })
+            audio?.start()
+            if (closing) return
+            wake = getSystemService(PowerManager::class.java)
+                .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "T3Talk:Conversation")
+                .apply { setReferenceCounted(false) }
+            renew.run()
+            session.start()
+        } catch (_: SecurityException) {
+            finishCall("Android hat den Mikrofonstart blockiert. Starte das Gespräch bei geöffneter App.")
+        } catch (_: RuntimeException) {
+            finishCall("Der Anruf konnte nicht gestartet werden. Bitte erneut versuchen.")
+        }
+    }
+
+    private fun notification(): Notification {
+        fun pending(action: String, request: Int) = PendingIntent.getService(this, request,
+            Intent(this, CallService::class.java).setAction(action), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        val session = Talk.call
+        val open = PendingIntent.getActivity(this, 1, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
+        return Notification.Builder(this, CHANNEL)
+            .setSmallIcon(R.drawable.wave)
+            .setContentTitle(when {
+                session == null || session.began == 0L -> "T3 Talk verbindet …"
+                session.muted -> "T3 Talk · Stummgeschaltet"
+                else -> "T3 Talk · Im Gespräch"
+            })
+            .setContentText(session?.route ?: "GPT-Live")
+            .setContentIntent(open)
+            .setOngoing(true).setOnlyAlertOnce(true).setCategory(Notification.CATEGORY_SERVICE)
+            .setVisibility(Notification.VISIBILITY_PRIVATE)
+            .addAction(Notification.Action.Builder(null, if (session?.muted == true) "Mikrofon an" else "Stumm", pending(MUTE, 2)).build())
+            .addAction(Notification.Action.Builder(null, "Auflegen", pending(END, 3)).build())
+            .build()
+    }
+
+    private fun update() {
+        if (!closing && Talk.call != null) {
+            getSystemService(NotificationManager::class.java).notify(NOTICE, notification())
+        }
+    }
+
+    private fun finishCall(message: String?) {
+        if (closing) return
+        closing = true
+        main.removeCallbacks(renew)
+        Talk.call?.close()
+        Talk.call = null
+        audio?.stop()
+        audio = null
+        if (wake?.isHeld == true) wake?.release()
+        wake = null
+        Talk.error = message
+        Talk.lastHeard = ""
+        Talk.notifyUi()
+        Talk.refreshJobs()
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelf()
+    }
+
+    override fun onDestroy() {
+        finishCall(null)
+        super.onDestroy()
+    }
+
+    companion object {
+        const val START = "dev.t3talk.START"
+        const val END = "dev.t3talk.END"
+        const val MUTE = "dev.t3talk.MUTE"
+        const val ROUTE = "dev.t3talk.ROUTE"
+        private const val CHANNEL = "talk"
+        private const val NOTICE = 24
+
+        fun action(context: Context, action: String) {
+            val intent = Intent(context, CallService::class.java).setAction(action)
+            if (action == START) context.startForegroundService(intent) else context.startService(intent)
+        }
+    }
+}

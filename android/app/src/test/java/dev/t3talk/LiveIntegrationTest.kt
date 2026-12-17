@@ -1,0 +1,142 @@
+package dev.t3talk
+
+import dev.t3talk.security.DeviceCredentials
+import org.json.JSONObject
+import org.junit.Assert.*
+import org.junit.Assume.assumeTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.LooperMode
+import java.io.File
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.TimeUnit
+import kotlin.concurrent.thread
+
+/** Opt in explicitly. This uses real voice quota and launches a real T3 job in the project you choose. */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [36])
+@LooperMode(LooperMode.Mode.PAUSED)
+class LiveIntegrationTest {
+    private fun env(name: String) = requireNotNull(System.getenv(name)) { "Set $name" }
+
+    @Test fun realSpokenRoundTrip() {
+        assumeTrue(System.getenv("TALK_LIVE_TEST") == "1")
+        val expected = env("TALK_EXPECT")
+        val url = env("TALK_URL")
+        require(url.startsWith("https://") || url.startsWith("http://127.0.0.1:"))
+        val api = Gateway(DeviceCredentials(url, File(env("TALK_TOKEN_FILE")).readText().trim()))
+        val catalog = api.catalog()
+        val target = catalog.projects.single { it.title == env("TALK_TEST_PROJECT") }
+        val model = System.getenv("TALK_TEST_MODEL")?.let { name -> catalog.models.single { it.model == name } }
+        Talk.catalog = catalog
+        Talk.projectId = target.id
+        Talk.agent = model
+        Talk.target = null
+        Talk.api = null // isolate the call's HTTP traffic from background dashboard refreshes
+        val builder = ProcessBuilder(env("TALK_PYTHON"), "../../scripts/rtc-peer.py", env("TALK_WAV"))
+        builder.environment().clear()
+        builder.environment()["PATH"] = "/usr/local/bin:/usr/bin:/bin"
+        builder.redirectError(ProcessBuilder.Redirect.INHERIT)
+        val native = builder.start()
+        val events = LinkedBlockingQueue<JSONObject>()
+        val frames = native.outputStream.bufferedWriter()
+        thread(isDaemon = true) {
+            native.inputStream.bufferedReader().useLines { stream -> stream.forEach { events.put(JSONObject(it)) } }
+        }
+        var deliveries = 0
+        var sentAt = 0
+        var audible = 0
+        var spoken = ""
+        var mic = false
+        var closed = false
+        var failure: String? = null
+        var finished = false
+        val peer = object : VoicePeer {
+            fun post(type: String, data: Any) {
+                frames.write(JSONObject().put("type", type).put("data", data).toString())
+                frames.newLine()
+                frames.flush()
+            }
+            override fun connect() = Unit
+            override fun microphone(enabled: Boolean) { mic = enabled; post("mic", enabled) }
+            override fun answer(sdp: String) = post("answer", sdp)
+            override fun send(text: String) {
+                val frame = JSONObject(text)
+                if (frame.optString("channel") == "speakable" || frame.optString("type") == "session.commentary.append") {
+                    deliveries++
+                    if (text.contains(expected, ignoreCase = true)) {
+                        sentAt = audible
+                        spoken = ""
+                    }
+                }
+                post("send", text)
+            }
+            override fun shutdown(closeFrame: String?) = post("close", closeFrame ?: "")
+        }
+        val call = LiveCall(api, catalog.voices.first(), { peer }, {}, { failure = it; finished = true })
+        val started = System.nanoTime()
+        fun elapsed() = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started)
+        var last = 0L
+        var complete = false
+        var progress = -1
+        try {
+            call.start()
+            while (elapsed() < 150000 && !finished) {
+                val event = events.poll(35, TimeUnit.MILLISECONDS)
+                val now = elapsed()
+                advance((now - last).coerceAtLeast(1))
+                last = now
+                if (event != null) {
+                    when (event.getString("type")) {
+                        "offer" -> call.offer(event.getString("data"))
+                        "audio" -> audible = event.getInt("data")
+                        "event" -> {
+                            val raw = event.getString("data")
+                            val frame = JSONObject(raw)
+                            when (frame.getString("type")) {
+                                "output_transcript.added" -> spoken += frame.getJSONObject("item").getString("text")
+                                "session.output_transcript.delta" -> spoken += frame.getString("delta")
+                                "session.closed" -> closed = true
+                                "error" -> error("Voice provider rejected a client event")
+                            }
+                            call.event(raw)
+                        }
+                        "network" -> when (event.getString("data")) {
+                            "connected" -> call.network(true)
+                            "disconnected" -> call.network(false)
+                            "failed" -> error("RTC connection failed")
+                        }
+                    }
+                }
+                if (!native.isAlive && events.isEmpty()) error("RTC driver exited")
+                if (progress != call.busy) {
+                    progress = call.busy
+                    println("Voice test, " + elapsed() + " ms, active work " + progress)
+                }
+                if (deliveries > 0 && spoken.contains(expected, ignoreCase = true) && audible - sentAt >= 20) {
+                    complete = true
+                    break
+                }
+            }
+            assertNull(failure)
+            assertTrue("No microphone enable after session.started", mic)
+            assertTrue("No expected T3 result in the voice transcript and audio", complete)
+            assertEquals("Unexpected number of spoken deliveries", 1, deliveries)
+            assertEquals(0, call.busy)
+        } finally {
+            call.close()
+            frames.close()
+            if (!native.waitFor(5, TimeUnit.SECONDS)) native.destroyForcibly()
+            closed = closed || events.any {
+                it.optString("type") == "event" && JSONObject(it.getString("data")).optString("type") == "session.closed"
+            }
+            Talk.api = null
+            Talk.catalog = null
+            Talk.agent = null
+        }
+        assertTrue("Missing close receipt", closed)
+        println("Voice test passed, audible frames after T3 result " + (audible - sentAt) + ", closed " + closed)
+    }
+}

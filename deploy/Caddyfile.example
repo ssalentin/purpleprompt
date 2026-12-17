@@ -1,0 +1,8 @@
+# Keep this site on a private HTTPS network.
+# A matching TALK_URL is https://talk.example.net
+talk.example.net {
+    reverse_proxy 127.0.0.1:9130 {
+        # Normal setup uses the one-time link from 'npm run pair'.
+        header_up -X-Talk-Handset
+    }
+}

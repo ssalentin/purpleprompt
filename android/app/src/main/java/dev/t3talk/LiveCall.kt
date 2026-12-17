@@ -1,0 +1,308 @@
+package dev.t3talk
+
+import android.os.SystemClock
+import dev.t3talk.live.LiveEvent
+import dev.t3talk.live.LiveWire
+import dev.t3talk.live.TranscriptWindow
+import java.util.ArrayDeque
+
+/** Session state, WebRTC callbacks and UI transitions are serialized on the Android main looper. */
+internal class LiveCall(
+    private val api: TalkApi, private val voice: String,
+    private val peerFactory: (VoiceListener) -> VoicePeer,
+    private val ready: () -> Unit, private val end: (String?) -> Unit,
+    val directMode: Boolean = Talk.forwardAll,
+) : VoiceListener {
+    private val peer = peerFactory(this)
+    private var session = id()
+    private var wire: LiveWire? = null
+    private val words = TranscriptWindow()
+    private val watches = mutableMapOf<String, Watch>()
+    private val finishedTurns = linkedMapOf<String, String>()
+    private val delegatedTurns = linkedSetOf<String>()
+    private var questionTarget: Selection? = null
+    private var lastDisconnect = 0L
+    private var signalCount = 0
+    private var ended = false
+    private var disconnected = false
+    private var pendingSpeech = ArrayDeque<Pair<String?, String>>()
+    private var dispatching = 0
+    private var lastSpeech = 0L
+    private var speakingUntil = 0L
+    private var lastSignal = 0L
+    private var queued = 0
+    private var callReady = false
+    var began = 0L
+        private set
+    var muted = false
+        private set
+    var route = "Lautsprecher"
+    var hint = ""
+        private set
+    val busy get() = dispatching + watches.size
+    val listening get() = callReady && !muted && !disconnected
+    val status get() = when {
+        disconnected -> "Verbinde erneut"
+        !callReady -> "Verbinde …"
+        muted -> "Stummgeschaltet"
+        SystemClock.elapsedRealtime() < speakingUntil -> "T3 spricht"
+        else -> "Ich höre zu"
+    }
+
+    fun start() {
+        later(34000) { if (!callReady) failed("GPT-Live antwortet nicht. Bitte das Netz prüfen.") }
+        peer.connect()
+    }
+
+    private fun later(ms: Long, action: () -> Unit) {
+        main.postAtTime({ if (!ended) action() }, this, SystemClock.uptimeMillis() + ms)
+    }
+
+    override fun offer(sdp: String) {
+        if (ended) return
+        async({ api.createSession(sdp, voice, directMode) }) { result ->
+            if (ended) return@async
+            result.fold({
+                wire = LiveWire(it.subscription)
+                peer.answer(it.sdp)
+            }, { failed(it.display()) })
+        }
+    }
+
+    override fun network(connected: Boolean) {
+        if (ended) return
+        disconnected = !connected
+        if (connected) {
+            peer.microphone(listening)
+            flush()
+        } else {
+            peer.microphone(false)
+            val outage = ++lastDisconnect
+            later(12000) {
+                if (disconnected && lastDisconnect == outage) failed("Verbindung abgebrochen. Die Aufträge laufen in T3 weiter.")
+            }
+        }
+        Talk.notifyUi()
+    }
+
+    override fun level(value: Float) {
+        if (listening && !ended) Talk.meter?.invoke(value)
+    }
+
+    override fun event(payload: String) {
+        if (ended) return
+        when (val e = wire?.accept(payload)) {
+            LiveEvent.Started -> if (!callReady) {
+                callReady = true
+                began = SystemClock.elapsedRealtime()
+                if (muted) wire?.mute(true)?.let(peer::send)
+                peer.microphone(listening)
+                ready()
+                Talk.notifyUi()
+            }
+            LiveEvent.Closed -> end(null)
+            is LiveEvent.Failed -> {
+                if (!callReady) failed("GPT-Live konnte nicht starten.")
+                else {
+                    hint = "Sprachkanal: " + e.code
+                    Talk.notifyUi()
+                }
+            }
+            is LiveEvent.Transcript -> {
+                words.append(e.user, e.delta)
+                val now = SystemClock.elapsedRealtime()
+                if (e.user) {
+                    lastSpeech = now
+                    speakingUntil = 0
+                    val version = ++signalCount
+                    // The API protocol provides fragments instead of turn.done.
+                    if (hangUp(words.tail())) later(1150) {
+                        if (version == signalCount && hangUp(words.tail())) end(null)
+                    }
+                } else speakingUntil = now + 1050
+                if (now - lastSignal > 400) { lastSignal = now; Talk.notifyUi() }
+            }
+            is LiveEvent.UserTurn -> {
+                if (finishedTurns.containsKey(e.id)) return
+                finishedTurns[e.id] = e.text
+                if (finishedTurns.size > 12) finishedTurns.remove(finishedTurns.keys.first())
+                Talk.lastHeard = e.text
+                if (hangUp(e.text)) { end(null); return }
+                val selection = questionTarget ?: Talk.current
+                val conversation = session
+                if (directMode) later(420) {
+                    if (e.id !in delegatedTurns && e.text.any(Char::isLetterOrDigit)) {
+                        rememberDelegation(e.id)
+                        words.takeRequest()
+                        questionTarget = null
+                        submit(e.text, selection, conversation, direct = true)
+                    }
+                }
+            }
+            is LiveEvent.Delegate -> {
+                if (e.turnId != null && !rememberDelegation(e.turnId)) return
+                val target = questionTarget ?: Talk.current
+                val conversation = session
+                val start = SystemClock.elapsedRealtime()
+                queued++
+                fun collect() {
+                    val now = SystemClock.elapsedRealtime()
+                    val complete = e.turnId?.let { finishedTurns[it] }
+                    if (complete == null && now - start < 2000 &&
+                        (e.turnId != null || lastSpeech == 0L || now - lastSpeech < 320)) {
+                        later(110, ::collect)
+                        return
+                    }
+                    val fragments = words.takeRequest()
+                    val request = complete ?: fragments
+                    queued--
+                    if (request == null || request.none(Char::isLetterOrDigit)) {
+                        if (queued == 0 && busy == 0) feedback(e.id, "Die Bitte kam nicht vollständig an. Bitte kurz nachfragen.", true)
+                        return
+                    }
+                    if (hangUp(request)) { end(null); return }
+                    Talk.lastHeard = request
+                    questionTarget = null
+                    submit(request, target, conversation, e.id, directMode)
+                }
+                // The transcript can arrive shortly after its correlated handoff.
+                later(390, ::collect)
+            }
+            null -> Unit
+        }
+    }
+
+    private fun rememberDelegation(turn: String): Boolean {
+        val first = delegatedTurns.add(turn)
+        if (delegatedTurns.size > 80) delegatedTurns.remove(delegatedTurns.first())
+        return first
+    }
+
+    private fun hangUp(text: String): Boolean {
+        if (text.length > 95) return false
+        val phrase = text.lowercase().replace(Regex("[^\\p{L}\\p{N}]+"), " ").trim()
+        return hangUpPattern.matches(phrase)
+    }
+
+    fun targetChanged() {
+        questionTarget = null
+        session = id()
+    }
+
+    fun submit(message: String, target: Selection = Talk.current, conversation: String = session,
+               delegation: String? = null, direct: Boolean = true) {
+        val key = id()
+        dispatching++
+        hint = "Übergabe an T3 …"
+        Talk.notifyUi()
+        val context = if (direct) "" else words.context()
+        async({ api.dispatch(conversation, key, target, message, context, direct) }) { result ->
+            if (ended) return@async
+            dispatching--
+            result.fold({
+                hint = it.text.take(120)
+                feedback(delegation, it.text, !it.watching)
+                if (it.watching && it.id != null) {
+                    val watch = Watch(it.id, it.runId, delegation)
+                    watches[it.id] = watch
+                    later(700) { poll(watch) }
+                    Talk.refreshJobs()
+                }
+            }, {
+                hint = it.display()
+                feedback(delegation, "T3 meldet: " + hint, true)
+            })
+            Talk.notifyUi()
+        }
+    }
+
+    private class Watch(val thread: String, val run: String?, val delegation: String?) {
+        var count = 0
+        var lastUpdate = ""
+        var failureCount = 0
+    }
+
+    private fun poll(w: Watch) {
+        if (watches[w.thread] !== w) return
+        async({ api.detail(w.thread, w.run) }) { result ->
+            if (ended || watches[w.thread] !== w) return@async
+            result.fold({ job ->
+                w.count++
+                w.failureCount = 0
+                if (!job.live || job.waiting) {
+                    watches.remove(w.thread)
+                    if (job.waiting && Talk.target == null) questionTarget = Selection(job.projectId, null, job.id)
+                    val answer = job.text.ifBlank { job.state }
+                    hint = if (job.waiting) "Rückfrage · " + job.project else job.state + " · " + job.project
+                    feedback(w.delegation, job.project + " · " + job.model + ". " + answer, true)
+                    Talk.refreshJobs()
+                } else {
+                    val line = job.activity.lastOrNull()?.text
+                    if (!line.isNullOrBlank() && line != w.lastUpdate) {
+                        w.lastUpdate = line
+                        hint = job.model + " · " + line.take(90)
+                        if (w.count % 3 == 1) feedback(w.delegation, "Zwischenstand, Auftrag läuft: $line", false)
+                    }
+                    later(if (w.count < 15) 1850 else 4200) { poll(w) }
+                }
+            }, {
+                if (it is Problem && it.code in setOf("unpaired", "t3_not_found", "run_missing", "t3_forbidden")) {
+                    watches.remove(w.thread)
+                    hint = it.display()
+                    feedback(w.delegation, hint, true)
+                    Talk.notifyUi()
+                    return@async
+                }
+                w.failureCount++
+                hint = it.display()
+                if (w.failureCount == 3) feedback(w.delegation, "Der Status ist vorübergehend nicht erreichbar.", true)
+                later((2400L * w.failureCount).coerceAtMost(18000)) { poll(w) }
+            })
+            Talk.notifyUi()
+        }
+    }
+
+    private fun feedback(delegation: String?, text: String, speak: Boolean) {
+        if (ended || !callReady) return
+        if (disconnected) {
+            if (speak) pendingSpeech.addLast(delegation to text)
+            return
+        }
+        wire?.feedback(delegation, text, speak)?.forEach(peer::send)
+    }
+    private fun flush() {
+        while (pendingSpeech.isNotEmpty()) {
+            val (delegate, answer) = pendingSpeech.removeFirst()
+            feedback(delegate, answer, true)
+        }
+    }
+
+    fun toggleMute() {
+        if (ended) return
+        muted = !muted
+        if (muted) peer.microphone(false)
+        if (callReady) wire?.mute(muted)?.let(peer::send)
+        if (!muted) peer.microphone(listening)
+        Talk.notifyUi()
+    }
+
+    override fun failed(message: String) { if (!ended) end(message) }
+
+    fun close() {
+        if (ended) return
+        ended = true
+        main.removeCallbacksAndMessages(this)
+        watches.clear()
+        finishedTurns.clear()
+        delegatedTurns.clear()
+        pendingSpeech.clear()
+        peer.shutdown(if (callReady) wire?.close() else null)
+    }
+
+    private companion object {
+        val hangUpPattern = Regex("(?:(?:t3 talk|bitte|okay|danke|jetzt) )*" +
+            "(?:leg(?:e)? (?:bitte )?auf|auflegen|(?:beende|stoppe) (?:bitte )?(?:das |unser |dieses )?" +
+            "(?:gespräch|gespraech|telefonat)|(?:gespräch|gespraech|anruf) beenden|hang up|end (?:this |the )?call)" +
+            "(?: (?:jetzt|bitte|danke))*")
+    }
+}

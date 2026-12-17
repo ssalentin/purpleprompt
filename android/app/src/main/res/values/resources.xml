@@ -1,0 +1,18 @@
+<resources>
+    <string name="app_name">T3 Talk</string>
+    <string name="pair_phone">Handy koppeln</string>
+    <string name="retry">Erneut versuchen</string>
+    <string name="sending">Sende …</string>
+    <string name="paste_complete_link">Bitte den vollständigen Link vom T3 Talk Server einfügen.</string>
+    <color name="ink">#100E18</color>
+    <style name="Theme.Talk" parent="android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/ink</item>
+        <item name="android:colorAccent">#DFC2FF</item>
+        <item name="android:colorControlHighlight">#36DEC0FF</item>
+        <item name="android:fontFamily">sans</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:windowNoTitle">true</item>
+    </style>
+</resources>

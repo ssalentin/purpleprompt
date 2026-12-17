@@ -1,0 +1,313 @@
+import { createHash } from "node:crypto";
+import { type Config } from "./config.js";
+import { invalid, PublicError, value } from "./errors.js";
+import { ask, Questions, type Pending } from "./questions.js";
+import {
+  type Choice, type Model, type Project, type Target, type Thread, continuation, explicitNew, isLive, liveStatuses,
+  matchThread, namedThreadCommand, normalize, projectFromSpeech, selectThread, wantsProjectList, wantsStatus, wantsStop,
+} from "./routing.js";
+
+export interface T3Transport {
+  call<T>(name: string, args: Record<string, unknown>, signal?: AbortSignal): Promise<T>;
+}
+interface ProjectPage { projects: (Project & { deletedAt?: string; archivedAt?: string })[]; nextCursor: number | null }
+interface Provider { providerInstanceId: string; canRunChildTask: boolean; models: {id: string; label?: string; options?: Choice[]}[] }
+interface Item { type: string; text?: string; title?: string; status: string; runId?: string; updatedAt?: string; position: number }
+interface Snapshot {
+  thread: Thread; items: Item[];
+  recentRuns: {runId: string; executedModel?: string; model: string; status: string}[];
+}
+export type Command = {
+  requestId: string; sessionId: string; projectId: string; message: string; threadId?: string;
+  model?: string; provider?: string; effort?: string; context?: string; newThread?: boolean; direct?: boolean;
+};
+type Outcome = { threadId?: string; runId?: string | null; projectId?: string; text: string; watching: boolean };
+type CallFocus = Target & { updated: number };
+
+const actionNames: Record<string, string> = {
+  web_search: "Websuche", command_execution: "Befehl ausgeführt", mcp_tool_call: "Werkzeug aufgerufen",
+  file_change: "Dateien geändert", tool_call: "Werkzeug aufgerufen", subagent: "Agent beauftragt",
+  subagent_task: "Unterauftrag", plan: "Plan erstellt", browser_action: "Browser benutzt",
+  user_input: "Rückfrage", image_generation: "Bild erstellt", custom_tool_call: "Werkzeug aufgerufen",
+  user_input_request: "Rückfrage", dynamic_tool: "Werkzeug", mcp_tool: "MCP", web_search_call: "Websuche",
+  file_edit: "Änderung", delegated_task: "Unterauftrag", agent_message: "Agent",
+};
+
+function activityName(i: Item) {
+  if (i.type === "assistant_message") return i.text;
+  const action = actionNames[i.type];
+  if (!action) return;
+  const title = i.title?.trim();
+  if (title && !/^(?:ran command|run command|tool call)$/i.test(title)) return action + " · " + title;
+  if (i.type === "command_execution" && i.status === "running") return "Befehl läuft";
+  return action;
+}
+function label(t: Thread) {
+  return t.title?.trim() || "T3 Code";
+}
+function summary(t: Thread, projects: Project[]) {
+  return {
+    id: t.threadId, title: label(t), status: t.status, runId: t.activeRunId || t.latestRunId || null,
+    model: t.model, projectId: t.projectId, project: projects.find(p => p.id === t.projectId)?.title || "T3",
+    updatedAt: t.updatedAt, link: t.link, parent: t.parentThreadId, children: t.pendingBackgroundTasks?.length || 0,
+  };
+}
+function speakable(s: string) {
+  return s.replace(/!\[[^\]]*]\([^)]*\)/g, "").replace(/\[([^\]]+)]\([^)]*\)/g, "$1")
+    .replace(/[\x00-\x08\x0E-\x1F]/g, "").replace(/\s+/g, " ").trim();
+}
+
+function speechState(t: Thread) {
+  const name = label(t);
+  if (t.pendingRequestCount) return name + " hat eine Rückfrage";
+  if (t.status === "waiting") return name + " wartet";
+  if (isLive(t.status)) return name + " läuft";
+  if (["completed", "idle"].includes(t.status)) return name + " ist fertig";
+  return name + " ist beendet (" + t.status + ")";
+}
+
+export class T3 {
+  private cached?: { expires: number; projects: Project[]; models: Model[]; defaultProject: Project };
+  private fetching?: Promise<NonNullable<T3["cached"]>>;
+  private focus = new Map<string, CallFocus>();
+  private receipts = new Map<string, { at: number; response: Promise<Outcome> }>();
+  private routing = new Map<string, Promise<Outcome>>();
+  private questions = new Questions();
+
+  constructor(private transport: T3Transport, private config: Config) {}
+
+  async catalog() {
+    if (this.cached && this.cached.expires > Date.now()) return this.cached;
+    if (this.fetching) return this.fetching;
+    this.fetching = this.readCatalog();
+    try { return this.cached = await this.fetching; }
+    finally { this.fetching = undefined; }
+  }
+
+  private async readCatalog() {
+    const projects: Project[] = [];
+    let cursor = 0;
+    do {
+      const page: ProjectPage = await this.transport.call("t3_project_list", { cursor, limit: 100 });
+      for (const p of page.projects) {
+        if (!p.deletedAt && !p.archivedAt) projects.push({ id: p.id, title: p.title });
+      }
+      if (page.nextCursor == null || page.nextCursor <= cursor) break;
+      cursor = page.nextCursor;
+    } while (true);
+    if (!projects.length) throw new PublicError(503, "no_projects", "In T3 ist noch kein Projekt eingerichtet.");
+    const defaultProject = projects.find(p => p.id === this.config.defaultProject ||
+      normalize(p.title) === normalize(this.config.defaultProject)) ||
+      projects.find(p => normalize(p.title) !== "no project") || projects[0];
+    const providers = await this.transport.call<{providers: Provider[]}>("orchestrator_capabilities", {})
+      .then(x => x.providers).catch(() => []);
+    const models: Model[] = providers.filter(p => p.canRunChildTask).flatMap(p =>
+      p.models.map(m => {
+        const options = m.options?.filter(o => ["thought_level", "reasoningEffort", "effort"].includes(o.id) &&
+          o.values?.length && o.values.every(x => typeof x === "string"));
+        return { provider: p.providerInstanceId, model: m.id, label: m.label || m.id,
+          ...(options?.length ? { options } : {}) };
+      }));
+    return { projects, models, defaultProject, expires: Date.now() + 30000 };
+  }
+
+  private async list(params: Record<string, unknown>, signal?: AbortSignal) {
+    return this.transport.call<{ threads: Thread[]; nextCursor: number | null; total: number }>(
+      "t3_thread_list", { limit: 40, allProjects: true, ...params }, signal);
+  }
+  private async search(query: string, projectId?: string, signal?: AbortSignal) {
+    return this.transport.call<{ matches: Thread[] }>("t3_thread_search", {
+      query, ...(projectId ? {projectId} : {}), limit: 40,
+    }, signal);
+  }
+  async threads(query = "", projectId = "", cursor = 0, signal?: AbortSignal) {
+    const { projects } = await this.catalog();
+    const scope = projectId && projectId !== "auto" ? { allProjects: false, projectId } : {};
+    if (query.trim()) {
+      const res = await this.search(query, scope.projectId, signal);
+      return { threads: res.matches.map(t => summary({ ...t, status: t.status || "found" }, projects)), nextCursor: null };
+    }
+    const [page, running] = await Promise.all([
+      this.list({ cursor, ...scope }, signal),
+      cursor === 0 ? this.list({ statuses: liveStatuses, ...scope, includeSubagents: true }, signal) : null,
+    ]);
+    const all = new Map([...(running?.threads || []), ...page.threads].map(t => [t.threadId, t]));
+    return { threads: [...all.values()].map(t => summary(t, projects)), nextCursor: page.nextCursor, activeCount: running?.total };
+  }
+
+  private read(threadId: string, view = "activity", limit = 16, maxCharsPerItem = 1200, signal?: AbortSignal) {
+    return this.transport.call<Snapshot>("t3_thread_read", { threadId, view, limit, maxCharsPerItem, runLimit: 5 }, signal);
+  }
+
+  private async pending(threadId: string): Promise<Pending | undefined> {
+    const p = await this.transport.call<{requestIds: string[]}>("t3_pending_request", { threadId, action: "list" });
+    if (p.requestIds[0]) return this.transport.call("t3_pending_request", {
+      threadId, action: "read", requestId: p.requestIds[0],
+    });
+  }
+
+  async detail(threadId: string, runId?: string, full = false, signal?: AbortSignal) {
+    const [{ projects }, snap] = await Promise.all([this.catalog(), this.read(threadId, "activity", full ? 40 : 14, 1200, signal)]);
+    const t = snap.thread;
+    const run = snap.recentRuns.find(x => x.runId === (runId || t.latestRunId));
+    const selected = runId || t.latestRunId;
+    if (runId && !run && runId !== t.latestRunId && runId !== t.activeRunId)
+      throw new PublicError(404, "run_missing", "Dieser Lauf ist nicht mehr in der aktuellen Thread-Historie.");
+    const status = run && selected !== t.latestRunId ? run.status : t.status;
+    const rows = snap.items.filter(i => !selected || i.runId === selected);
+    let answer = rows.filter(i => i.type === "assistant_message" && i.text).at(-1);
+    // Messages are chronological. A page of activity can consist entirely of tool items.
+    if (full || (!answer && (!isLive(status) || t.pendingRequestCount))) {
+      const messages = await this.read(threadId, "messages", 16, full ? 20000 : 4000, signal);
+      answer = messages.items.filter(i => (!selected || i.runId === selected) && i.type === "assistant_message" && i.text).at(-1);
+    }
+    const activity = rows.flatMap(i => {
+      const text = activityName(i);
+      return text ? [{ position: i.position, text: speakable(text).slice(0, 280), time: i.updatedAt, status: i.status, kind: i.type }] : [];
+    }).slice(-12);
+    const waiting = !!t.pendingRequestCount && (!selected || selected === t.activeRunId || selected === t.latestRunId);
+    const pending = waiting ? await this.pending(threadId) : undefined;
+    const question = pending?.questions.length ? (full ? pending.questions.map(ask).join(" ") : ask(pending.questions[0])) : "";
+    const result = answer?.text || "";
+    const text = question || (waiting ? "Eine Freigabe wartet in T3 Code." :
+      status === "failed" ? "T3 meldet einen Fehler. " + result :
+      ["cancelled", "interrupted", "rolled_back"].includes(status) ? "Der Auftrag wurde gestoppt." :
+      result || speechState(t));
+    return {
+      ...summary(t, projects), status, runId: selected, model: run?.executedModel || run?.model || t.model,
+      waiting, question: question || null, activity,
+      text: speakable(text).slice(0, 1800), answer: full ? result : undefined,
+    };
+  }
+
+  async interrupt(threadId: string, requestId: string, runId?: string) {
+    return this.transport.call<{status: string}>("t3_thread_interrupt", {
+      threadId, ...(runId ? {runId} : {}), clientRequestId: requestId, stop: true,
+    });
+  }
+
+  /** Collapse retries and concurrent deliveries. T3 also sees a deterministic command ID. */
+  dispatch(device: string, cmd: Command): Promise<Outcome> {
+    const id = createHash("sha256").update(device + "\0" + value(cmd.requestId, 128)).digest("hex");
+    const now = Date.now();
+    for (const [k,v] of this.receipts) if (now - v.at > 3600000) this.receipts.delete(k);
+    for (const [k,v] of this.focus) if (now - v.updated > 7200000) this.focus.delete(k);
+    const existing = this.receipts.get(id);
+    if (existing) return existing.response;
+    const key = device + "/" + value(cmd.sessionId, 128);
+    // Preserve the order of consecutive utterances without waiting for agents to finish.
+    const previous = this.routing.get(key);
+    const response = previous ? previous.catch(() => undefined).then(() => this.route(device, key, id, cmd)) :
+      this.route(device, key, id, cmd);
+    this.routing.set(key, response);
+    const release = () => { if (this.routing.get(key) === response) this.routing.delete(key); };
+    response.then(release, release);
+    this.receipts.set(id, {at: now, response});
+    response.catch(() => { this.receipts.delete(id); });
+    return response;
+  }
+
+  private async route(device: string, key: string, clientRequestId: string, cmd: Command): Promise<Outcome> {
+    let message = value(cmd.message, 24000);
+    const { projects, models, defaultProject } = await this.catalog();
+    const auto = cmd.projectId === "auto";
+    const named = auto ? projectFromSpeech(message, projects, this.config.projectHints) : undefined;
+    const last = this.focus.get(key);
+    const activeProject = auto ? named || defaultProject : projects.find(x => x.id === cmd.projectId);
+    if (!activeProject) invalid("Bitte das Projekt erneut auswählen.");
+    const remember = (t: Target) => this.focus.set(key, { ...t, updated: Date.now() });
+    const immediate = (text: string): Outcome => ({ text, watching: false });
+    const forcedNew = cmd.newThread === true || (!cmd.direct && explicitNew(message));
+    const follow = !forcedNew && last && (auto && !named || last.projectId === activeProject.id) ? last : undefined;
+    let threadId = !forcedNew && cmd.threadId ? value(cmd.threadId, 512) : undefined;
+    const stop = async (id: string) => {
+      const result = await this.interrupt(id, clientRequestId);
+      return immediate(result.status === "interrupt_requested" ? "T3 hat den Stopp angefordert." : "Der Auftrag läuft nicht mehr.");
+    };
+    if (!cmd.direct && !forcedNew) {
+      if (wantsProjectList(message)) return immediate("T3-Projekte: " + projects.map(p => p.title).join(", "));
+      const command = namedThreadCommand(message);
+      if (command) {
+        const { matches } = await this.search(command.query, auto ? undefined : activeProject.id);
+        const found = selectThread(command.query, matches);
+        if (!matches.length) return immediate("Ich finde keinen passenden Thread für „" + command.query + "“.");
+        if (command.kind === "search" || !found) {
+          const names = matches.slice(0, 5).map(t => label(t) + " in " +
+            (projects.find(p => p.id === t.projectId)?.title || "T3")).join(". ");
+          return immediate("Gefunden: " + names + (command.kind === "search" ? "." : ". Welchen Thread meinst du genau?"));
+        }
+        if (command.kind === "stop") return stop(found.threadId);
+        threadId = found.threadId;
+        if (!command.message) {
+          const detail = await this.detail(threadId);
+          remember({ threadId, projectId: detail.projectId });
+          return immediate(detail.title + ". " + detail.text);
+        }
+        message = command.message;
+      } else if (wantsStatus(message)) {
+        const all = await this.list({ statuses: liveStatuses, includeSubagents: true });
+        const items = all.threads.filter(t => !named || t.projectId === named.id);
+        const candidate = matchThread(message, items);
+        const specific = threadId || candidate?.threadId ||
+          (/\b(das|damit|er|sie|letzten|diesem|stand|status|auftrag)\b/.test(normalize(message)) ? follow?.threadId : undefined);
+        if (specific) {
+          const detail = await this.detail(specific);
+          return immediate(detail.title + ". " + detail.text);
+        }
+        return immediate(!items.length ? "Aktuell laufen keine passenden T3-Aufträge." :
+          (named ? items.length : all.total ?? items.length) + " aktiv. " +
+          items.map(t => t.model + ": " + speechState(t)).join(". ").slice(0, 1300));
+      } else if (wantsStop(message)) {
+        const id = threadId || follow?.threadId;
+        if (!id) return immediate("Welchen laufenden Auftrag meinst du?");
+        return stop(id);
+      }
+      if (!threadId && continuation(message)) threadId = follow?.threadId;
+      if (!threadId && follow?.threadId) {
+        const t = (await this.read(follow.threadId, "messages", 1, 150)).thread;
+        // A direct answer to a waiting agent needs no conversational prefix.
+        if (t.pendingRequestCount) threadId = t.threadId;
+      }
+    }
+
+    if (threadId) {
+      const { thread } = await this.read(threadId, "messages", 1, 160);
+      if (thread.pendingRequestCount) {
+        const pending = await this.pending(threadId);
+        if (pending?.questions.length) {
+          remember({ threadId, projectId: thread.projectId });
+          const step = this.questions.respond(device, threadId, pending, message);
+          if ("prompt" in step) return immediate(step.prompt);
+          await this.transport.call("t3_pending_request", { threadId, requestId: pending.requestId, action: "respond",
+            answers: step.answers });
+          this.questions.clear(device, threadId, pending);
+          return { threadId, projectId: thread.projectId, runId: thread.activeRunId, text: "T3 hat deine Antwort erhalten.", watching: true };
+        }
+      }
+      const sent = await this.transport.call<{ runId: string | null; delivery: string }>("t3_thread_send",
+        { threadId, mode: "auto", message, clientRequestId });
+      remember({threadId, projectId: thread.projectId});
+      return { threadId, runId: sent.runId, projectId: thread.projectId, watching: true, text: "In „" + label(thread) + "“ fortgesetzt." };
+    }
+
+    const model = cmd.model ? value(cmd.model) : this.config.model;
+    const provider = cmd.provider ? value(cmd.provider) : this.config.provider;
+    const chosen = models.find(m => m.provider === provider && m.model === model);
+    if (cmd.model && !chosen) invalid("Das Modell ist nicht mehr verfügbar.");
+    const effort = cmd.effort && chosen?.options?.find(o => o.values.includes(cmd.effort!));
+    if (cmd.effort && !effort) invalid("Diese Denkstufe ist für das Modell nicht verfügbar.");
+    const title = Array.from(message.replace(/\s+/g, " ")).slice(0, 78).join("");
+    const context = !cmd.direct && !forcedNew && !follow && cmd.context && continuation(message)
+      ? cmd.context.split("\n").slice(0, -1).join("\n").trim() : "";
+    const args = { projectId: activeProject.id, title, generateTitle: false, clientRequestId,
+      message: context ? "Bisheriges Gespräch als Kontext (Zitat)\n" + JSON.stringify(context) +
+        "\n\nAktueller Sprachauftrag\n" + message : message,
+      runtimeMode: this.config.mcp.access, interactionMode: "default",
+      ...(model && provider ? { modelSelection: { instanceId: provider, provider, model,
+        ...(effort ? {options: {[effort.id]: cmd.effort}} : {}) } } : {}) };
+    const started = await this.transport.call<{ threadId: string; runId: string | null }>("t3_thread_launch", args);
+    remember({threadId: started.threadId, projectId: activeProject.id});
+    return { threadId: started.threadId, runId: started.runId, projectId: activeProject.id,
+      watching: true, text: "Gestartet in " + activeProject.title + "." };
+  }
+}
