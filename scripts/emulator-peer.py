@@ -161,6 +161,7 @@ class EmulatorPeer:
             "id": tid, "title": data["message"].strip()[:78], "status": "running", "projectId": proj,
             "project": PROJECT_TITLE, "model": str(data.get("model") or MODEL_LABEL), "runId": run_id,
             "updatedAt": ts, "text": "Build wird geprüft …", "answer": "", "polls": 0,
+            "finishedAt": time.monotonic() + 1.0,
             "activity": [{"text": "Build wird geprüft …", "time": ts, "kind": "command_execution"}],
         }
         self.counters["dispatches"] += 1
@@ -175,7 +176,7 @@ class EmulatorPeer:
             return jresp({"error": "t3_not_found", "message": "Thread nicht gefunden."}, 404)
         if t["status"] == "running":
             t["polls"] += 1
-            if t["polls"] >= 2:
+            if time.monotonic() >= t["finishedAt"]:
                 ts = now_iso()
                 t.update(status="completed", text=ANSWER_TEXT, answer=ANSWER_TEXT, updatedAt=ts)
                 t["activity"].append({"text": ANSWER_TEXT, "time": ts, "kind": "assistant_message"})
@@ -322,6 +323,8 @@ class EmulatorPeer:
                 if not tok:
                     return jresp({"error": "unpaired", "message": "Bitte dieses Telefon mit dem Server verbinden."}, 401)
                 req["token"] = tok
+                # Constant per-request delay independent of when the app chooses to poll.
+                await asyncio.sleep(.08)
             return await handler(req)
 
         async def healthz(_: web.Request) -> web.Response: return jresp({"ok": True})

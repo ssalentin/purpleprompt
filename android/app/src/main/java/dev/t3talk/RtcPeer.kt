@@ -50,6 +50,7 @@ internal class RtcPeer(context: Context, private val listener: VoiceListener) : 
     private var mic: AudioTrack? = null
     // Owned and disposed by PeerConnection. Do not retain tracks from onTrack callbacks.
     private var incoming: AudioTrack? = null
+    @Volatile private var awaitFirstFrame = false
     private var receiveGain = 1.0
     private val capture = VoiceEnergy()
     private val output = VoiceEnergy()
@@ -74,6 +75,7 @@ internal class RtcPeer(context: Context, private val listener: VoiceListener) : 
     }
 
     override fun connect() = rtc {
+        VoiceTiming.mark("native")
         if (!initialized) {
             PeerConnectionFactory.initialize(PeerConnectionFactory.InitializationOptions.builder(app)
                 .setEnableInternalTracer(false)
@@ -81,6 +83,7 @@ internal class RtcPeer(context: Context, private val listener: VoiceListener) : 
                 .createInitializationOptions())
             initialized = true
         }
+        VoiceTiming.mark("library")
         val module = JavaAudioDeviceModule.builder(app)
             .setAudioSource(MediaRecorder.AudioSource.VOICE_COMMUNICATION)
             .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
@@ -97,6 +100,10 @@ internal class RtcPeer(context: Context, private val listener: VoiceListener) : 
                 override fun onWebRtcAudioTrackError(errorMessage: String) = audioError()
             })
             .setSamplesReadyCallback { samples ->
+                if (BuildConfig.TEST_TONE && awaitFirstFrame) {
+                    awaitFirstFrame = false
+                    VoiceTiming.mark("capture")
+                }
                 capture.push(samples.data, SystemClock.elapsedRealtime())?.let { value -> ui { level(value) } }
             }
             .setPlaybackSamplesReadyCallback { samples ->
@@ -107,6 +114,7 @@ internal class RtcPeer(context: Context, private val listener: VoiceListener) : 
         module.setMicrophoneMute(true)
         val f = PeerConnectionFactory.builder().setAudioDeviceModule(module).createPeerConnectionFactory()
         factory = f
+        VoiceTiming.mark("factory")
         val config = PeerConnection.RTCConfiguration(emptyList()).apply {
             sdpSemantics = PeerConnection.SdpSemantics.UNIFIED_PLAN
             continualGatheringPolicy = PeerConnection.ContinualGatheringPolicy.GATHER_CONTINUALLY
@@ -150,6 +158,7 @@ internal class RtcPeer(context: Context, private val listener: VoiceListener) : 
     override fun microphone(enabled: Boolean) = rtc {
         adm?.setMicrophoneMute(!enabled)
         mic?.setEnabled(enabled)
+        if (BuildConfig.TEST_TONE) awaitFirstFrame = enabled
     }
 
     override fun playout(enabled: Boolean) = rtc {

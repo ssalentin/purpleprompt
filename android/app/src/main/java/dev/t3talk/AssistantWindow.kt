@@ -71,6 +71,7 @@ internal class AssistantWindow(context: Context) : VoiceInteractionSession(conte
 
     override fun onShow(args: Bundle?, showFlags: Int) {
         super.onShow(args, showFlags)
+        if (Talk.call == null && !Talk.starting) VoiceTiming.assistant()
         opening = false
         requested = Talk.starting
         connected = false

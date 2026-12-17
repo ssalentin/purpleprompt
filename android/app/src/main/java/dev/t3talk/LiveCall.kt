@@ -89,10 +89,12 @@ internal class LiveCall(
 
     override fun offer(sdp: String) {
         if (ended) return
+        VoiceTiming.mark("offer")
         initialDirect = directMode
         async({ api.createSession(sdp, voice, initialDirect, speech) }) { result ->
             if (ended) return@async
             result.fold({
+                VoiceTiming.mark("answer")
                 subscription = it.subscription
                 wire = LiveWire(subscription)
                 peer.answer(it.sdp)
@@ -104,6 +106,7 @@ internal class LiveCall(
         if (ended) return
         disconnected = !connected
         if (connected) {
+            VoiceTiming.mark("dtls")
             peer.microphone(listening)
             if (!navigation) flush()
         } else {
@@ -143,6 +146,7 @@ internal class LiveCall(
         if (ended) return
         when (val e = wire?.accept(payload)) {
             LiveEvent.Started -> if (!callReady) {
+                VoiceTiming.mark("ready")
                 callReady = true
                 began = SystemClock.elapsedRealtime()
                 if (muted) wire?.mute(true)?.let(peer::send)
@@ -193,6 +197,7 @@ internal class LiveCall(
             }
             is LiveEvent.UserTurn -> {
                 if (finishing || finishedTurns.containsKey(e.id)) return
+                VoiceTiming.mark("userEnd")
                 if (hangUp(e.text)) { sayGoodbye(e.text); return }
                 lastSpeech = SystemClock.elapsedRealtime()
                 latestTurn = e.id
@@ -216,6 +221,7 @@ internal class LiveCall(
             }
             is LiveEvent.Delegate -> {
                 if (finishing) return
+                VoiceTiming.mark("delegate")
                 if (speech.reactions == "quiet") wire?.suppressAcknowledgement(e.id)?.let(peer::send)
                 if (e.turnId != null && !rememberDelegation(e.turnId)) return
                 val target = questionTarget ?: Talk.current
@@ -323,6 +329,7 @@ internal class LiveCall(
             return
         }
         val key = id()
+        VoiceTiming.mark("dispatch")
         dispatching++
         hint = "Übergabe an T3 …"
         Talk.notifyUi()
@@ -333,6 +340,7 @@ internal class LiveCall(
         }
         async({ api.dispatch(conversation, key, target, message, context, direct) }) { result ->
             if (ended || finishing) return@async
+            VoiceTiming.mark("accepted")
             dispatching--
             result.fold({
                 if (it.main && it.projectId != null && it.id != null) Talk.rememberMain(it.projectId, it.id)
@@ -377,6 +385,7 @@ internal class LiveCall(
                     watches.remove(w.key)
                     if (job.waiting && Talk.target == null && w.conversation == session)
                         questionTarget = Selection(job.projectId, null, job.id)
+                    VoiceTiming.mark("result")
                     val answer = job.text.ifBlank { job.state }
                     hint = if (job.waiting) "Rückfrage · " + job.project else job.state + " · " + job.project
                     feedback(w.delegation, job.project + " · " + job.model + ". " + answer, true)

@@ -130,6 +130,7 @@ internal object Talk {
     /** Coalesce duplicate Android callbacks, but allow a new invocation as soon as the last call ends. */
     fun start(context: Context) {
         if (call != null || starting) return
+        VoiceTiming.begin()
         val ticket = Any()
         startTicket = ticket
         blockedStart = false

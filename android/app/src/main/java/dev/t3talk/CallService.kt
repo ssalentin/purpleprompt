@@ -35,8 +35,10 @@ class CallService : Service() {
     // A CI-only probe can measure the synthetic playout level without writing PCM or logcat.
     private var probe: RtcPeer? = null
     override fun dump(fd: java.io.FileDescriptor, writer: java.io.PrintWriter, args: Array<out String>) {
-        if (BuildConfig.TEST_TONE) writer.println("testRms=" + probe?.testToneRms)
-        else super.dump(fd, writer, args)
+        if (BuildConfig.TEST_TONE) {
+            writer.println("testRms=" + probe?.testToneRms)
+            writer.println("voiceTimingMs " + VoiceTiming.report())
+        } else super.dump(fd, writer, args)
     }
 
     override fun onCreate() {
@@ -72,6 +74,7 @@ class CallService : Service() {
     }
 
     private fun begin() {
+        VoiceTiming.mark("service")
         val gateway = Talk.api
         if (gateway == null || checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             finishCall("Bitte öffne T3 Talk und erlaube den Mikrofonzugriff.")
@@ -111,6 +114,7 @@ class CallService : Service() {
                 .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "T3Talk:Conversation")
                 .apply { setReferenceCounted(false) }
             renew.run()
+            VoiceTiming.mark("audioFocus")
             session.start()
         } catch (_: SecurityException) {
             Talk.blockedStart = true

@@ -48,6 +48,16 @@ def counters():
 
 def wait_state(key, count=1, timeout=30):
     until(key, lambda: counters().get(key, 0) >= count, timeout)
+    if key == "answered":
+        trace = shell("dumpsys", "activity", "service", PACKAGE + "/dev.t3talk.CallService", "timing")
+        line = next(s for s in trace.splitlines() if "voiceTimingMs " in s)
+        timing = {k: int(v) for k, v in re.findall(r"(\w+)=(\d+)", line)}
+        for stage in ("request", "service", "offer", "answer", "ready", "capture", "userEnd", "dispatch", "result"):
+            assert stage in timing, "Missing " + stage + " in " + line
+        timing["endToDispatch"] = timing["dispatch"] - timing["userEnd"]
+        timing["acceptedToResult"] = timing["result"] - timing["accepted"]
+        print("Timing ms", count, json.dumps(timing), flush=True)
+        (OUT / f"timing-{count}.json").write_text(json.dumps(timing, indent=2))
 
 
 def locate(label):
