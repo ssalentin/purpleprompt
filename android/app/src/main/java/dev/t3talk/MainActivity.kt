@@ -288,15 +288,37 @@ class MainActivity : Activity() {
         val c = Talk.catalog ?: return connect()
         val p = open("Projekt wählen")
         Talk.target?.let { job ->
-            p.column.add(row(R.drawable.thread, job.title, "Aktueller Thread · " + job.project, checked = true) { p.dismiss() })
-            p.column.add(row(R.drawable.plus, "Neuer Thread", "Auswahl lösen") { Talk.selectThread(null); p.dismiss() })
+            p.column.add(row(R.drawable.thread, job.title, "Nur in diesem Gespräch · " + job.project, checked = true) { p.dismiss() })
         }
-        p.column.add(row(R.drawable.auto, "Automatisch", "Alle Projekte · Standard " + c.project(c.defaultProject),
-            checked = Talk.projectId == "auto" && Talk.target == null) { Talk.chooseProject("auto"); p.dismiss() })
-        c.projects.sortedWith(compareBy<Project> { it.id != c.defaultProject }.thenBy { it.title }).forEach { project ->
-            p.column.add(row(if (project.id == c.defaultProject) R.drawable.person else R.drawable.folder,
-                displayProject(project.title), if (project.id == c.defaultProject) "Standard" else null,
-                checked = project.id == Talk.projectId && Talk.target == null) {
+        if (Talk.target != null || Talk.sideNext) {
+            p.column.add(row(R.drawable.refresh, "Zurück zu " + c.project(Talk.projectId), "Temporäre Auswahl lösen") {
+                Talk.selectThread(null)
+                p.dismiss()
+            })
+        }
+        if (Talk.hasMainSupport && Talk.projectId != "auto" && !c.isFree(Talk.projectId)) {
+            p.column.add(row(R.drawable.thread, "Hauptthread", c.project(Talk.projectId) +
+                if (Talk.mainId != null) " · Fortsetzen" else " · Beginnt beim ersten Auftrag") {
+                feed.projectHistory()
+            })
+        }
+        p.column.add(row(R.drawable.auto, "Automatisch", "Projektnamen erkennen · Standard " + c.project(Talk.fallbackProject),
+            checked = Talk.projectId == "auto" && Talk.target == null && !Talk.sideNext) { Talk.chooseProject("auto"); p.dismiss() })
+        c.projects.sortedWith(compareBy<Project> { it.id != Talk.fallbackProject }.thenBy { !it.free }.thenBy { it.title }).forEach { project ->
+            val linked = c.mainThreads?.contains(project.id) == true
+            val note = when {
+                project.free -> "Freies Gespräch mit GPT-Live"
+                linked -> "Hauptthread fortsetzen"
+                project.id == Talk.startProject -> "Standard"
+                else -> null
+            }
+            p.column.add(row(when {
+                project.free -> R.drawable.wave
+                linked -> R.drawable.thread
+                project.id == c.defaultProject -> R.drawable.person
+                else -> R.drawable.folder
+            }, displayProject(project.title), note,
+                checked = project.id == Talk.projectId && Talk.target == null && !Talk.sideNext) {
                 Talk.chooseProject(project.id)
                 p.dismiss()
             })
@@ -317,6 +339,27 @@ class MainActivity : Activity() {
         }
         if (runCatching { startActivity(Intent(Settings.ACTION_VOICE_INPUT_SETTINGS)) }.isFailure)
             runCatching { startActivity(Intent(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS)) }
+    }
+
+    private fun defaultProject(c: Catalog) {
+        val p = open("Standardprojekt")
+        val box = p.column
+        box.add(label("Hier beginnen neue Gespräche, auch über die Seitentaste. Ein laufendes Gespräch behält sein Projekt.", 15, soft))
+        fun select(id: String?) {
+            Talk.chooseDefault(id)
+            settings()
+        }
+        box.add(row(R.drawable.refresh, "Servervorgabe", c.project(c.defaultProject), checked = Talk.preferredProject == null) {
+            select(null)
+        }, top = 14)
+        box.add(row(R.drawable.auto, "Automatisch", "Projektnamen erkennen, sonst " + c.project(c.defaultProject),
+            checked = Talk.preferredProject == "auto") { select("auto") })
+        c.projects.sortedWith(compareBy<Project> { it.id != c.defaultProject }.thenBy { !it.free }.thenBy { it.title }).forEach { project ->
+            box.add(row(if (project.free) R.drawable.wave else R.drawable.folder, displayProject(project.title),
+                if (project.free) "Freies Gespräch mit GPT-Live" else null,
+                checked = project.id == Talk.preferredProject) { select(project.id) })
+        }
+        p.show()
     }
 
     private fun agents(c: Catalog) {
@@ -401,7 +444,9 @@ class MainActivity : Activity() {
 
     private fun autoSettle() {
         val p = open("Auto-Settle")
-        p.column.add(label("T3 legt erledigte Threads ab. Sie bleiben im Verlauf und lassen sich wieder öffnen.", 15, soft))
+        p.column.add(label(if (Talk.hasMainSupport)
+            "Betrifft separate Aufträge und No Project. Hauptthreads bleiben erhalten. Sage zum Beispiel „Schau parallel nach, was heute im Kalender steht“."
+            else "T3 legt erledigte Threads ab. Sie bleiben im Verlauf und lassen sich wieder öffnen.", 15, soft))
         val explanations = listOf(
             "Nur neu gestartete, einfache Fragen wie „Was steht heute im Kalender?“",
             "Alle neuen Sprachaufträge, sobald sie erfolgreich abgeschlossen sind.",
@@ -444,6 +489,7 @@ class MainActivity : Activity() {
                 Talk.call?.boosted == true -> boost.title + " · Aktiv"
                 else -> boost.title + " · Handylautsprecher"
             }
+            box.add(row(R.drawable.folder, "Standardprojekt", c.project(Talk.startProject)) { defaultProject(c) })
             box.add(row(R.drawable.speaker, "Audio-Boost", boostState) { audioBoost() })
             box.add(row(R.drawable.overlay, "Kompaktansicht",
                 if (overlayAllowed() && Talk.floating) "Über anderen Apps" else if (Talk.compact) "Beim Assistentenstart" else "Vollbild") { overlaySettings() })
@@ -463,7 +509,13 @@ class MainActivity : Activity() {
         }
         if (c != null) {
             box.add(row(R.drawable.auto, "Modell für neue Threads", Talk.agent?.display ?: "Standard") { agents(c) })
-            if (c.mode == "chatgpt") {
+            if (Talk.hasMainSupport) {
+                box.add(row(R.drawable.thread, "Projektverlauf", when {
+                    Talk.free -> "No Project · Freies Gespräch"
+                    Talk.projectId == "auto" -> "Eigener Hauptthread je Projekt"
+                    else -> c.project(Talk.projectId) + " · Hauptthread"
+                }) { feed.projectHistory() })
+            } else if (c.mode == "chatgpt") {
                 box.add(row(R.drawable.thread, "Übergabe an T3",
                     if (Talk.forwardAll) "Jeden Redebeitrag direkt senden" else "Im Gespräch bei Bedarf") {
                     val choice = open("Übergabe an T3")
@@ -635,9 +687,20 @@ class MainActivity : Activity() {
             }
             if (status.text != title) status.text = title
             val subtitle = when {
-                call != null && call.began != 0L -> (if (call.directMode) "Direkt an T3" else "GPT-Live") + "  ·  $duration" +
+                call != null && call.began != 0L -> (when {
+                    Talk.sideNext -> "Separater Auftrag"
+                    Talk.target != null -> "Ausgewählter Thread"
+                    Talk.free -> "Freies Gespräch"
+                    Talk.hasMainSupport && Talk.projectId != "auto" -> "Hauptthread"
+                    Talk.hasMainSupport -> "Automatisch"
+                    call.directMode -> "Direkt an T3"
+                    else -> "GPT-Live"
+                }) + "  ·  $duration" +
                     if (call.boosted) "  ·  " + Talk.boost.title else ""
                 call != null -> "GPT-Live  ·  " + catalog?.source
+                connected && Talk.free -> "Freies Gespräch mit GPT-Live"
+                connected && Talk.target != null -> "Hier weitersprechen"
+                connected && Talk.mainId != null -> "Hauptthread fortsetzen"
                 connected -> "Tippe auf das Mikrofon"
                 Talk.loading || Talk.pairing -> "T3 Talk"
                 Talk.paired -> "Tippe für einen neuen Versuch"
@@ -646,6 +709,7 @@ class MainActivity : Activity() {
             if (sub.text != subtitle) sub.text = subtitle
             orbit.mode = when {
                 call?.muted == true || call?.navigation == true -> Orbit.Mode.MUTED
+                call?.finishing == true -> Orbit.Mode.SPEAKING
                 call != null && !call.listening -> Orbit.Mode.CONNECTING
                 title == "T3 spricht" -> Orbit.Mode.SPEAKING
                 call != null -> Orbit.Mode.LISTENING
@@ -680,6 +744,8 @@ class MainActivity : Activity() {
                 dest != null -> R.drawable.thread
                 !connected -> R.drawable.link
                 Talk.projectId == "auto" -> R.drawable.auto
+                Talk.free -> R.drawable.wave
+                Talk.mainId != null -> R.drawable.thread
                 Talk.projectId == catalog?.defaultProject -> R.drawable.person
                 else -> R.drawable.folder
             })

@@ -58,6 +58,7 @@ class ToneTrack(AudioStreamTrack):
     def __init__(self) -> None:
         super().__init__()
         self._pts, self._start = 0, None
+        self.silent = False
 
     async def recv(self) -> AudioFrame:
         if self.readyState != "live":
@@ -69,7 +70,7 @@ class ToneTrack(AudioStreamTrack):
         pcm = array.array("h", (int(2400.0 * math.sin(step * (base + i))) for i in range(960)))
         frame = AudioFrame(format="s16", layout="mono", samples=960)
         frame.sample_rate, frame.pts, frame.time_base = 48000, base, Fraction(1, 48000)
-        frame.planes[0].update(pcm.tobytes())
+        frame.planes[0].update(bytes(1920) if self.silent else pcm.tobytes())
         self._pts += 960
         return frame
 
@@ -78,7 +79,10 @@ class EmulatorPeer:
     def __init__(self, host_candidate: str) -> None:
         self.host_candidate = host_candidate
         self.tokens: set[str] = set()
+        self.next_farewell = False
+        self.main: str | None = None
         self.counters = {k: 0 for k in ("paired", "started", "receivedAudio", "dispatches", "answered", "muted", "resumed", "closed")}
+        self.counters.update(mainLaunches=0, mainResumes=0, goodbyeTailMs=0)
         self.threads: dict[str, dict[str, Any]] = {}
         self.receipts: dict[str, dict[str, Any]] = {}
         self.pcs: set[RTCPeerConnection] = set()
@@ -116,6 +120,7 @@ class EmulatorPeer:
             "models": [{"provider": "codex", "model": MODEL_ID, "label": MODEL_LABEL,
                         "options": [{"id": "effort", "values": ["medium", "high"], "default": "medium"}]}],
             "mode": "chatgpt", "voices": ["default"], "access": "full-access", "version": 1,
+            "mainThreads": [{"projectId": PROJECT_ID, "threadId": self.main}] if self.main else [],
         })
 
     async def threads_list(self, req: web.Request) -> web.Response:
@@ -140,6 +145,14 @@ class EmulatorPeer:
         raw_proj = str(data.get("projectId") or PROJECT_ID)
         proj = PROJECT_ID if raw_proj in ("", "auto") else raw_proj
         tid = data["threadId"] if isinstance(data.get("threadId"), str) and data["threadId"] in self.threads else self._id("thread-emu")
+        main = data.get("threadMode") == "project" and proj == PROJECT_ID and data.get("direct") is True
+        if main:
+            if self.main is None:
+                self.main = tid
+                self.counters["mainLaunches"] += 1
+            else:
+                tid = self.main
+                self.counters["mainResumes"] += 1
         run_id, ts = self._id("run-emu"), now_iso()
         self.threads[tid] = {
             "id": tid, "title": data["message"].strip()[:78], "status": "running", "projectId": proj,
@@ -149,6 +162,7 @@ class EmulatorPeer:
         }
         self.counters["dispatches"] += 1
         out = {"threadId": tid, "runId": run_id, "projectId": proj, "text": "Gestartet in T3 Talk.", "watching": True}
+        out["main"] = main
         if isinstance(rid, str) and rid:
             self.receipts[rid] = out
         return jresp(out)
@@ -170,14 +184,15 @@ class EmulatorPeer:
             self.threads[tid].update(status="interrupted", updatedAt=now_iso())
         return jresp({"status": "interrupt_requested"})
 
-    def _attach_channel(self, pc: RTCPeerConnection, ch: Any) -> None:
+    def _attach_channel(self, pc: RTCPeerConnection, ch: Any, tone: ToneTrack, farewell: bool) -> None:
         if ch.label != "oai-events":
             return
         started = closing = False
+        tone_ended: float | None = None
         send = lambda ev: ch.send(json.dumps(ev, ensure_ascii=False)) if ch.readyState == "open" else None
 
         async def drive() -> None:
-            nonlocal started
+            nonlocal started, tone_ended
             if started or closing or ch.readyState != "open":
                 return
             started = True
@@ -187,6 +202,20 @@ class EmulatorPeer:
             if closing or ch.readyState != "open":
                 return
             turn_id = self._id("turn")
+            if farewell:
+                send({"type": "input_transcript.added", "item": {"text": "Danke, tschüss!"}})
+                await asyncio.sleep(.2)
+                send({"type": "turn.done", "turn": {"role": "user", "id": turn_id,
+                                                       "transcript": "Danke, tschüss!", "end_ms": 400}})
+                # The transcript is available well before the final audible syllable.
+                await asyncio.sleep(.2)
+                send({"type": "output_transcript.added", "item": {"text": "Tschüss, bis bald!"}})
+                await asyncio.sleep(.3)
+                tone.silent = False
+                await asyncio.sleep(1.7)
+                tone.silent = True
+                tone_ended = time.monotonic()
+                return
             send({"type": "input_transcript.added", "event_id": self._id("evt"),
                   "item": {"id": self._id("in"), "type": "input_transcript", "text": USER_ORDER}})
             send({"type": "delegation.created", "event_id": self._id("evt"),
@@ -216,6 +245,8 @@ class EmulatorPeer:
                 self.counters["muted" if typ.endswith("pause") else "resumed"] += 1
             elif typ == "session.close":
                 closing = True
+                if farewell and tone_ended is not None:
+                    self.counters["goodbyeTailMs"] = round(1000 * (time.monotonic() - tone_ended))
                 self.counters["closed"] += 1
                 send({"type": "session.closed", "event_id": self._id("evt"), "reason": "close_requested"})
                 self._spawn(self._close_pc_later(pc))
@@ -253,13 +284,16 @@ class EmulatorPeer:
             if track.kind == "audio":
                 self._spawn(consume())
 
-        pc.on("datachannel", lambda ch: self._attach_channel(pc, ch))
+        farewell, self.next_farewell = self.next_farewell, False
+        tone = ToneTrack()
+        tone.silent = farewell
+        pc.on("datachannel", lambda ch: self._attach_channel(pc, ch, tone, farewell))
         offer = sdp if "a=candidate:" in sdp else "".join(
             l for l in sdp.splitlines(keepends=True) if not l.startswith("a=end-of-candidates")
         )
         try:
             await pc.setRemoteDescription(RTCSessionDescription(offer, "offer"))
-            pc.addTrack(ToneTrack())
+            pc.addTrack(tone)
             await pc.setLocalDescription(await pc.createAnswer())
         except Exception:
             self.pcs.discard(pc)
@@ -289,13 +323,17 @@ class EmulatorPeer:
 
         async def healthz(_: web.Request) -> web.Response: return jresp({"ok": True})
         async def state(_: web.Request) -> web.Response: return jresp(dict(self.counters))
+        async def farewell(_: web.Request) -> web.Response:
+            self.next_farewell = True
+            return jresp({"ok": True})
+
         async def revoke(req: web.Request) -> web.Response:
             self.tokens.discard(req["token"])
             return jresp({"ok": True})
 
         app = web.Application(middlewares=[require_token])
         app.add_routes([
-            web.get("/healthz", healthz), web.get("/state", state),
+            web.get("/healthz", healthz), web.get("/state", state), web.post("/next-farewell", farewell),
             web.post("/v1/pair", self.pair), web.delete("/v1/device", revoke),
             web.get("/v1/bootstrap", self.bootstrap), web.post("/v1/session", self.session),
             web.get("/v1/threads", self.threads_list), web.post("/v1/dispatch", self.dispatch),

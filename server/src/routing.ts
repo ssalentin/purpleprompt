@@ -1,4 +1,5 @@
 export interface Project { id: string; title: string }
+export const noProject = (p: Project) => normalize(p.title) === "no project";
 export interface Choice { id: string; values: string[]; default?: string }
 export interface Model { provider: string; model: string; label: string; options?: Choice[] }
 export interface Thread {
@@ -87,6 +88,14 @@ export function wantsStatus(text: string) {
 
 export function explicitNew(text: string) {
   return /\b(?:(?:neue[rsnm]?|separate[rsnm]?|weitere[rsnm]?|parallel(?:e[rsnm]?)?|andere[rsnm]?) (?:thread|auftrag|aufgabe|agent|thema|chat)|unabhaengig davon|ausserdem|zusaetzlich|nebenbei|new thread|in parallel)\b/.test(normalize(text));
+}
+
+/** Explicitly separate work only. "Kann der Build parallel laufen?" is a question for the main thread. */
+export function separateJob(text: string) {
+  const spoken = normalize(text);
+  if (/\b(?:nicht|kein|keine|keinen|keinem|ohne|not|don t|no) (?:noch |einen? )?(?:separat\w*|nebenbei|eigen\w*|neu\w*|parallel\w*)\b/.test(spoken)) return false;
+  return /\b(?:(?:neue[rsnm]?|separate[rsnm]?|eigene[rsnm]?|weitere[rsnm]?|parallele[rsnm]?) (?:thread|auftrag|aufgabe|agent|chat)|unabhaengig davon|in einem anderen thread|new thread|separate (?:task|thread)|as a side task)\b/.test(spoken) ||
+    /^(?:(?:und|bitte|mach|mache|das|noch|mal|doch|kannst du|starte|pruefe?|recherchiere?|schau|erledige|suche?|frag|lass|auch|dazu|jetzt) )*(?:nebenbei|parallel(?: dazu)?|separat|in parallel)\b/.test(spoken);
 }
 
 export function continuation(text: string) {

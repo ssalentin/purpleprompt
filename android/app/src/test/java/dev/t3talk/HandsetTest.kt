@@ -200,6 +200,89 @@ class HandsetTest {
         checkVoiceOnly(details.content())
     }
 
+    @Test fun reuseAnExistingThreadThenStartFreshWithoutChangingTheOldOne() {
+        val root = start().content()
+        withCatalog(api)
+        fun panel() = ShadowDialog.getLatestDialog().content()
+        root.press("Aufträge und Verlauf")
+        until { panel().hasText(api.jobs.first().title) }
+        panel().press(api.jobs.first().title)
+        until { panel().hasText("Als Hauptthread verwenden") }
+        panel().press("Als Hauptthread verwenden")
+        assertTrue(api.mainThreads.isEmpty())
+        panel().press("Als Hauptthread festlegen")
+        until { Talk.projectId == "talk" && Talk.mainId == "one" }
+        assertTrue(root.hasText("Hauptthread fortsetzen"))
+        assertEquals("one", api.mainThreads["talk"])
+        root.elements().filterIsInstance<TextView>().last { it.text.toString() == "T3 Talk" }.let {
+            var v: View = it
+            while (!v.isClickable) v = v.parent as View
+            v.performClick()
+        }
+        panel().press("Hauptthread")
+        root.capture("history", ShadowDialog.getLatestDialog())
+        panel().press("Neuen Hauptthread beginnen")
+        assertEquals("one", api.mainThreads["talk"])
+        panel().press("Neu beginnen")
+        until { Talk.mainId == null }
+        assertNull(api.mainThreads["talk"])
+        assertTrue(api.jobs.any { it.id == "one" })
+        Talk.chooseProject("free")
+        assertTrue(root.hasText("Freies Gespräch mit GPT-Live"))
+        assertTrue(Talk.free)
+    }
+
+    @Test fun chooseDefaultIndependentlyOfTemporaryProjectAndWhileTalking() {
+        val a = start()
+        val root = a.content()
+        withCatalog(api)
+        fun panel() = ShadowDialog.getLatestDialog().content()
+        root.elements().single { it.contentDescription == "Einstellungen" }.performClick()
+        panel().press("Standardprojekt")
+        root.capture("default", ShadowDialog.getLatestDialog())
+        panel().press("Webshop")
+        assertEquals("shop", Talk.projectId)
+        assertEquals("shop", a.getSharedPreferences("talk", 0).getString("defaultProject", null))
+        assertEquals("shop", Talk.startProject)
+        Talk.chooseProject("talk")
+        assertEquals("talk", Talk.current.projectId)
+        assertEquals("shop", Talk.startProject)
+        Talk.chooseProject("auto")
+        assertEquals("shop", Talk.current.fallbackProjectId)
+        Talk.chooseProject("talk")
+        Talk.call = DemoPeer().newCall(api)
+        Talk.chooseDefault("personal")
+        assertEquals("talk", Talk.projectId)
+        assertEquals("personal", Talk.startProject)
+        Talk.call?.close()
+        Talk.call = null
+        Talk.returnToDefault()
+        assertEquals("personal", Talk.projectId)
+        Talk.chooseDefault("free")
+        assertFalse(Talk.projectConversation)
+        Talk.chooseProject("shop")
+        assertTrue(Talk.projectConversation)
+        Talk.returnToDefault()
+        assertTrue(Talk.free)
+        Talk.chooseDefault(null)
+        assertEquals("personal", Talk.projectId)
+        assertFalse(a.getSharedPreferences("talk", 0).contains("defaultProject"))
+    }
+
+    @Test fun recordConversationDemo() {
+        org.junit.Assume.assumeTrue(System.getenv("TALK_DEMO") == "1")
+        val activity = start()
+        withCatalog(api)
+        Talk.projectId = "talk"
+        val call = DemoPeer().newCall(api)
+        Talk.call = call
+        call.route = "Lautsprecher"
+        call.start()
+        until { call.listening }
+        Talk.notifyUi()
+        recordDemo(activity, activity.content(), call, api.jobs.first())
+    }
+
     @Test fun portraitHomeAndActivity() {
         val a = start()
         val root = a.content()

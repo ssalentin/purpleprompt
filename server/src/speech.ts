@@ -83,6 +83,7 @@ export function delivery(s: Speech) {
       ". Use it from the very first word, including greetings, acknowledgements, progress and results, even if the request or the tools use another language. Switch only if explicitly asked."
       : "Match the language of the speaker. If unsure, start in German.",
     styles[s.style], tempos[s.pace], pitches[s.pitch],
+    "When the caller says goodbye, respond once with a short, warm farewell in their language. In German, for example 'Tschüss, bis bald!' or 'Mach’s gut!'. Skip descriptions of ending the call, follow-up questions and tool requests.",
     s.custom && "Personal speaking preferences: " + s.custom,
     "Backchannel policy: " + reactions[s.reactions],
     "Interruption policy: " + (s.interject

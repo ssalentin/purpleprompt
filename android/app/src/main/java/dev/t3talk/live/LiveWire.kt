@@ -60,6 +60,9 @@ class LiveWire(private val subscription: Boolean) {
         else JSONObject().put("type", "session.instructions.append").put("event_id", nextEventId())
             .put("delegation_id", JSONObject.NULL).put("content", text).toString()
 
+    /** The user changed project in the middle of a call. Silent session context, never a fake user turn. */
+    fun guidance(text: String): List<String> = if (subscription) feedback(null, text, false) else listOf(greeting(text))
+
     fun suppressAcknowledgement(id: String): String? =
         if (subscription) null else encodeApiFeedback(id, "", false)
 

@@ -646,7 +646,7 @@ describe("fake Codex RPC (mode: chatgpt)", () => {
     assert.equal(msgs[0].id, 1);
     assert.equal(msgs[0].method, "initialize");
     assert.deepEqual(msgs[0].params, {
-      clientInfo: { name: "t3talk", version: "0.2.0" },
+      clientInfo: { name: "t3talk", version: "0.3.0" },
       capabilities: { experimentalApi: true },
     });
     assert.deepEqual(msgs[1], { method: "initialized" });

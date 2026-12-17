@@ -16,7 +16,7 @@ internal class DemoRoute(context: Context) : View(context) {
 
     override fun onDraw(canvas: Canvas) = with(canvas) {
         save()
-        scale(width / 412f, height / 892f)
+        scale(this@DemoRoute.width / 412f, this@DemoRoute.height / 892f)
         fun block(x: Float, y: Float, w: Float, h: Float, radius: Float, tint: Int) {
             pen.style = Paint.Style.FILL
             pen.color = tint

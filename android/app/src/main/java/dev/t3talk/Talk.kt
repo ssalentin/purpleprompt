@@ -25,6 +25,11 @@ internal object Talk {
     var error: String? = null
     var target: Job? = null
     var projectId = ""
+    var preferredProject: String? = null
+        private set
+    val fallbackProject get() = preferredProject?.takeIf { id -> catalog?.projects?.any { it.id == id } == true }
+        ?: catalog?.defaultProject.orEmpty()
+    val startProject get() = if (preferredProject == "auto") "auto" else fallbackProject
     var agent: Agent? = null
     var voice = "default"
     var speech = Speech()
@@ -60,7 +65,57 @@ internal object Talk {
         bars.forEach { it.orbit.level(value, remote) }
     }
     private var refreshing = false
-    val current get() = Selection(target?.projectId ?: projectId, agent, target?.id)
+    var sideNext = false
+    val hasMainSupport get() = catalog?.mainThreads != null
+    val mainId get() = catalog?.mainThreads?.get(projectId)
+    val free get() = target == null && !sideNext && catalog?.isFree(projectId) == true
+    val projectConversation get() = if (hasMainSupport) !free else forwardAll
+    val current get() = Selection(target?.projectId ?: projectId, agent, target?.id, autoSettle,
+        when {
+            !hasMainSupport -> null
+            sideNext -> "side"
+            else -> "project"
+        }, fallbackProject.takeIf { projectId == "auto" && it.isNotBlank() && it != catalog?.defaultProject })
+    fun rememberMain(project: String, thread: String?) {
+        val c = catalog ?: return
+        val ids = c.mainThreads ?: return
+        catalog = c.copy(mainThreads = if (thread == null) ids - project else ids + (project to thread))
+        notifyUi()
+    }
+    fun setMain(project: String, thread: String?, done: (Throwable?) -> Unit) {
+        val client = api ?: return
+        val token = epoch
+        async({ client.setMain(project, thread) }) { result ->
+            if (token != epoch) return@async
+            if (result.isSuccess) {
+                rememberMain(project, thread)
+                chooseProject(project)
+            }
+            done(result.exceptionOrNull())
+        }
+    }
+    fun newSideJob() {
+        target = null
+        sideNext = true
+        call?.targetChanged()
+        notifyUi()
+    }
+    fun clearTemporaryTarget() {
+        target = null
+        sideNext = false
+    }
+    fun returnToDefault() {
+        clearTemporaryTarget()
+        if (catalog != null) projectId = startProject
+    }
+    fun chooseDefault(id: String?) {
+        val c = catalog ?: return
+        require(id == null || id == "auto" || c.projects.any { it.id == id })
+        preferredProject = id
+        prefs.edit().remove("project").putString("defaultProject", id).apply()
+        if (call == null && !starting) returnToDefault()
+        notifyUi()
+    }
     val paired get() = api != null
 
     /** Coalesce duplicate Android callbacks, but allow a new invocation as soon as the last call ends. */
@@ -166,11 +221,12 @@ internal object Talk {
         // Device audio and display choices are independent of the paired T3 server.
         prefs.edit().clear().putInt("speakerBoost", boost.db).putBoolean("compact", compact)
             .putBoolean("floating", floating).apply()
-        target = null
+        clearTemporaryTarget()
         jobs = emptyList()
         previous = null
         activeCount = 0
         projectId = ""
+        preferredProject = null
         agent = null
         voice = "default"
         speech = Speech()
@@ -192,8 +248,11 @@ internal object Talk {
             loading = false
             result.fold({ c ->
                 catalog = c
-                val saved = prefs.getString("project", null)
-                projectId = saved?.takeIf { id -> id == "auto" || c.projects.any { it.id == id } } ?: c.defaultProject
+                // Keep the user's pre-0.3 pinned choice on upgrade. Subsequent project switches
+                // affect the current conversation only. A removed project falls back to T3.
+                val saved = prefs.getString("defaultProject", null) ?: prefs.getString("project", null)
+                preferredProject = saved?.takeIf { id -> id == "auto" || c.projects.any { it.id == id } }
+                if (projectId != "auto" && c.projects.none { it.id == projectId }) projectId = startProject
                 agent = c.models.firstOrNull {
                     it.model == prefs.getString("model", null) && it.provider == prefs.getString("provider", null)
                 }?.let { model ->
@@ -253,11 +312,11 @@ internal object Talk {
 
     fun chooseProject(id: String) {
         projectId = id
-        prefs.edit().putString("project", id).apply()
         selectThread(null)
     }
     fun selectThread(job: Job?) {
         target = job
+        sideNext = false
         call?.targetChanged()
         notifyUi()
     }

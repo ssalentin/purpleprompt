@@ -157,6 +157,7 @@ class CallService : Service() {
         overlay = null
         Talk.call?.let { Talk.previous = it.jobs.takeIf { jobs -> jobs.size > 0 }; it.close() }
         Talk.call = null
+        Talk.returnToDefault()
         probe = null
         audio?.stop()
         audio = null

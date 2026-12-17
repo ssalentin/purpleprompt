@@ -36,7 +36,9 @@ internal fun Throwable?.display(): String = when (this) {
 }
 
 internal class Problem(val code: String, message: String) : IOException(message)
-internal data class Project(val id: String, val title: String)
+internal data class Project(val id: String, val title: String) {
+    val free get() = title.trim().equals("No project", ignoreCase = true)
+}
 internal data class Agent(
     val provider: String, val model: String, val label: String,
     val levels: List<String> = emptyList(), val defaultLevel: String? = null, val effort: String? = null,
@@ -51,16 +53,18 @@ internal data class Catalog(
     val voices: List<String>,
     val access: String,
     val liveModels: List<String> = emptyList(),
+    val mainThreads: Map<String, String>? = null,
 ) {
     fun project(id: String) = if (id == "auto") "Automatisch" else
         projects.firstOrNull { it.id == id }?.title?.let(::displayProject) ?: "Projekt wählen"
 
+    fun isFree(id: String) = projects.any { it.id == id && it.free }
     val source get() = if (mode == "chatgpt") "ChatGPT-Abo" else "OpenAI API"
 }
 
 internal fun displayProject(title: String) = when (title.lowercase()) {
     "personal-assistant" -> "Personal Assistant"
-    "no project" -> "Ohne Projekt"
+    "no project" -> "No Project"
     "t3talk" -> "T3 Talk"
     else -> title.replaceFirstChar { it.uppercase() }
 }
@@ -101,12 +105,12 @@ internal data class Job(
 }
 internal data class JobPage(val jobs: List<Job>, val next: Int?, val active: Int)
 internal data class Dispatch(val id: String?, val runId: String?, val text: String, val watching: Boolean,
-    val projectId: String? = null, val autoSettle: Boolean = false, val source: String? = null)
+    val projectId: String? = null, val autoSettle: Boolean = false, val source: String? = null, val main: Boolean = false)
 internal data class Answer(val sdp: String, val subscription: Boolean) {
     override fun toString() = "Answer(subscription=$subscription)"
 }
 internal data class Selection(val projectId: String, val agent: Agent?, val threadId: String? = null,
-    val autoSettle: String = "off")
+    val autoSettle: String = "off", val threadMode: String? = null, val fallbackProjectId: String? = null)
 internal fun id() = UUID.randomUUID().toString()
 
 private fun JSONObject.str(key: String) = (opt(key) as? String)?.takeIf(String::isNotBlank)
@@ -129,6 +133,7 @@ internal interface TalkApi {
     fun threads(query: String = "", project: String? = null, cursor: Int = 0): JobPage
     fun detail(thread: String, run: String? = null, full: Boolean = false): Job
     fun dispatch(session: String, key: String, target: Selection, message: String, context: String, direct: Boolean = false): Dispatch
+    fun setMain(projectId: String, threadId: String?)
     fun interrupt(job: Job): Unit
     fun revoke(): Unit
 }
@@ -154,6 +159,7 @@ internal class Gateway(private val device: DeviceCredentials) : TalkApi {
             },
             r.getString("mode"), List(voices.length()) { voices.getString(it) }, r.getString("access"),
             r.optJSONArray("liveModels")?.let { values -> List(values.length()) { values.getString(it) } }.orEmpty(),
+            r.optJSONArray("mainThreads")?.items { it.getString("projectId") to it.getString("threadId") }?.toMap(),
         )
     }
 
@@ -187,10 +193,18 @@ internal class Gateway(private val device: DeviceCredentials) : TalkApi {
         val payload = JSONObject().put("sessionId", session).put("requestId", key).put("projectId", target.projectId)
             .put("threadId", target.threadId).put("message", message).put("context", context.takeIf(String::isNotBlank))
             .put("provider", target.agent?.provider).put("model", target.agent?.model)
+            .put("threadMode", target.threadMode).put("fallbackProjectId", target.fallbackProjectId)
             .put("effort", target.agent?.effort).put("direct", direct).put("autoSettle", target.autoSettle)
         val r = request(address, "dispatch", device.token, payload)
         return Dispatch(r.str("threadId"), r.str("runId"), r.getString("text"), r.getBoolean("watching"),
-            r.str("projectId"), r.optBoolean("autoSettle"), r.str("source"))
+            r.str("projectId"), r.optBoolean("autoSettle"), r.str("source"), r.optBoolean("main"))
+    }
+
+    override fun setMain(projectId: String, threadId: String?) {
+        val response = request(address, "main-thread", device.token, JSONObject()
+            .put("projectId", projectId).put("threadId", threadId ?: JSONObject.NULL))
+        if (response.str("projectId") != projectId || response.str("threadId") != threadId)
+            throw Problem("main", "Der Server hat die Zuordnung nicht bestätigt.")
     }
 
     override fun interrupt(job: Job) {

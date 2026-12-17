@@ -140,6 +140,11 @@ class ConversationTest {
             delta(bye)
             delegate()
             turn(bye)
+            if (call.finishing) {
+                assertEquals(before, ends)
+                assertFalse(peer.mic)
+                call.playback(.52f)
+            }
             advance(3000)
             assertEquals(bye, before + 1, ends)
             assertTrue(api.submitted.isEmpty())
@@ -160,7 +165,115 @@ class ConversationTest {
         apiDelta("Danke, tsch")
         apiDelta("üss!")
         advance(1300)
+        assertTrue(call.finishing)
+        assertEquals(0, ends)
+        call.playback(.36f)
+        advance(1500)
         assertEquals(1,ends)
+    }
+
+    @Test fun farewellWaitsForActualPlayoutAfterTheSpokenTranscriptAndDrainsTheTail() {
+        begin(direct = true)
+        delta("Danke, tschüss!")
+        turn("Danke, tschüss!")
+        assertFalse(peer.mic)
+        assertFalse(call.listening)
+        call.toggleMute()
+        assertFalse(peer.mic)
+        delegate()
+        advance(760)
+        assertEquals(1, peer.outbound.count { it.optString("channel") == "speakable" })
+        delta("Tschüss, bis später!", false)
+        advance(2100)
+        assertEquals(0, ends)
+        repeat(20) {
+            call.playback(.4f)
+            advance(115)
+        }
+        advance(460)
+        assertEquals(0, ends)
+        call.playback(.23f)
+        advance(820)
+        assertEquals(0, ends)
+        advance(220)
+        assertEquals(1, ends)
+        assertTrue(api.submitted.isEmpty())
+        assertEquals("session.close", JSONObject(requireNotNull(peer.closed)).getString("type"))
+    }
+
+    @Test fun spontaneousGoodbyeIsNeverSpokenTwiceEvenWhenTurnDoneIsLate() {
+        begin(direct = true)
+        delta("Tschüss!")
+        advance(70)
+        delta("Bis bald!", false)
+        call.playback(.5f)
+        advance(100)
+        turn("Tschüss!")
+        advance(700)
+        assertEquals(0, ends)
+        assertTrue(peer.outbound.isEmpty())
+        call.playback(.20f)
+        advance(1100)
+        assertEquals(1, ends)
+        assertTrue(api.submitted.isEmpty())
+    }
+
+    @Test fun farewellYieldsToNavigationAndAnExplicitEndStaysImmediate() {
+        begin()
+        turn("Tschüss!")
+        call.navigation(true)
+        advance(6000)
+        assertEquals(0, ends)
+        assertTrue(peer.outbound.isEmpty())
+        call.navigation(false)
+        assertFalse(peer.mic)
+        advance(800)
+        assertEquals(1, peer.outbound.size)
+        call.playback(.5f)
+        advance(1350)
+        assertEquals(1, ends)
+        for (command in listOf("Leg bitte auf!", "Sofort auflegen", "Beende das Gespräch.", "Hang up")) {
+            begin(direct = true)
+            val before = ends
+            turn(command)
+            assertEquals(command, before + 1, ends)
+            assertTrue(api.submitted.isEmpty())
+        }
+    }
+
+    @Test fun projectModeForwardsContentAcrossCallsNoProjectStaysConversational() {
+        api = DemoApi()
+        withCatalog(api)
+        peer = DemoPeer()
+        call = peer.newCall(api)
+        Talk.call = call
+        call.start()
+        until { call.listening }
+        turn("Was war die letzte Entscheidung in meinem Projekt?")
+        advance(650)
+        until { api.submitted.size == 1 }
+        assertEquals("project", api.submitted[0].first.threadMode)
+        assertTrue(call.directMode)
+        Talk.projectId = "free"
+        call.targetChanged()
+        assertFalse(call.directMode)
+        turn("Erzähl mir eine Geschichte.", "free")
+        advance(750)
+        assertEquals(1, api.submitted.size)
+        Talk.projectId = "talk"
+        call.targetChanged()
+        Talk.newSideJob()
+        turn("Prüfe inzwischen den Build.", "side")
+        advance(600)
+        until { api.submitted.size == 2 }
+        assertEquals("side", api.submitted[1].first.threadMode)
+        assertEquals("talk", api.submitted[1].first.projectId)
+        turn("Wie war die letzte Entscheidung?", "back")
+        advance(620)
+        until { api.submitted.size == 3 }
+        assertEquals("project", api.submitted[2].first.threadMode)
+        assertEquals("talk", api.submitted[2].first.projectId)
+        assertNotEquals(api.conversations[0], api.conversations[2])
     }
 
     @Test fun handoffUsesWholeUtteranceAcrossInterjectionsAndDuplicateEvents() {
@@ -236,6 +349,9 @@ class ConversationTest {
         turn("Tschüss sagt man im Norden.")
         assertEquals(0, ends)
         turn("Tschüss!", "user2")
+        assertTrue(call.finishing)
+        assertEquals(0, ends)
+        advance(5500)
         assertEquals(1, ends)
     }
 

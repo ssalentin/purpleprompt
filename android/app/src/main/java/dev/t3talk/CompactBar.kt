@@ -119,6 +119,7 @@ internal class CompactBar(
         }
         orbit.mode = when {
             muted || call?.navigation == true -> Orbit.Mode.MUTED
+            call?.finishing == true -> Orbit.Mode.SPEAKING
             call?.listening != true -> Orbit.Mode.CONNECTING
             status == "T3 spricht" -> Orbit.Mode.SPEAKING
             else -> Orbit.Mode.LISTENING

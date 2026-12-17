@@ -25,6 +25,37 @@ export function read<T>(path: string): T | undefined {
   }
 }
 
+export type MainThread = { projectId: string; threadId: string };
+
+/** A device stores references, never the T3 transcript, files, prompt or project path. */
+export class MainThreads {
+  constructor(private readonly dir: string) {}
+  private file(device: string) { return join(this.dir, "mains-" + key(device) + ".json"); }
+  list(device: string): MainThread[] {
+    const saved = read<MainThread[]>(this.file(device));
+    if (saved === undefined) return [];
+    if (!Array.isArray(saved) || !saved.every(row => row && typeof row.projectId === "string" &&
+        typeof row.threadId === "string" && row.projectId && row.threadId)) {
+      throw new PublicError(500, "main_store", "Gespeicherte Hauptthreads konnten nicht geladen werden.");
+    }
+    return saved;
+  }
+  get(device: string, project: string) {
+    return this.list(device).find(m => m.projectId === project)?.threadId;
+  }
+  set(device: string, projectId: string, threadId?: string) {
+    const current = this.list(device).filter(row => row.projectId !== projectId);
+    if (threadId) current.push({ projectId, threadId });
+    if (!current.length) { this.clear(device); return; }
+    mkdirSync(this.dir, { mode: 0o700, recursive: true });
+    atomic(this.file(device), current);
+  }
+  clear(device: string) {
+    try { unlinkSync(this.file(device)); }
+    catch (e) { if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e; }
+  }
+}
+
 /** Plaintext capabilities are returned only once. Files on disk are addressed by their digest. */
 export class Devices {
   constructor(private readonly dir: string, private readonly now = Date.now) {
@@ -50,7 +81,11 @@ export class Devices {
   }
   revoke(id: string) {
     for (const path of this.entries("device-")) {
-      if (read<Device>(path)?.id === id) { unlinkSync(path); return true; }
+      if (read<Device>(path)?.id === id) {
+        unlinkSync(path);
+        new MainThreads(this.dir).clear(id);
+        return true;
+      }
     }
     return false;
   }

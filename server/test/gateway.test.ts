@@ -1280,6 +1280,42 @@ describe("gateway API routes with fake T3 transport and fake live", () => {
     assert.equal(detail.activity[0].kind, "command_execution");
   });
 
+  it("keeps verified per-device main thread references, replaces without deletion and revokes them", async () => {
+    const gw = await startGateway();
+    const a = await gw.pairAdmin("Test A");
+    const b = await gw.pairAdmin("Test B");
+    const projectId = "proj-talk";
+    const threadId = "existing";
+    gw.transport.on("t3_thread_read", args => ({ thread: {
+      threadId: args.threadId, projectId, title: "Test", status: "completed",
+      archivedAt: args.threadId === "archive" ? "2026-03-16" : null,
+      parentThreadId: args.threadId === "child" ? "parent" : null,
+    }, items: [], recentRuns: [] }));
+    const headers = { Authorization: "Bearer " + a.token };
+    const bind = (json: Record<string, unknown>) => httpRequest(gw.listenUrl, "POST", "/v1/main-thread", { headers, json });
+    const read = async (token: string) => (await httpRequest(gw.listenUrl, "GET", "/v1/bootstrap",
+      {headers: { Authorization: "Bearer " + token }})).json().mainThreads;
+    assert.equal((await httpRequest(gw.listenUrl, "POST", "/v1/main-thread", { json: {projectId,threadId} })).status, 401);
+    assert.deepEqual(await read(a.token), []);
+    assert.equal((await bind({projectId, threadId})).status, 200);
+    assert.equal((await bind({projectId})).status, 400);
+    assert.equal((await bind({projectId:"proj-default",threadId})).status, 409);
+    assert.equal((await bind({projectId,threadId:"archive"})).status, 409);
+    assert.equal((await bind({projectId,threadId:"child"})).status, 409);
+    assert.deepEqual(await read(a.token), [{ projectId, threadId }]);
+    assert.deepEqual(await read(b.token), []);
+    const file = (await fs.readdir(gw.stateDir)).find(x => x.startsWith("mains-"))!;
+    const bindingPath = path.join(gw.stateDir, file);
+    assert.equal((await fs.stat(bindingPath)).mode & 0o777, 0o600);
+    assert.deepEqual(JSON.parse(await fs.readFile(bindingPath, "utf8")), [{ projectId, threadId }]);
+    assert.equal((await bind({projectId,threadId:null})).status, 200);
+    assert.deepEqual(await read(a.token), []);
+    assert.equal((await bind({projectId,threadId})).status, 200);
+    assert.equal((await httpRequest(gw.listenUrl,"DELETE","/v1/device",{headers})).status,200);
+    assert.ok(!(await fs.readdir(gw.stateDir)).includes(file));
+    assert.ok(!gw.transport.calls.some(c => ["t3_thread_organize", "t3_thread_interrupt", "t3_thread_launch"].includes(c.name)));
+  });
+
   it("POST /v1/dispatch launches, deduplicates retries, routes continuations/interrupts, and validates inputs", async () => {
     const transport = new FakeT3Transport();
     let launchCount = 0;

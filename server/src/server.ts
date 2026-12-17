@@ -128,6 +128,7 @@ export function gateway(config: Config, t3 = new T3(new McpClient(config.mcp), c
     if (route === "GET /v1/bootstrap") {
       const { projects, models, defaultProject } = await t3.catalog();
       return json(res, { projects, models, defaultProjectId: defaultProject.id,
+        mainThreads: t3.mainThreads(device.id).filter(m => projects.some(p => p.id === m.projectId)),
         mode: config.live.mode, liveModels: liveModels[config.live.mode], voices: voices[config.live.mode], access: config.mcp.access, version: 1 });
     }
     if (route === "GET /v1/voices") {
@@ -162,16 +163,27 @@ export function gateway(config: Config, t3 = new T3(new McpClient(config.mcp), c
       const q = url.searchParams;
       return json(res, await t3.detail(value(q.get("id"), 512), q.get("run") || undefined, q.get("full") === "1", abort.signal));
     }
+    if (route === "POST /v1/main-thread") {
+      const data = await body(req);
+      const projectId = value(data.projectId, 512);
+      const threadId = data.threadId === null ? undefined : value(data.threadId, 512);
+      return json(res, await t3.setMain(device.id, projectId, threadId));
+    }
     if (route === "POST /v1/dispatch") {
       const data = await body(req);
       const cmd: Command = { sessionId: value(data.sessionId, 128), requestId: value(data.requestId, 128),
         message: value(data.message, 24000), projectId: value(data.projectId, 512),
         newThread: data.newThread === true, direct: data.direct === true };
+      if (data.threadMode !== undefined) {
+        if (data.threadMode !== "project" && data.threadMode !== "side") invalid();
+        cmd.threadMode = data.threadMode;
+      }
       if (data.autoSettle !== undefined) {
         if (data.autoSettle !== "off" && data.autoSettle !== "lookups" && data.autoSettle !== "all") invalid();
         cmd.autoSettle = data.autoSettle;
       }
       if (data.threadId) cmd.threadId = value(data.threadId, 512);
+      if (data.fallbackProjectId) cmd.fallbackProjectId = value(data.fallbackProjectId, 512);
       if (data.model) { cmd.model = value(data.model); cmd.provider = value(data.provider); }
       if (data.effort) cmd.effort = value(data.effort, 64);
       if (data.context) cmd.context = value(data.context, 2400);

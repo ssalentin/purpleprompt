@@ -34,10 +34,13 @@ internal class Jobs(private val host: MainActivity) {
                 it.background = press(if (selected) lilac else quiet)
             }
         }
-        box.add(button("Neuer Sprachauftrag", false) {
-            Talk.selectThread(null)
+        if (Talk.hasMainSupport && Talk.mainId != null) {
+            box.add(row(R.drawable.thread, "Hauptthread", Talk.catalog?.project(Talk.projectId)) { projectHistory() })
+        }
+        box.add(button(if (Talk.hasMainSupport) "Separater Sprachauftrag" else "Neuer Sprachauftrag", false) {
+            if (Talk.hasMainSupport) Talk.newSideJob() else Talk.selectThread(null)
             p.dismiss()
-            if (Talk.call == null) nextCall() else toast("Sprich jetzt deinen nächsten Auftrag.")
+            if (Talk.call == null) nextCall() else toast("Der nächste Auftrag bekommt einen eigenen Thread.")
         }, top = 14)
         val results = box.add(line(false))
         var page = 0
@@ -112,11 +115,107 @@ internal class Jobs(private val host: MainActivity) {
         p.setOnDismissListener { main.removeCallbacks(refresh) }
     }
 
+    fun projectHistory(): Unit = with(host) {
+        val c = Talk.catalog ?: return
+        val id = Talk.projectId
+        val thread = Talk.mainId
+        val p = open("Projektverlauf")
+        val box = p.column
+        val auto = id == "auto"
+        val free = c.isFree(id)
+        box.add(label(c.project(id), 20, lilac, true))
+        box.add(label(when {
+            free -> "Du sprichst frei mit GPT-Live. Konkrete Aufträge kann T3 übernehmen. Für No Project wird kein Hauptthread gespeichert."
+            auto -> "T3 Talk erkennt das Projekt und setzt dessen Hauptthread fort. Ohne Treffer gilt zunächst " +
+                c.project(Talk.fallbackProject) + ". Wähle ein Projekt aus, um seinen Verlauf zu ändern."
+            thread == null -> "Der erste Projektauftrag beginnt einen Hauptthread in T3. Beim nächsten Anruf geht es im selben Verlauf weiter."
+            else -> "Dein Hauptthread bleibt über Anrufe hinweg erhalten. Der T3-Agent arbeitet im Projekt mit den dortigen Dateien und Anweisungen."
+        }, 16, light), top = 14)
+        if (!free && !auto) {
+            if (thread != null) {
+                val api = Talk.api ?: return
+                box.add(row(R.drawable.thread, "Hauptthread öffnen", Talk.jobs.firstOrNull { it.id == thread }?.title) {
+                    async({ api.detail(thread, full = true) }) { result ->
+                        if (p.isShowing) result.fold({ detail(it) }, { toast(it.display()) })
+                    }
+                }, top = 16)
+                box.add(row(R.drawable.plus, "Neuen Hauptthread beginnen", "Der bisherige bleibt in T3 erhalten.") {
+                    confirmMain(id, null)
+                })
+            }
+            box.add(row(R.drawable.log, "Anderen Thread auswählen", "Öffne einen Auftrag und wähle „Als Hauptthread verwenden“.") {
+                chooseExisting(id)
+            }, top = 8)
+        }
+        box.add(label("Für einen eigenen Auftrag sage „Mach das parallel“ oder wähle „Separater Sprachauftrag“ in den Aufträgen.", 14, soft), top = 16)
+        p.show()
+    }
+
+    private fun chooseExisting(projectId: String): Unit = with(host) {
+        val api = Talk.api ?: return
+        val p = open("Thread auswählen")
+        val box = p.column
+        val rows = box.add(line(false))
+        val seen = mutableSetOf<String>()
+        val more = box.add(button("Weitere Threads", false) {}, top = 12)
+        fun page(cursor: Int) {
+            more.text = "Lade Threads …"
+            more.isEnabled = false
+            async({ api.threads(project = projectId, cursor = cursor) }) { result ->
+                if (!p.isShowing) return@async
+                more.isEnabled = true
+                result.fold({ data ->
+                    data.jobs.filter { it.projectId == projectId && it.parent == null && seen.add(it.id) }.forEach { j ->
+                        rows.add(row(R.drawable.thread, j.title, j.model + " · " + j.state, checked = Talk.mainId == j.id) {
+                            detail(j)
+                        })
+                    }
+                    val next = data.next
+                    if (next != null && next > cursor) {
+                        more.text = "Weitere Threads"
+                        more.setOnClickListener { page(next) }
+                    } else {
+                        more.visibility = View.GONE
+                        if (seen.isEmpty()) rows.add(label("Noch keine Threads in diesem Projekt.", 16, soft))
+                    }
+                }, {
+                    more.text = "Erneut versuchen"
+                    more.setOnClickListener { page(cursor) }
+                    toast(it.display())
+                })
+            }
+        }
+        p.show()
+        page(0)
+    }
+
+    private fun confirmMain(projectId: String, job: Job?): Unit = with(host) {
+        val p = open(if (job == null) "Neuer Hauptthread?" else "Hauptthread festlegen?")
+        val name = Talk.catalog?.project(projectId).orEmpty()
+        p.column.add(label(if (job == null)
+            "Der nächste Projektauftrag beginnt einen neuen Verlauf in $name. Der alte Thread bleibt in T3 erhalten."
+            else "T3 Talk öffnet für $name ab jetzt „" + job.title + "“. Das gilt auch beim nächsten Anruf. Der vorherige Verlauf bleibt in T3.",
+            16, light))
+        val confirm = p.column.add(button(if (job == null) "Neu beginnen" else "Als Hauptthread festlegen") {}, top = 20)
+        confirm.setOnClickListener {
+            confirm.isEnabled = false
+            Talk.setMain(projectId, job?.id) { error ->
+                confirm.isEnabled = true
+                if (error == null) {
+                    p.dismiss()
+                    toast(if (job == null) "Bereit für einen neuen Hauptthread" else "Hauptthread für $name gespeichert")
+                } else toast(error.display())
+            }
+        }
+        p.show()
+    }
+
     private fun section(body: LinearLayout, title: String, items: List<Job>, byRun: Boolean = false) = with(host) {
         if (items.isEmpty()) return@with
         body.add(label(title, 14, lilac, true), top = 22)
         items.forEach { j ->
-            val info = listOf(j.project, j.model, j.state, clock(j.updatedAt), if (j.children > 0) "+" + j.children else "")
+            val info = listOf(if (Talk.catalog?.mainThreads?.get(j.projectId) == j.id) "Hauptthread" else "",
+                j.project, j.model, j.state, clock(j.updatedAt), if (j.children > 0) "+" + j.children else "")
                 .filter { it.isNotBlank() }.joinToString(" · ")
             val entry = row(if (j.live) R.drawable.wave else R.drawable.thread, j.title, info) { detail(j, byRun) }
             val col = entry.getChildAt(1) as LinearLayout
@@ -155,6 +254,12 @@ internal class Jobs(private val host: MainActivity) {
                             p.dismiss()
                             nextCall()
                         }, top = 20)
+                        if (Talk.hasMainSupport && j.parent == null && Talk.catalog?.isFree(j.projectId) == false &&
+                            Talk.catalog?.mainThreads?.get(j.projectId) != j.id) {
+                            actions.add(row(R.drawable.thread, "Als Hauptthread verwenden", j.project + " · Auch für künftige Anrufe") {
+                                confirmMain(j.projectId, j)
+                            })
+                        }
                         if (j.live) actions.add(row(R.drawable.stop_icon, "Auftrag stoppen", color = pink) {
                             async({ api.interrupt(j) }) {
                                 it.fold({ toast("Stopp an T3 gesendet.") }, { e -> toast(e.display()) })

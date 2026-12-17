@@ -223,6 +223,18 @@ def exercise(apk):
     tap("Auflegen")
     wait_state("closed", 5)
     assert counters()["dispatches"] == 5 and counters()["started"] == 5, "Duplicate after update"
+    assert counters()["mainLaunches"] == 1 and counters()["mainResumes"] == 4, "Expected one persistent project thread"
+    until("ready for voice hangup", lambda: locate("Gespräch starten"))
+    with urllib.request.urlopen(BASE + "/next-farewell", data=b"", timeout=4) as response:
+        assert json.load(response)["ok"]
+    tap("Gespräch starten")
+    wait_state("started", 6)
+    wait_state("closed", 6)
+    tail = counters()["goodbyeTailMs"]
+    print(f"Android closed {tail} ms after the end of the delayed test tone", flush=True)
+    assert 550 <= tail <= 4300, "Reply cut short or waited for a fallback timeout"
+    assert counters()["dispatches"] == 5, "A goodbye was forwarded to T3"
+    single_task()
     if gain_failure:
         raise gain_failure
     print("Android assistant, overlay and native WebRTC passed:", counters())
