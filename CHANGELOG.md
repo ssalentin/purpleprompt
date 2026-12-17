@@ -4,6 +4,8 @@
 
 ## Unreleased
 
+## 0.6.0 · Voice project switching and live task status
+
 - New main threads take their title from the first request. T3 can refine it in the background. Existing thread names stay intact.
 - Follow the current task, model and progress in the expandable Android call notification. Hidden lock-screen content shows only general call status and task counts.
 - Switch the active project by voice during a call. The app confirms the selection and keeps the next call’s default unchanged.
