@@ -96,7 +96,7 @@ class CallService : Service() {
                     tone.startTone(ToneGenerator.TONE_PROP_BEEP, 55)
                     main.postDelayed({ tone.release() }, 230)
                 }
-            }, ::finishCall, phoneFactory = if (BuildConfig.TEST_TONE && Talk.catalog?.mode == "android")
+            }, ::finishCall, phoneFactory = if (Talk.androidVoice)
                 { events -> PhoneSpeech(applicationContext, Talk.speech, events) } else null)
             Talk.previous = null
             Talk.call = session
@@ -174,7 +174,7 @@ class CallService : Service() {
         if (wake?.isHeld == true) wake?.release()
         wake = null
         Talk.error = message
-        if (message == null && Talk.paired && Talk.catalog?.mode != "android") RtcPeer.warm(this, factory = true)
+        if (message == null && Talk.paired && !Talk.androidVoice) RtcPeer.warm(this, factory = true)
         Talk.notifyUi()
         Talk.refreshJobs()
         stopForeground(STOP_FOREGROUND_REMOVE)

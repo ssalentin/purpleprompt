@@ -11,7 +11,7 @@ internal class VoiceSettings(private val host: MainActivity) {
 
     fun show(): Unit = with(host) {
         val catalog = Talk.catalog ?: return
-        if (catalog.mode == "android") return phoneSettings()
+        if (Talk.androidVoice) return phoneSettings()
         val s = current
         val models = catalog.liveModels.associateWith(::liveName)
         val p = open("Stimme & Gespräch")

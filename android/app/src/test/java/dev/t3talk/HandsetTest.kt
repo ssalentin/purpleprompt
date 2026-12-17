@@ -62,6 +62,63 @@ class HandsetTest {
         Talk.error = null
     }
 
+    @Test fun androidVoiceCanReuseAPairingAndReturnToLiveWithoutMovingTheMain() {
+        val root = start().content()
+        api.mainThreads["personal"] = "three"
+        withCatalog(api)
+        Talk.chooseDefault("personal", false)
+        val initial = Talk.current
+        assertFalse(Talk.androidVoice)
+        assertFalse(Talk.directConnection)
+        root.elements().first { it.contentDescription == "Einstellungen" }.performClick()
+        fun panel() = ShadowDialog.getLatestDialog().content()
+        panel().press("Sprachmodus")
+        assertTrue(panel().hasText("GPT-Live"))
+        root.capture("voice-mode", ShadowDialog.getLatestDialog())
+        panel().press("Android-Stimme")
+        assertTrue(Talk.androidVoice)
+        assertFalse(Talk.directConnection)
+        assertEquals("chatgpt", Talk.catalog?.mode)
+        assertSame(api, Talk.api)
+        assertFalse(api.revoked)
+        assertEquals("three", Talk.mainId)
+        assertTrue(app.getSharedPreferences("talk", 0).getBoolean("phoneFallback", false))
+        assertFalse(panel().hasText("Audio-Boost"))
+        panel().press("Sprachmodus")
+        panel().press("GPT-Live")
+        assertFalse(Talk.androidVoice)
+        assertTrue(panel().hasText("Audio-Boost"))
+        assertEquals(initial, Talk.current)
+        assertEquals("three", Talk.mainId)
+        assertSame(api, Talk.api)
+        assertFalse(api.revoked)
+        assertTrue(api.submitted.isEmpty())
+        assertNull(Talk.call)
+    }
+
+    @Test fun fallbackSignInRequiresAnExplicitMcpUrlAndBrowserApproval() {
+        val a = start()
+        val root = a.content()
+        root.press("T3 Talk einrichten")
+        val welcome = ShadowDialog.getLatestDialog()
+        val menu = welcome.content()
+        val clipboard = a.getSystemService(android.content.ClipboardManager::class.java)
+        clipboard.setPrimaryClip(android.content.ClipData.newPlainText("example", "https://talk.example.org/#pair=local_example_test"))
+        menu.press("MCP-Adresse einfügen")
+        assertTrue(menu.hasText("Kopiere die vollständige HTTPS-Adresse mit /mcp am Ende."))
+        assertNull(Talk.api)
+        assertFalse(Talk.awaitingBrowser)
+        clipboard.setPrimaryClip(android.content.ClipData.newPlainText("example", "https://t3.example.org/mcp"))
+        menu.press("MCP-Adresse einfügen")
+        val confirm = ShadowDialog.getLatestDialog()
+        assertTrue(confirm.content().hasText("https://t3.example.org/mcp"))
+        assertTrue(confirm.content().hasText("Im Browser anmelden"))
+        confirm.dismiss()
+        assertFalse(Talk.awaitingBrowser)
+        assertNull(Talk.api)
+        assertNull(Talk.call)
+    }
+
     @Test fun noSilentPairOrVoiceStartFromExternalIntents() {
         val link = "t3talk://pair?server=https%3A%2F%2Ftalk.example.org&code=demo_ticket_123"
         val a = start(Intent(Intent.ACTION_VIEW, Uri.parse(link)).setComponent(ComponentName(app, "dev.t3talk.Launcher")))
@@ -477,10 +534,14 @@ class HandsetTest {
     @Test @Config(qualifiers = "en-rUS-w412dp-h892dp-xxhdpi")
     fun englishConnectionAndThreadPicker() {
         val root = start().content()
-        root.press("Connect GPT-Live")
+        root.press("Set up T3 Talk")
         val welcome = ShadowDialog.getLatestDialog()
         assertTrue(welcome.content().hasText("Paste pairing link"))
-        assertEquals(BuildConfig.TEST_TONE, welcome.content().hasText("Paste MCP URL"))
+        assertTrue(welcome.content().hasText("Paste MCP URL"))
+        val options = welcome.content().elements().filterIsInstance<TextView>().map { it.text.toString() }.toList()
+        assertTrue(options.contains("View installation guide"))
+        assertTrue(options.indexOf("View installation guide") < options.indexOf("Paste pairing link"))
+        assertTrue(options.indexOf("Paste pairing link") < options.indexOf("Android voice"))
         assertFalse(welcome.content().hasText("Optional · GPT-Live"))
         root.capture("connect-en", welcome)
         welcome.dismiss()

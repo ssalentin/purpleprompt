@@ -1,6 +1,7 @@
 package dev.t3talk.direct
 
 import android.os.CancellationSignal
+import dev.t3talk.BuildConfig
 import dev.t3talk.Problem
 import dev.t3talk.security.DeviceCredentials
 import java.io.IOException
@@ -35,7 +36,7 @@ internal class T3Transport(private val device: DeviceCredentials) : DirectTransp
         session?.let { return it }
         var header: String? = null
         val init = request("initialize", obj("protocolVersion" to VERSION,
-            "capabilities" to obj(), "clientInfo" to obj("name" to "T3 Talk", "version" to "0.5.0")),
+            "capabilities" to obj(), "clientInfo" to obj("name" to "T3 Talk", "version" to BuildConfig.VERSION_NAME.removeSuffix("-dev"))),
             null, null) { header = it }
         if (init.string("protocolVersion") != VERSION) invalid()
         request("notifications/initialized", obj(), header, null)

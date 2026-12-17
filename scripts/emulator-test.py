@@ -91,7 +91,7 @@ ALTERNATES = {"Bereit": "Ready", "Hauptthread fortsetzen": "Continue main thread
               "Zurück zu " + PROJECT: "Return to " + PROJECT,
               "Kopplungslink einfügen": "Paste pairing link",
               "Mit diesem Server verbinden": "Pair with this server",
-              "GPT-Live verbinden": "Connect GPT-Live", "MCP-Adresse einfügen": "Paste MCP URL",
+              "T3 Talk einrichten": "Set up T3 Talk", "MCP-Adresse einfügen": "Paste MCP URL",
               "Im Browser anmelden": "Continue in browser"}
 
 
@@ -210,7 +210,7 @@ def exercise(apk):
     probe = "dev.t3talk.probe"
     shell("am", "start", "-W", "-n", probe + "/.Setup", "-a", probe + ".COPY_PAIR")
     start_launcher()
-    activate("GPT-Live verbinden")
+    activate("T3 Talk einrichten")
     activate("Kopplungslink einfügen")
     assert counters()["paired"] == 0, "Opening a link must not silently pair a phone"
     activate("Mit diesem Server verbinden")
@@ -369,7 +369,7 @@ def direct_voice(apk):
     shell("settings", "put", "secure", "tts_default_synth", probe)
     shell("am", "start", "-W", "-n", probe + "/.Setup", "-a", probe + ".COPY")
     start_launcher()
-    activate("GPT-Live verbinden")
+    activate("T3 Talk einrichten")
     activate("MCP-Adresse einfügen")
     activate("Im Browser anmelden")
     wait_state("approved", timeout=50)
@@ -577,8 +577,7 @@ if __name__ == "__main__":
         exercise(args.apk)
         if args.comparison is not None:
             compare_apks(args.comparison, args.apk)
-        if os.environ.get("TALK_EXPERIMENTAL_SPEECH") == "true":
-            direct_voice(args.apk)
+        direct_voice(args.apk)
     except Exception:
         if OUT.exists():
             shot("failure")

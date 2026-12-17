@@ -47,6 +47,20 @@ internal object Talk {
     val fallbackProject get() = call?.initialFallback ?: autoDestination
     var agent: Agent? = null
     var voice = "default"
+    private var phoneFallback = false
+    val directConnection get() = api is DirectApi || catalog?.mode == "android"
+    val androidVoice get() = directConnection || phoneFallback
+
+    /** Speech is independent of T3 routing. Changing it must never rotate a device secret,
+     * discard the primary thread or replay an utterance in a different speech engine. */
+    fun usePhoneVoice(enabled: Boolean) {
+        if (call != null || starting || pairing || catalog == null || directConnection) return
+        phoneFallback = enabled
+        prefs.edit().putBoolean("phoneFallback", enabled).apply()
+        markAndroidVoice(enabled)
+        error = null
+        notifyUi()
+    }
     var speech = Speech()
         private set
     var voiceName: String? = null
@@ -146,7 +160,7 @@ internal object Talk {
     fun start(context: Context) {
         if (call != null || starting || pairing) return
         VoiceTiming.begin()
-        if (catalog?.mode != "android") RtcPeer.warm(context, factory = true)
+        if (!androidVoice) RtcPeer.warm(context, factory = true)
         val ticket = Any()
         startTicket = ticket
         blockedStart = false
@@ -184,8 +198,7 @@ internal object Talk {
         val token = ++epoch
         async({
             store.load()?.let { credentials ->
-                if (credentials.direct && !BuildConfig.TEST_TONE) null
-                else if (credentials.direct) directClient(credentials) to null
+                if (credentials.direct) directClient(credentials) to null
                 else {
                     val client = Gateway(credentials, BootstrapCache(prefs, credentials))
                     client to client.cachedCatalog()
@@ -359,6 +372,7 @@ internal object Talk {
         voiceName = null
         autoSettle = "lookups"
         forwardAll = false
+        phoneFallback = false
         catalog = null
         afterCall = null
         refreshing = false
@@ -366,6 +380,7 @@ internal object Talk {
 
     private fun useCatalog(c: Catalog) {
         catalog = c
+        phoneFallback = c.mode != "android" && prefs.getBoolean("phoneFallback", false)
         // Keep the user's pre-0.3 pinned choice on upgrade. Subsequent project switches
         // affect the current conversation only. A removed project falls back to T3.
         val saved = prefs.getString("defaultProject", null) ?: prefs.getString("project", null)

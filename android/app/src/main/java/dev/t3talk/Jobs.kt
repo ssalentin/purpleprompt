@@ -139,7 +139,7 @@ internal class Jobs(private val host: MainActivity) {
         val free = c.isFree(id)
         box.add(label(c.project(id), 20, lilac, true))
         box.add(label(when {
-            free && c.mode == "android" -> ui("Dein Gespräch hat kein festes Projekt. T3 Talk behält den Thread nur für diesen Anruf.",
+            free && Talk.androidVoice -> ui("Dein Gespräch hat kein festes Projekt. T3 Talk behält den Thread nur für diesen Anruf.",
                 "No project is selected. T3 Talk uses this thread for the current call only.")
             free -> "Du sprichst frei mit GPT-Live. Konkrete Aufträge kann T3 übernehmen. Für No Project wird kein Hauptthread gespeichert."
             auto -> "T3 Talk erkennt das Projekt und setzt dessen Hauptthread fort. Ohne Treffer gilt zunächst " +

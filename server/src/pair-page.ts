@@ -56,7 +56,7 @@ ${apk ? `<section><h2><b>01</b>${t("Install the app", "App installieren")}</h2>
 <a id="open" class="action">${t("Open T3 Talk", "T3 Talk öffnen")}</a>
 <button id="copy" data-copied="${t("Copied · paste in T3 Talk", "Kopiert · in T3 Talk einfügen")}">${t("Copy pairing link", "Kopplungslink kopieren")}</button>
 <p id="manual" hidden></p>
-<p class="hint">${t("If the app doesn’t open, copy the link and choose Connect GPT-Live → Paste pairing link in T3 Talk.", "Falls die App nicht öffnet, kopiere den Link. Wähle in T3 Talk „GPT-Live verbinden“ und „Kopplungslink einfügen“.")}</p></div>
+<p class="hint">${t("If the app doesn’t open, copy the link and choose Set up T3 Talk → Paste pairing link in T3 Talk.", "Falls die App nicht öffnet, kopiere den Link. Wähle in T3 Talk „T3 Talk einrichten“ und „Kopplungslink einfügen“.")}</p></div>
 </section>
 <section><h2><b>${apk ? "03" : "02"}</b>${t("Start talking", "Lossprechen")}</h2>
 <p>${t("Tap the microphone, grant access and ask “Which T3 projects do I have?”", "Tippe aufs Mikrofon, erlaube den Zugriff und frag „Welche Projekte habe ich in T3?“")}</p></section>

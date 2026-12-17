@@ -38,8 +38,16 @@ class BootstrapCacheTest {
     @Test fun tamperingAndKeyLossTakeColdPath() {
         cache().store("not-a-secret")
         val raw = requireNotNull(prefs.getString("catalog.v1", null))
-        prefs.edit().putString("catalog.v1", "XX" + raw.drop(2)).commit()
-        assertNull(cache().load())
+        // Change an actual byte in each part, even if a random IV starts with "XX".
+        val original = java.util.Base64.getDecoder().decode(raw)
+        for (index in intArrayOf(0, DeviceStore.GCM_IV_LENGTH_BYTES, original.lastIndex)) {
+            val changed = original.copyOf()
+            changed[index] = (changed[index].toInt() xor 1).toByte()
+            val encoded = java.util.Base64.getEncoder().encodeToString(changed)
+            assertNotEquals(raw, encoded)
+            assertTrue(prefs.edit().putString("catalog.v1", encoded).commit())
+            assertNull(cache().load())
+        }
         cache().store("cache")
         box.simulateKeyLoss()
         assertNull(cache().load())

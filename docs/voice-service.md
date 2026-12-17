@@ -1,47 +1,81 @@
-# Optional voice service
+# Set up GPT-Live on your T3 Code computer
 
-[Back to T3 Talk](../README.md) · [Android signing](#sign-an-apk) · [Title settings](#thread-titles)
+[Back to T3 Talk](../README.md) · [Quick checks](#quick-checks) · [Android fallback](#android-voice-fallback) · [Signing](#sign-an-apk)
 
-This guide is for the ChatGPT subscription route, a server-managed OpenAI API key or an older APK. Direct MCP with Android speech only needs the [phone setup](../README.md#connect-your-phone).
+## Guided installation
 
-The service starts GPT-Live voice sessions and connects to the MCP server that ships with T3 Code. It also tracks main threads and can finish settling eligible side tasks after a call. The phone sends audio to OpenAI over WebRTC. The service receives the WebRTC offer, transcribed requests and T3 results.
+Use the Linux user that runs T3 Code. The [Linux kit](https://github.com/ssalentin/t3talk/releases/latest/download/T3-Talk-linux.tar.gz) contains the installer, compiled voice service and signed Android app. The computer needs systemd user services, T3 Code with a project and the standard MCP endpoint enabled, and Codex CLI signed in with ChatGPT. Tested with T3 Code 0.1.15 and Codex CLI 0.177.1.
+
+**We recommend [Tailscale](https://tailscale.com/download)** on your phone and computer. Sign both into the same tailnet and allow the phone to reach the computer on TCP 8443. The installer offers private [Tailscale Serve](https://tailscale.com/kb/1312/serve). It checks for existing routes and leaves occupied ports alone.
+
+```sh
+tar -xzf T3-Talk-linux.tar.gz
+cd T3-Talk
+./install.sh
+```
+
+Run as your regular T3 user. The installer checks the package files and the local environment, offers Codex device login if needed and shows the proposed HTTPS address and T3 access mode. Review the plan before confirming. It installs a user service, verifies T3 authorization and project access, starts the service and checks that HTTPS reaches the same process and serves the expected APK size.
+
+If needed, the installer downloads a pinned Node.js runtime into `~/.local/share/t3talk/runtime` and verifies its SHA-256 digest. The automatic runtime setup supports Linux x86-64 and arm64 with a compatible glibc and needs `curl`, `tar`, `xz` and `sha256sum`. An existing Node.js 22.18+ also works. The kit needs no system-wide npm installation.
+
+Scan the terminal QR code with Android’s camera, install the app, return to that page and tap **Open T3 Talk**. Check the displayed host and approve pairing. If your browser stays on the page, tap **Copy pairing link** and in the app choose **Set up T3 Talk → Paste pairing link**. The private link expires after ten minutes and can be used once. Keep it out of screenshots and shared terminal logs.
+
+## Quick checks
+
+```sh
+./install.sh --check
+```
+
+Run this before setup to check local prerequisites or after installation to check the running service, HTTPS and APK download. The check makes no configuration changes, creates no pairing and starts no billable voice session. It cannot verify ChatGPT quota, microphone permissions or network access from a particular phone. For a final test, start a call and ask “How many threads are running in T3?”
+
+| Symptom | Next step |
+| --- | --- |
+| Missing systemd user session | Sign in as the T3 user and run `systemctl --user status`. For operation after logout, check `loginctl show-user "$USER" -p Linger`. If needed, use `loginctl enable-linger "$USER"` with the permissions required by your host. |
+| Built-in T3 MCP unavailable | Start T3 Code and enable MCP in **Settings → Sharing & access**. On the host, verify the resource at `http://127.0.0.1:3773/.well-known/oauth-protected-resource/mcp`. |
+| T3 sign-in unavailable | Run `t3 auth pairing list --json >/dev/null` as the service user. If it reports a policy path permission error, ask the host administrator to check directory traversal and the policy file permissions. Keep signing keys private. |
+| Codex sign-in unavailable | Check `codex login status`. Run `codex login --device-auth` for browserless login. Confirm the account can use the experimental Live interface. |
+| Tailscale cannot start Serve | Check `tailscale serve status`. Your tailnet may require HTTPS or operator approval. If 8443 is occupied, use an existing private proxy with `--url`. |
+| HTTPS points to the wrong service | Check DNS, TLS and prefix stripping. Open the private address with `/healthz` appended on the phone and check for `{"ok":true}`. |
+| QR expired, missing or cut off | Run `./install.sh --pair` in a wider terminal, or `./install.sh --pair --no-qr` and open the complete private link on Android. |
+| Voice fails after pairing | Check `systemctl --user status t3talk.service` and the provider sign-in. Try **Settings → Voice mode → Android voice** while the service remains reachable. |
+
+## Access and network
+
+The installer defaults to `full-access`. A paired phone can run tasks with that T3 access level. **All paired phones share a T3 identity.** To choose a different mode on first installation, pass `--access auto` or `--access approval-required`. T3’s own permission rules still apply. Use `./install.sh --help` for the full option list.
+
+The service listens on `127.0.0.1:9130` and connects to T3’s standard MCP on `http://127.0.0.1:3773/mcp`. It uses the local T3 CLI to obtain a short-lived pairing grant, completes OAuth with PKCE and caches the resulting MCP session privately. You don’t need to copy a T3 token to the phone, install an MCP plugin or publish port 3773. A custom remote MCP address requires HTTPS and an explicit `T3_MCP_TOKEN` on the service.
+
+If you already operate a private HTTPS reverse proxy, route the service first and run `./install.sh --url https://talk.example.net`. See the [Caddy example](../deploy/Caddyfile.example). An address such as `https://home.example.net/talk` works if the proxy strips `/talk` when forwarding to `127.0.0.1:9130`. Pass the service’s base URL without `/mcp`. Keep the route private and strip any client-provided `X-Talk-Handset` header. The installer never enables public Tailscale Funnel.
 
 ## Choose a voice provider
 
-Use the Linux account that runs T3 Code. You need Node.js 22.18 or newer, the T3 CLI and a private HTTPS address reachable from the phone.
+- **ChatGPT via Codex** is the default (`TALK_VOICE=chatgpt`). T3 Talk asks Codex to create a WebRTC session through its [experimental realtime interface](https://github.com/openai/codex/blob/rust-v0.177.1/codex-rs/app-server-protocol/src/protocol/v2/realtime.rs). Codex manages sign-in. Eligibility and model availability depend on the account and CLI version. Voice changes made through the account confirmation screen affect the ChatGPT account.
+- **OpenAI API** is an explicit alternative. Set `TALK_VOICE=api` and `OPENAI_API_KEY` in the private settings file. This uses [GPT-Live API billing](https://developers.openai.com/api/docs/models/gpt-live-1.1). The key stays on the server. T3 Talk never silently switches providers.
 
-- **ChatGPT via Codex**. Sign in with `codex login`, check `codex login status` and use `TALK_VOICE=chatgpt`. T3 Talk uses the experimental realtime interface of Codex app-server. It never reads or exports your ChatGPT credentials. Availability depends on your account and Codex version. The public [ChatGPT plan integration](https://developers.openai.com/siwc/token-sharing-open-source/) covers eligible Responses API requests. It does not grant arbitrary Live API access.
-- **OpenAI API**. Choose `TALK_VOICE=api` and set `OPENAI_API_KEY` on the server for [GPT-Live](https://developers.openai.com/api/docs/guides/voice-webrtc). This uses OpenAI API billing. The key stays on your server. The two providers are never switched automatically.
+In both modes, the app exchanges audio with OpenAI over [WebRTC](https://developers.openai.com/api/docs/guides/voice-webrtc). The service handles session setup, transcribed requests, questions, results and background thread tracking.
 
-## Start the service
+## Android voice fallback
 
-From the repository root, build the service and create a private environment file.
+**With an existing pairing**, select **Settings → Voice mode → Android voice** between calls. Your phone handles speech while requests still use your paired service and its existing T3 project history. Choose **GPT-Live** to switch back. Android voice takes turns listening and speaking. Language packs and online processing depend on the installed speech provider.
 
-```sh
-(cd server && npm ci --ignore-scripts && npm run build)
-mkdir -p "$HOME/.config/t3talk"
-test -e "$HOME/.config/t3talk/env" || install -m 600 server/.env.example "$HOME/.config/t3talk/env"
-```
+**Without a service**, install the [APK](https://github.com/ssalentin/t3talk/releases/latest/download/T3-Talk.apk). Copy a reachable HTTPS **MCP URL** from T3 Code’s **Settings → Sharing & access**. Use **Set up T3 Talk → Paste MCP URL → Continue in browser**. Review the T3 host and grant. This uses the [standard T3 outside-agent interface](https://t3.codes/docs/outside-agents) directly and stores separate thread associations on the device. It replaces the existing app connection. Use the voice mode selector above to preserve a service pairing. Direct mode requires the phone to be running to watch for results and settle work.
 
-Edit `~/.config/t3talk/env`. Set `TALK_URL` to your HTTPS address and `T3_PROJECT` to the desired default project. The [example](../server/.env.example) grants full access. A paired phone can run work with your agents’ permissions. All paired phones share a T3 identity.
+## Updates and device access
 
-```sh
-node --env-file="$HOME/.config/t3talk/env" server/dist/src/index.js
-```
+Run `./install.sh` from a freshly extracted kit. The installer keeps your settings, pairings and project history. The user service restarts, so finish the current call first. A failed startup or HTTPS check triggers a rollback to the previous service release. Open the new signed APK over the installed app on Android.
 
-For a persistent user service on Linux, run [deploy/install-user.sh](../deploy/install-user.sh) after building. The installer uses the same environment file and restarts the user unit. For a foreground process, leave the terminal open.
-
-Route the private HTTPS address to `127.0.0.1:9130` and check `/healthz` from the phone. The [Caddy example](../deploy/Caddyfile.example) assumes private DNS, TLS and network access rules are in place. The service uses the T3 CLI for OAuth with PKCE at `http://127.0.0.1:3773/mcp`. That address belongs to the server. Keep this port on loopback.
-
-## Pair a phone
-
-In a second terminal at the repository root, run the following command.
+Use `./install.sh --pair` to add another phone. To list or revoke devices, run the following from the kit. Replace `DEVICE_ID` with the ID from the first command. If the installer supplied Node, use the `bin/node` in `~/.local/share/t3talk/runtime/node-*/` instead of `node`.
 
 ```sh
-node --env-file="$HOME/.config/t3talk/env" server/dist/src/admin.js pair
+node --env-file="$HOME/.config/t3talk/env" server/dist/src/admin.js devices
+node --env-file="$HOME/.config/t3talk/env" server/dist/src/admin.js revoke DEVICE_ID
 ```
 
-Open the one-time link on the phone or paste it into T3 Talk’s pairing screen. Confirm the displayed address. The link expires in ten minutes. To revoke access, replace `pair` with `devices`, then use `revoke DEVICE_ID`. Reinstall updates over the existing app to preserve pairing.
+Service settings live in `~/.config/t3talk/env` with mode 600. See the [example](../server/.env.example) for project, model, authentication and path options. After manual edits, run `systemctl --user restart t3talk.service` and `./install.sh --check`. The automatic installer preserves these settings during updates.
+
+## From a source checkout
+
+Run `./install.sh` in the repository root. This compiles the service with npm in a temporary directory. Add `--apk /path/to/T3-Talk.apk` on the initial install to offer a local APK download. Otherwise install the Android app separately. For a new API-only installation, create `~/.config/t3talk/env` from the example with mode 600 first. Configure your private HTTPS proxy, API provider and key. Use `./install.sh` without extra options to validate the existing configuration and install the service.
 
 ## Thread titles
 
@@ -75,3 +109,16 @@ scripts/sign-apk.sh
 ```
 
 The script checks the APK manifest, WebRTC libraries, alignment and signing certificate. It produces `dist/T3-Talk.apk` and `dist/T3-Talk.apk.sha256`. Omit `-PtalkServer` for a portable APK. Any server address supplied at build time is visible to anyone who downloads it.
+
+
+## Package a portable release
+
+After signing the portable APK above, run these commands from the repository root. The packager verifies the signing identity, compares the payload against the unsigned release with a blank server address and checks the bundled third-party notices. It rebuilds the service with locked dependencies in a clean directory.
+
+```sh
+python3 scripts/package-linux.py --apk dist/T3-Talk.apk
+(cd dist/public && sha256sum --check SHA256SUMS && tar -xzf T3-Talk-linux.tar.gz)
+node scripts/verify-kit.mjs dist/public/T3-Talk
+```
+
+The offline smoke test uses a temporary home and a loopback service. It exercises setup, QR generation, APK delivery, one-use pairing, update, retained access and revocation without changing the host’s services or calling a model.
