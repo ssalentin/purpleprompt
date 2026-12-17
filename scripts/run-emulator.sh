@@ -4,13 +4,25 @@ set -euo pipefail
 : "$ANDROID_HOME"
 export PATH="$ANDROID_HOME/platform-tools:$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/emulator:$PATH"
 export ANDROID_SERIAL=emulator-5554
+# Modern avdmanager and emulator disagree about the default XDG directory.
+export ANDROID_USER_HOME="$HOME/.android"
+export ANDROID_EMULATOR_HOME="$ANDROID_USER_HOME"
+export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
+mkdir -p "$ANDROID_AVD_HOME"
 image='system-images;android-35;google_apis;x86_64'
 apk='android/app/build/outputs/apk/debug/app-debug.apk'
 mkdir -p android/app/build/emulator
 test -s "$apk"
 test -w /dev/kvm
 sdkmanager --install 'emulator' "$image" >/dev/null
-echo no | avdmanager create avd --name T3Talk_CI --package "$image" --device pixel_6 >/dev/null
+echo no | avdmanager create avd --name T3Talk_CI --package "$image" --device pixel_6
+if ! test -s "$ANDROID_AVD_HOME/T3Talk_CI.ini"; then
+  created=$(find "$HOME" -type f -name T3Talk_CI.ini -print -quit)
+  test -n "$created" || { avdmanager list avd; exit 1; }
+  export ANDROID_AVD_HOME
+  ANDROID_AVD_HOME=$(dirname "$created")
+fi
+emulator -list-avds | grep -Fx T3Talk_CI
 adb start-server
 python scripts/emulator-peer.py >android/app/build/emulator/peer.log 2>&1 &
 peer=$!
@@ -19,7 +31,13 @@ emulator -avd T3Talk_CI -port 5554 -no-boot-anim -no-window -no-snapshot -no-aud
   >android/app/build/emulator/avd.log 2>&1 &
 avd=$!
 trap 'kill "$avd" "$peer" 2>/dev/null || true' EXIT
-timeout 240 bash -c 'until adb shell getprop sys.boot_completed 2>/dev/null | grep -q 1; do sleep 2; done'
+until timeout 8 adb shell getprop sys.boot_completed 2>/dev/null | grep -q 1; do
+  if ! kill -0 "$avd" 2>/dev/null || (( SECONDS > 450 )); then
+    tail -40 android/app/build/emulator/avd.log
+    exit 1
+  fi
+  sleep 2
+done
 adb shell input keyevent KEYCODE_WAKEUP
 adb shell wm dismiss-keyguard
 adb shell settings put global window_animation_scale 0
