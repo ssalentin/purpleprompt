@@ -228,7 +228,7 @@ class DeviceStore internal constructor(
                 .commit()
     }
 
-    private class AndroidKeyStoreSecretBox(
+    internal class AndroidKeyStoreSecretBox(
         private val keyAlias: String,
     ) : SecretBox {
         override fun encrypt(plaintext: ByteArray, aad: ByteArray): EncryptedBlob {

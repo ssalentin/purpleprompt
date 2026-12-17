@@ -18,7 +18,7 @@ internal class ConversationJobs {
         }
         val project = result.projectId ?: target.projectId
         val old = byRun[key]
-        val job = Job(thread, title.take(160), "starting", project, Talk.catalog?.project(project) ?: project,
+        val job = Job(thread, result.title ?: title.take(160), "starting", project, Talk.catalog?.project(project) ?: project,
             target.agent?.display.orEmpty(), result.runId, "", result.text, "", false, emptyList(), null, 0, null)
         byRun[key] = old?.copy(status = "running", waiting = false, blocked = false) ?: job
         revision++
@@ -47,11 +47,29 @@ internal class ConversationJobs {
         return byRun.filter { (key, job) -> job.live && key !in visible }.keys.toList()
     }
 
+    /** Dashboard metadata may change after a native title job or auto-settle. Status
+     * during a call still comes exclusively from its per-run observer. */
+    fun refreshTitles(rows: List<Job>) {
+        val threads = rows.associateBy { it.id }
+        byRun.entries.forEach { entry ->
+            val old = entry.value
+            val latest = threads[old.id] ?: return@forEach
+            if (old.title != latest.title || old.settled != latest.settled) {
+                entry.setValue(old.copy(title = latest.title, settled = latest.settled))
+                revision++
+            }
+        }
+    }
+
     fun refresh(rows: List<Job>) {
         rows.forEach { j ->
             val key = Key(j.id, j.runId)
             val former = byRun[key] ?: return@forEach
-            if (former.live || former.status == "unknown" || former.settled != j.settled) {
+            if (former.live || former.status == "unknown" || former.settled != j.settled || former.title != j.title) {
+                if (!former.live && former.status != "unknown" && j.live) {
+                    observed(key, former.copy(title = j.title))
+                    return@forEach
+                }
                 observed(key, former.copy(title = j.title, status = j.status, updatedAt = j.updatedAt,
                     waiting = j.waiting, blocked = j.blocked, model = j.model, settled = j.settled))
             }

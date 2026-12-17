@@ -10,6 +10,9 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.LooperMode
 import java.io.File
+import java.io.ByteArrayOutputStream
+import java.nio.ByteBuffer
+import java.util.Base64
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
@@ -20,6 +23,28 @@ import kotlin.concurrent.thread
 @LooperMode(LooperMode.Mode.PAUSED)
 class LiveIntegrationTest {
     private fun env(name: String) = requireNotNull(System.getenv(name)) { "Set $name" }
+
+    // Put the first part of the test sentence through precisely the same 10 ms callback
+    // as the Android recorder. The network peer receives only the release side of the gate.
+    private fun earlySpeech(input: String, ms: Int): String {
+        require(ms in 10..33000 && ms % 10 == 0)
+        val pcm = Base64.getDecoder().decode(input)
+        val gate = CaptureGate({}, {}, { error("Opening audio rejected") })
+        val result = ByteArrayOutputStream()
+        val block = ByteArray(960)
+        gate.prime()
+        repeat((pcm.size + 959) / 960 + ms / 10 + 20) { i ->
+            block.fill(0)
+            val offset = i * block.size
+            if (offset < pcm.size) pcm.copyInto(block, 0, offset, minOf(pcm.size, offset + block.size))
+            if (i == ms / 10) gate.live()
+            gate.process(ByteBuffer.wrap(block), block.size, true)
+            if (i < ms / 10) check(block.all { it == 0.toByte() }) else result.write(block)
+        }
+        gate.discard()
+        println("Voice test, first " + ms + " ms captured before session readiness")
+        return Base64.getEncoder().encodeToString(result.toByteArray())
+    }
 
     @Test fun realSpokenRoundTrip() {
         assumeTrue(System.getenv("TALK_LIVE_TEST") == "1")
@@ -34,11 +59,14 @@ class LiveIntegrationTest {
         require(url.startsWith("https://") || url.startsWith("http://127.0.0.1:"))
         val gateway = Gateway(DeviceCredentials(url, File(env("TALK_TOKEN_FILE")).readText().trim()))
         val receipts = java.util.concurrent.CopyOnWriteArrayList<Dispatch>()
+        val attempted = java.util.concurrent.atomic.AtomicBoolean()
         val api = object : TalkApi by gateway {
             override fun dispatch(session: String, key: String, target: Selection, message: String, context: String, direct: Boolean): Dispatch {
                 check(!goodbye) { "A farewell must never start work in T3" }
                 if (metadata) {
+                    attempted.set(true)
                     // This test must never dispatch a misheard instruction to an agent.
+                    if (System.getenv("TALK_TEST_SHOW_FIXTURE") == "1") println("Fixture request " + message.take(120))
                     check(Regex("(?i)wie viele (?:threads|threats|triads|treads|threds|treds) laufen " +
                         "(?:jetzt )?gerade in (?:t ?3|tee drei|t drei)(?:[ -]?code)?[?.! ]*").matches(message.trim()))
                 }
@@ -66,7 +94,9 @@ class LiveIntegrationTest {
         Talk.target = null
         Talk.sideNext = !expectMain && !metadata && !goodbye && (autoSettle == "lookups" || autoSettle == "all")
         Talk.api = null // isolate the call's HTTP traffic from background dashboard refreshes
-        val builder = ProcessBuilder(env("TALK_PYTHON"), "../../scripts/rtc-peer.py", env("TALK_WAV"))
+        val early = System.getenv("TALK_TEST_EARLY_MS")?.toInt()
+        val builder = ProcessBuilder(env("TALK_PYTHON"), "../../scripts/rtc-peer.py",
+            env("TALK_WAV"), if (early == null) "normal" else "early")
         builder.environment().clear()
         builder.environment()["PATH"] = "/usr/local/bin:/usr/bin:/bin"
         builder.redirectError(ProcessBuilder.Redirect.INHERIT)
@@ -129,6 +159,10 @@ class LiveIntegrationTest {
         var signoff = false
         try {
             call.start()
+            if (early != null) {
+                call.capturing()
+                repeat(2) { call.level(.75f) }
+            }
             while (elapsed() < (if (metadata || goodbye) 40000 else 150000) && !finished) {
                 val event = events.poll(35, TimeUnit.MILLISECONDS)
                 val now = elapsed()
@@ -136,6 +170,7 @@ class LiveIntegrationTest {
                 last = now
                 if (event != null) {
                     when (event.getString("type")) {
+                        "fixture" -> peer.post("fixture", earlySpeech(event.getString("data"), requireNotNull(early)))
                         "offer" -> call.offer(event.getString("data"))
                         "audio" -> {
                             audible = event.getInt("data")
@@ -170,6 +205,8 @@ class LiveIntegrationTest {
                     progress = call.busy
                     println("Voice test, " + elapsed() + " ms, active work " + progress)
                 }
+                if (metadata && attempted.get() && call.busy == 0 && receipts.isEmpty())
+                    error("The fixed metadata request was misheard or rejected before reaching T3")
                 if (metadata && deliveries > 0) require(receipts.singleOrNull()?.source == "mcp") { "Expected a direct MCP answer" }
                 if (call.busy == 0 && receipts.isNotEmpty() && completedAt == 0L) completedAt = now
                 if (completedAt > 0 && now - completedAt > 23000) break

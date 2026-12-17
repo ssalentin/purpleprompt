@@ -173,6 +173,19 @@ internal class Panel(val host: Activity, title: String) : Dialog(host, android.R
         }
         setCanceledOnTouchOutside(true)
     }
+    fun pin(view: View) {
+        container.addView(view, 1, LinearLayout.LayoutParams(WIDE, WRAP).apply { bottomMargin = host.dp(6) })
+    }
+
+    fun scrollToMessage(message: View) {
+        column.post {
+            if (!isShowing || !message.isShown) return@post
+            val rect = android.graphics.Rect(0, 0, message.width, message.height)
+            column.offsetDescendantRectToMyCoords(message, rect)
+            scroller.scrollTo(0, (rect.top - host.dp(18)).coerceAtLeast(0))
+        }
+    }
+
     override fun show() {
         if (host.isFinishing || host.isDestroyed) return
         super.show()
@@ -181,7 +194,7 @@ internal class Panel(val host: Activity, title: String) : Dialog(host, android.R
         val height = root.height.takeIf { it > 0 } ?: host.resources.displayMetrics.heightPixels
         window?.setLayout(width, WRAP)
         container.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
-            val maxHeight = (height * .85).roundToInt() - host.dp(88)
+            val maxHeight = (height * .85).roundToInt() - (container.height - scroller.height)
             if (scroller.height > maxHeight && maxHeight > 0) {
                 val lp = scroller.layoutParams
                 lp.height = maxHeight

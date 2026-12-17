@@ -4,6 +4,7 @@ import android.os.Build
 import android.os.CancellationSignal
 import android.os.Handler
 import android.os.Looper
+import dev.t3talk.security.BootstrapCache
 import dev.t3talk.security.DeviceCredentials
 import dev.t3talk.security.PairingData
 import okhttp3.HttpUrl.Companion.toHttpUrl
@@ -79,7 +80,10 @@ internal fun displayProject(title: String) = when (title.lowercase()) {
     "t3talk" -> "T3 Talk"
     else -> title.replaceFirstChar { it.uppercase() }
 }
-internal data class ActivityLine(val text: String, val time: String, val kind: String)
+internal data class ActivityLine(val text: String, val time: String, val kind: String,
+    val id: String? = null, val next: Int? = null)
+internal data class Message(val id: String, val text: String, val user: Boolean, val time: String, val next: Int?)
+internal data class Dialogue(val messages: List<Message>, val earlier: Int? = null)
 internal enum class JobPhase { RUNNING, WAITING, FINISHED, STOPPED, FAILED, UNKNOWN }
 
 internal data class Job(
@@ -87,7 +91,8 @@ internal data class Job(
     val project: String, val model: String, val runId: String?, val updatedAt: String,
     val text: String, val answer: String, val waiting: Boolean, val activity: List<ActivityLine>,
     val link: String?, val children: Int, val parent: String?, val settled: Boolean = false,
-    val blocked: Boolean = false,
+    val blocked: Boolean = false, val history: Boolean = false, val question: String? = null,
+    val answerId: String? = null, val answerNext: Int? = null,
 ) {
     // All views and counters use the same mutually exclusive category for a run.
     val phase get() = when {
@@ -116,7 +121,8 @@ internal data class Job(
 }
 internal data class JobPage(val jobs: List<Job>, val next: Int?, val active: Int)
 internal data class Dispatch(val id: String?, val runId: String?, val text: String, val watching: Boolean,
-    val projectId: String? = null, val autoSettle: Boolean = false, val source: String? = null, val main: Boolean = false)
+    val projectId: String? = null, val autoSettle: Boolean = false, val source: String? = null, val main: Boolean = false,
+    val title: String? = null)
 internal data class Answer(val sdp: String, val subscription: Boolean) {
     override fun toString() = "Answer(subscription=$subscription)"
 }
@@ -124,6 +130,7 @@ internal data class Selection(val projectId: String, val agent: Agent?, val thre
     val autoSettle: String = "off", val threadMode: String? = null, val fallbackProjectId: String? = null)
 internal fun id() = UUID.randomUUID().toString()
 
+private fun JSONObject.cursor(key: String) = optInt(key, -1).takeIf { it > 0 }
 private fun JSONObject.str(key: String) = (opt(key) as? String)?.takeIf(String::isNotBlank)
 private fun <T> JSONArray?.items(block: (JSONObject) -> T): List<T> =
     if (this == null) emptyList() else List(length()) { block(getJSONObject(it)) }
@@ -132,19 +139,23 @@ private fun job(r: JSONObject) = Job(
     r.getString("id"), r.getString("title"), r.getString("status"), r.getString("projectId"),
     displayProject(r.optString("project", "T3")), r.str("model") ?: "", r.str("runId"), r.str("updatedAt").orEmpty(),
     r.str("text").orEmpty(), r.str("answer").orEmpty(), r.optBoolean("waiting"),
-    r.optJSONArray("activity").items { ActivityLine(it.getString("text"), it.optString("time"), it.optString("kind")) },
+    r.optJSONArray("activity").items { ActivityLine(it.getString("text"), it.optString("time"), it.optString("kind"), it.str("id"), it.cursor("next")) },
     r.str("link"), r.optInt("children"), r.str("parent"), r.optBoolean("settled"), r.optBoolean("blocked"),
+    r.optBoolean("history"), r.str("question"), r.str("answerId"), r.cursor("answerNext"),
 )
 
 internal interface TalkApi {
     val address: String
     fun catalog(): Catalog
+    fun freshCatalog(): Catalog = catalog()
     fun createSession(sdp: String, voice: String, direct: Boolean, speech: Speech): Answer
-    fun connect(sdp: String, voice: String, direct: Boolean, speech: Speech, cancel: CancellationSignal): Answer =
+    fun connect(sdp: String, voice: String, direct: Boolean, speech: Speech, cancel: CancellationSignal, expectedMode: String?): Answer =
         createSession(sdp, voice, direct, speech)
     fun voices(language: String, apply: String? = null): VoiceList
     fun threads(query: String = "", project: String? = null, cursor: Int = 0): JobPage
     fun detail(thread: String, run: String? = null, full: Boolean = false): Job
+    fun history(thread: String, before: Int? = null, item: String? = null, offset: Int? = null): Dialogue =
+        Dialogue(emptyList())
     fun watch(thread: String, run: String?, waitMs: Int, cancel: CancellationSignal): Job =
         detail(thread, run)
     fun dispatch(session: String, key: String, target: Selection, message: String, context: String, direct: Boolean = false): Dispatch
@@ -154,13 +165,28 @@ internal interface TalkApi {
 }
 
 /** Android speaks only to the paired server over HTTPS. Audio goes over the separate RTC peer. */
-internal class Gateway(private val device: DeviceCredentials) : TalkApi {
+internal class Gateway(private val device: DeviceCredentials, private val cache: BootstrapCache? = null) : TalkApi {
     override val address get() = device.baseUrl
     private fun get(path: String, params: Map<String, String?> = emptyMap()) =
         request(address, path, device.token, params = params)
 
-    override fun catalog(): Catalog {
-        val r = get("bootstrap")
+    fun cachedCatalog(): Catalog? = runCatching {
+        val parsed = parseCatalog(JSONObject(cache?.load() ?: return null))
+        parsed.takeIf { c -> c.voices.isNotEmpty() && c.projects.any { it.id == c.defaultProject } }
+    }.getOrNull()
+
+    override fun catalog() = bootstrap(emptyMap())
+    override fun freshCatalog() = bootstrap(mapOf("fresh" to "1"))
+
+    private fun bootstrap(options: Map<String, String>): Catalog {
+        val data = get("bootstrap", options)
+        val catalog = parseCatalog(data)
+        cache?.store(JSONObject(data, arrayOf("projects", "defaultProjectId", "models", "mode", "voices",
+            "access", "liveModels", "mainThreads")).toString())
+        return catalog
+    }
+
+    private fun parseCatalog(r: JSONObject): Catalog {
         val voices = r.getJSONArray("voices")
         return Catalog(
             r.getJSONArray("projects").items { Project(it.getString("id"), it.getString("title")) },
@@ -190,11 +216,11 @@ internal class Gateway(private val device: DeviceCredentials) : TalkApi {
     }
 
     override fun createSession(sdp: String, voice: String, direct: Boolean, speech: Speech): Answer =
-        connect(sdp, voice, direct, speech, CancellationSignal())
+        connect(sdp, voice, direct, speech, CancellationSignal(), null)
 
-    override fun connect(sdp: String, voice: String, direct: Boolean, speech: Speech, cancel: CancellationSignal): Answer {
+    override fun connect(sdp: String, voice: String, direct: Boolean, speech: Speech, cancel: CancellationSignal, expectedMode: String?): Answer {
         val r = request(address, "session", device.token, JSONObject().put("sdp", sdp).put("voice", voice)
-            .put("direct", direct).put("speech", speech.forSession()), cancel = cancel)
+            .put("direct", direct).put("speech", speech.forSession()).put("mode", expectedMode), cancel = cancel)
         return Answer(r.getString("sdp"), r.getString("mode") == "chatgpt")
     }
 
@@ -206,6 +232,14 @@ internal class Gateway(private val device: DeviceCredentials) : TalkApi {
 
     override fun detail(thread: String, run: String?, full: Boolean): Job =
         job(get("thread", mapOf("id" to thread, "run" to run, "full" to if (full) "1" else "0")))
+
+    override fun history(thread: String, before: Int?, item: String?, offset: Int?): Dialogue {
+        val page = get("messages", mapOf("id" to thread, "before" to before?.toString(),
+            "item" to item, "offset" to offset?.toString()))
+        return Dialogue(page.getJSONArray("messages").items {
+            Message(it.getString("id"), it.getString("text"), it.getBoolean("user"), it.str("time").orEmpty(), it.cursor("next"))
+        }, page.cursor("earlier"))
+    }
 
     override fun watch(thread: String, run: String?, waitMs: Int, cancel: CancellationSignal): Job =
         job(request(address, "thread", device.token, params = mapOf(
@@ -220,7 +254,7 @@ internal class Gateway(private val device: DeviceCredentials) : TalkApi {
             .put("effort", target.agent?.effort).put("direct", direct).put("autoSettle", target.autoSettle)
         val r = request(address, "dispatch", device.token, payload)
         return Dispatch(r.str("threadId"), r.str("runId"), r.getString("text"), r.getBoolean("watching"),
-            r.str("projectId"), r.optBoolean("autoSettle"), r.str("source"), r.optBoolean("main"))
+            r.str("projectId"), r.optBoolean("autoSettle"), r.str("source"), r.optBoolean("main"), r.str("title"))
     }
 
     override fun setMain(projectId: String, threadId: String?) {

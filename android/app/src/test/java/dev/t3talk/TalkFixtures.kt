@@ -18,6 +18,8 @@ internal class DemoApi(val subscription: Boolean = true) : TalkApi {
         job("four", "Release Notes schreiben", "T3 Talk", "Gemini Carbon", "completed"),
     )
     @Volatile var result: Job? = null
+    var readPage: (String, Int?, String?, Int?) -> Dialogue = { _, _, _, _ -> Dialogue(emptyList()) }
+    override fun history(thread: String, before: Int?, item: String?, offset: Int?) = readPage(thread, before, item, offset)
     var revoked = false
     val mainThreads = mutableMapOf<String, String>()
     override fun catalog() = Catalog(

@@ -341,6 +341,67 @@ class HandsetTest {
         recordDemo(activity, activity.content(), call, api.jobs.first())
     }
 
+    @Test fun renderedThreadAndContinuation() {
+        val a = start()
+        withCatalog(api)
+        val root = a.content()
+        val body = """
+            ## Am Donnerstag
+
+            Du hast **zwei Termine**. Zwischen den beiden bleibt *eine Stunde* für die Vorbereitung.
+
+            | Uhrzeit | Termin | Dauer |
+            | :--- | :--- | ---: |
+            | 09:00 | Projektstart | 30 min |
+            | 10:30 | Teamrunde | 45 min |
+
+            ### Vorbereitung
+
+            - [x] Protokoll lesen
+            - [ ] [Agenda öffnen](https://example.org/agenda)
+
+            > Die Teamrunde findet heute in Raum **Birke** statt.
+        """.trimIndent()
+        val stamp = "2026-03-16T08:43:00Z"
+        val example = "```json\n[\n  { \"start\": \"09:00\", \"min\": 30 },"
+        api.result = api.jobs[2].copy(title = "Kalender für Donnerstag", history = true, answer = body,
+            activity = listOf(ActivityLine("**Kalender** gelesen", stamp, "assistant_message")))
+        api.readPage = { _, before, item, offset -> when {
+            item != null -> {
+                check(item == "a" && offset == example.length)
+                Dialogue(listOf(Message("a", "\n  { \"start\": \"10:30\", \"min\": 45 }\n]\n```\n\nZusammen sind das **75 Minuten**.", false, stamp, null)))
+            }
+            before == 20 -> Dialogue(listOf(
+                Message("x", "Welcher Raum ist für die Teamrunde gebucht?", true, stamp, null),
+                Message("y", "Die Teamrunde ist in **Raum Birke**, direkt neben der Küche.", false, stamp, null),
+            ))
+            else -> Dialogue(listOf(
+                Message("u", "Zeig mir die Startzeiten und Dauer als JSON.", true, stamp, null),
+                Message("a", example, false, stamp, example.length),
+            ), 20)
+        } }
+        Jobs(a).detail(api.result!!)
+        val dialog = ShadowDialog.getLatestDialog()
+        val content = dialog.content()
+        until { content.hasText("Am Donnerstag") }
+        assertTrue(content.hasText("Teamrunde"))
+        assertTrue(content.hasText("Kalender gelesen"))
+        assertTrue(content.hasText("Agenda öffnen"))
+        assertFalse(content.hasText(body))
+        root.capture("markdown", dialog)
+        content.press("Verlauf")
+        until { content.hasText("Zeig mir die Startzeiten und Dauer als JSON.") }
+        content.press("Weiterlesen")
+        until { content.hasText("Zusammen sind das 75 Minuten.") }
+        content.press("Ältere Nachrichten")
+        until { content.hasText("Welcher Raum ist für die Teamrunde gebucht?") }
+        root.capture("dialogue", dialog)
+        content.press("Antwort")
+        content.press("Antwort kopieren")
+        val clip = a.getSystemService(android.content.ClipboardManager::class.java).primaryClip
+        assertEquals(body, clip?.getItemAt(0)?.text?.toString())
+    }
+
     @Test fun portraitHomeAndActivity() {
         val a = start()
         val root = a.content()

@@ -30,7 +30,7 @@ const android = fileURLToPath(new URL("../android/", import.meta.url));
 const env = { TALK_LIVE_TEST: "1", TALK_TOKEN_FILE: token, TALK_URL: config.baseUrl,
   TALK_TEST_PROJECT: project, TALK_PYTHON: resolve(process.env.TALK_PYTHON), TALK_WAV: resolve(wav) };
 for (const name of ["HOME", "PATH", "LANG", "JAVA_HOME", "ANDROID_HOME", "ANDROID_SDK_ROOT",
-                    "GRADLE_USER_HOME", "GRADLE_OPTS", "TALK_TEST_MODEL", "TALK_TEST_EFFORT"]) {
+                    "GRADLE_USER_HOME", "GRADLE_OPTS", "TALK_TEST_MODEL", "TALK_TEST_EFFORT", "TALK_TEST_EARLY_MS", "TALK_TEST_SHOW_FIXTURE"]) {
   if (process.env[name]) env[name] = process.env[name];
 }
 if (expected) env.TALK_EXPECT = expected;

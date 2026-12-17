@@ -11,8 +11,12 @@ export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
 mkdir -p "$ANDROID_AVD_HOME"
 image='system-images;android-35;google_apis;x86_64'
 apk='android/app/build/outputs/apk/debug/app-debug.apk'
+comparison="${1:-}"
 mkdir -p android/app/build/emulator
 test -s "$apk"
+if [ -n "$comparison" ]; then
+  test -s "$comparison"
+fi
 test -w /dev/kvm
 sdkmanager --install 'emulator' "$image" >/dev/null
 echo no | avdmanager create avd --name T3Talk_CI --package "$image" --device pixel_6
@@ -51,4 +55,4 @@ adb shell settings put global window_animation_scale 0
 adb shell settings put global transition_animation_scale 0
 adb shell settings put global animator_duration_scale 0
 curl -fsS --retry 4 --retry-connrefused http://127.0.0.1:19131/healthz >/dev/null
-python scripts/emulator-test.py "$apk"
+python scripts/emulator-test.py "$apk" ${comparison:+"$comparison"}

@@ -21,6 +21,7 @@ internal class LiveCall(
     private var initialDirect = false
     private val peer = peerFactory(this)
     private val join = CancellationSignal()
+    private val expectedMode = Talk.catalog?.mode
     private var session = id()
     private var wire: LiveWire? = null
     private val words = TranscriptWindow()
@@ -104,7 +105,7 @@ internal class LiveCall(
         offered = true
         VoiceTiming.mark("offer")
         initialDirect = directMode
-        async({ api.connect(sdp, voice, initialDirect, speech, join) }) { result ->
+        async({ api.connect(sdp, voice, initialDirect, speech, join, expectedMode) }) { result ->
             if (ended) return@async
             result.fold({
                 VoiceTiming.mark("answer")

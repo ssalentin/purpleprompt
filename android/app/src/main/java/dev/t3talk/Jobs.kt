@@ -47,6 +47,7 @@ internal class Jobs(private val host: MainActivity) {
         var fetching = false
         var change = 0
         var revision = -1
+        var showSettled = false
         fun load(cursor: Int = 0) {
             val current = ++change
             if (here && conversation != null) {
@@ -80,13 +81,28 @@ internal class Jobs(private val host: MainActivity) {
                         Talk.jobs = data.jobs
                         Talk.notifyUi()
                     }
-                    val roots = data.jobs.filter { it.parent == null }
+                    val settled = data.jobs.filter { it.settled && !it.live }
+                    val currentJobs = data.jobs.filter { !it.settled || it.live }
+                    val roots = currentJobs.filter { it.parent == null }
                     val live = roots.filter { it.live }
                     val rest = roots.filterNot { it.live }
                     section(results, "In Arbeit", live.filter { it.phase == JobPhase.RUNNING })
                     section(results, "Wartet", live.filter { it.phase == JobPhase.WAITING })
-                    section(results, "Unteragenten", data.jobs.filter { it.parent != null })
+                    section(results, "Unteragenten", currentJobs.filter { it.parent != null })
                     if (rest.isNotEmpty()) section(results, "Zuletzt", rest)
+                    if (settled.isNotEmpty()) {
+                        val group = results.add(line(false))
+                        val toggle = group.add(button("", false) {}, top = 14)
+                        val rows = group.add(line(false))
+                        fun update() {
+                            toggle.text = if (showSettled) "Abgelegte ausblenden" else
+                                "Abgelegte anzeigen (" + settled.size + ")"
+                            if (showSettled && rows.childCount == 0) section(rows, "Abgelegt", settled)
+                            rows.visibility = if (showSettled) View.VISIBLE else View.GONE
+                        }
+                        toggle.setOnClickListener { showSettled = !showSettled; update() }
+                        update()
+                    }
                     if (data.jobs.isEmpty()) results.add(label("Keine passenden Aufträge.", 15, soft), top = 22)
                     data.next?.let { next ->
                         results.add(button("Weitere laden", false) { if (!fetching) load(next) }, top = 12)
@@ -159,7 +175,7 @@ internal class Jobs(private val host: MainActivity) {
         val seen = mutableSetOf<String>()
         val more = box.add(button("Weitere Threads", false) {}, top = 12)
         fun page(cursor: Int) {
-            more.text = "Lade Threads …"
+            more.setText(R.string.loading_threads)
             more.isEnabled = false
             async({ api.threads(project = projectId, cursor = cursor) }) { result ->
                 if (!p.isShowing) return@async
@@ -172,14 +188,14 @@ internal class Jobs(private val host: MainActivity) {
                     }
                     val next = data.next
                     if (next != null && next > cursor) {
-                        more.text = "Weitere Threads"
+                        more.setText(R.string.more_threads)
                         more.setOnClickListener { page(next) }
                     } else {
                         more.visibility = View.GONE
                         if (seen.isEmpty()) rows.add(label("Noch keine Threads in diesem Projekt.", 16, soft))
                     }
                 }, {
-                    more.text = "Erneut versuchen"
+                    more.setText(R.string.retry)
                     more.setOnClickListener { page(cursor) }
                     toast(it.display())
                 })
@@ -231,23 +247,55 @@ internal class Jobs(private val host: MainActivity) {
         val api = Talk.api ?: return
         val p = open("Auftrag")
         val box = p.column
-        box.add(label(item.title, 20, light, true)).apply { setTextIsSelectable(true) }
+        val heading = box.add(label(item.title, 20, light, true)).apply { setTextIsSelectable(true) }
         val state = box.add(label(item.project, 14, lilac), top = 10)
-        val info = box.add(line(false), top = 16)
-        val actions = box.add(line(false))
-        val log = box.add(line(false))
+        val tabs = line()
+        val answerTab = tabs.add(label("Antwort", 14, light, true), 0, 44, 1f)
+        val historyTab = tabs.add(label("Verlauf", 14, light, true), 0, 44, 1f, start = 6)
+        tabs.visibility = View.GONE
+        p.pin(tabs)
+        val response = box.add(line(false))
+        val info = response.add(line(false), top = 16)
+        val answer = info.add(MessageReader(host, p, api, item.id))
+        val retry = info.add(line(false))
+        val actions = response.add(line(false))
+        val log = response.add(line(false))
+        val history = box.add(ThreadHistory(host, p, api, item.id, ::clock))
+        var previousActivity: List<ActivityLine>? = null
+        fun select(viewHistory: Boolean) {
+            for (tab in listOf(answerTab, historyTab)) {
+                val selected = (tab === historyTab) == viewHistory
+                tab.isSelected = selected
+                tab.gravity = Gravity.CENTER
+                tab.setTextColor(if (selected) ink else lilac)
+                tab.background = press(if (selected) lilac else quiet)
+                tab.isFocusable = true
+            }
+            response.visibility = if (viewHistory) View.GONE else View.VISIBLE
+            if (viewHistory) history.open() else history.visibility = View.GONE
+            p.scrollToMessage(heading)
+        }
+        answerTab.setOnClickListener { select(false) }
+        historyTab.setOnClickListener { select(true) }
+        select(false)
+        state.text = getString(R.string.loading_answer, item.project)
         val link = item.link?.substringAfter("](", "")?.removeSuffix(")")?.takeIf { it.startsWith("t3-thread://") }
         val refresh = object : Runnable {
             override fun run() {
                 if (!p.isShowing) return
-                async({ api.detail(item.id, item.runId.takeIf { byRun }, full = true) }) { result ->
+                async({
+                    val j = api.detail(item.id, item.runId.takeIf { byRun }, full = true)
+                    val content = if (j.waiting) j.question ?: j.text else j.answer.ifBlank { j.text }
+                    val activity = j.activity.filterNot { it.kind == "assistant_message" && it.text == content }
+                    Triple(j, Markdown.read(content), activity.map { it to Markdown.read(it.text) })
+                }) { result ->
                     if (!p.isShowing) return@async
-                    info.removeAllViews()
-                    result.fold({ j ->
+                    retry.removeAllViews()
+                    result.fold({ (j, markdown, activity) ->
+                        heading.text = j.title
                         state.text = listOf(j.project, j.model, j.state, clock(j.updatedAt)).filter { it.isNotBlank() }.joinToString(" · ")
-                        val text = if (j.waiting || j.answer.isBlank()) j.text else j.answer
-                        val answer = info.add(label(text, 16, light))
-                        answer.setTextIsSelectable(true)
+                        tabs.visibility = if (j.history) View.VISIBLE else View.GONE
+                        answer.show(markdown, j.answerId.takeUnless { j.waiting }, j.answerNext.takeUnless { j.waiting })
                         actions.removeAllViews()
                         actions.add(button(if (j.waiting) "Mit Stimme antworten" else "Hier weitersprechen") {
                             Talk.selectThread(j)
@@ -270,23 +318,35 @@ internal class Jobs(private val host: MainActivity) {
                             runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(link))) }
                                 .onFailure { toast("Auf diesem Gerät ist kein Handler für T3-Links installiert.") }
                         })
-                        if (text.isNotBlank()) actions.add(row(R.drawable.copy, "Antwort kopieren") {
-                            getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("T3 Talk", text))
+                        if (markdown.source.isNotBlank()) actions.add(row(R.drawable.copy, "Antwort kopieren") {
+                            getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("T3 Talk", answer.source))
                             toast("Antwort kopiert.")
                         })
-                        log.removeAllViews()
-                        if (j.activity.isNotEmpty()) log.add(label("Aktivität", 14, lilac, true), top = 16)
-                        j.activity.asReversed().forEach { line ->
-                            log.add(row(if (line.kind == "assistant_message") R.drawable.thread else R.drawable.timer,
-                                line.text, j.model + " · " + clock(line.time)))
+                        val displayed = activity.map { it.first }
+                        if (previousActivity != displayed) {
+                            previousActivity = displayed
+                            log.removeAllViews()
+                            if (displayed.isNotEmpty()) log.add(label("Aktivität", 14, lilac, true), top = 18)
+                            activity.asReversed().forEach { (entry, document) ->
+                                val event = log.add(line(), top = 16)
+                                event.gravity = Gravity.TOP
+                                event.add(image(if (entry.kind == "assistant_message") R.drawable.thread else R.drawable.timer,
+                                    lilac), 20, 20, end = 12)
+                                val desc = event.add(line(false), 0, WRAP, 1f)
+                                desc.add(MessageReader(host, p, api, item.id, true)).show(document, entry.id, entry.next)
+                                desc.add(label(listOf(j.model, clock(entry.time)).filter(String::isNotEmpty)
+                                    .joinToString(" · "), 13, soft), top = 5)
+                            }
                         }
                         if (j.live) main.postDelayed(this, 3500)
                     }, {
-                        info.add(row(R.drawable.refresh, "Erneut versuchen", it.display()) { run() })
+                        state.text = item.project
+                        retry.add(row(R.drawable.refresh, "Erneut versuchen", it.display()) { run() })
                     })
                 }
             }
         }
+        p.setOnDismissListener { main.removeCallbacks(refresh) }
         p.show()
         refresh.run()
     }

@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 """Exercise the installed app on a disposable Android emulator with the local synthetic peer."""
+import argparse
 import json
 import math
-import statistics
 import os
 import re
 import shlex
+import statistics
 import subprocess
-import sys
 import time
 import urllib.request
 from pathlib import Path
@@ -16,18 +16,31 @@ PACKAGE = "dev.t3talk.debug"
 ROLE = "android.app.role.ASSISTANT"
 ACTIVITY = PACKAGE + "/dev.t3talk.Launcher"
 BASE = "http://127.0.0.1:19131"
+PAIR_URL = "t3talk://pair?server=http%3A%2F%2F127.0.0.1%3A19131&code=emu_only_1234567890"
+PROJECT = "Android Builds"
+PERMISSIONS = ("RECORD_AUDIO", "POST_NOTIFICATIONS", "BLUETOOTH_CONNECT")
+REQUIRED_STAGES = (
+    "request", "service", "offer", "answer", "ready",
+    "capture", "userEnd", "dispatch", "accepted", "result",
+)
+SUMMARY_ORDER = (
+    "request", "service", "audioFocus", "native", "library", "factory",
+    "offer", "capture", "answer", "dtls", "ready", "upload", "caughtUp",
+    "delegate", "userEnd", "dispatch", "accepted", "result",
+    "endToDispatch", "acceptedToResult", "captureVsAnswer",
+)
 SERIAL = os.environ.get("ANDROID_SERIAL", "")
 OUT = Path("android/app/build/emulator")
 
 
-def adb(*args, binary=False, check=True):
+def adb(*args, binary=False, check=True, timeout=60):
     done = subprocess.run(["adb", "-s", SERIAL, *args], stdout=subprocess.PIPE,
-                          timeout=45, check=check)
+                          timeout=timeout, check=check)
     return done.stdout if binary else done.stdout.decode(errors="replace").strip()
 
 
-def shell(*args, check=True):
-    return adb("shell", shlex.join(args), check=check)
+def shell(*args, check=True, timeout=60):
+    return adb("shell", shlex.join(args), check=check, timeout=timeout)
 
 
 def until(label, predicate, timeout=30):
@@ -46,18 +59,31 @@ def counters():
         return json.load(response)
 
 
-def wait_state(key, count=1, timeout=30):
+def arm_peer(path):
+    with urllib.request.urlopen(BASE + path, data=b"", timeout=4) as response:
+        assert json.load(response)["ok"]
+
+
+def read_timing():
+    trace = shell("dumpsys", "activity", "service", PACKAGE + "/dev.t3talk.CallService", "timing")
+    line = next((s for s in trace.splitlines() if "voiceTimingMs " in s), "")
+    assert line, "Missing voiceTimingMs in CallService dump: " + trace[:300]
+    timing = {k: int(v) for k, v in re.findall(r"(\w+)=(\d+)", line)}
+    for stage in REQUIRED_STAGES:
+        assert stage in timing, "Missing " + stage + " in " + line
+    timing["endToDispatch"] = timing["dispatch"] - timing["userEnd"]
+    timing["acceptedToResult"] = timing["result"] - timing["accepted"]
+    return timing
+
+
+def wait_state(key, count=1, timeout=30, save=True):
     until(key, lambda: counters().get(key, 0) >= count, timeout)
     if key == "answered":
-        trace = shell("dumpsys", "activity", "service", PACKAGE + "/dev.t3talk.CallService", "timing")
-        line = next(s for s in trace.splitlines() if "voiceTimingMs " in s)
-        timing = {k: int(v) for k, v in re.findall(r"(\w+)=(\d+)", line)}
-        for stage in ("request", "service", "offer", "answer", "ready", "capture", "userEnd", "dispatch", "result"):
-            assert stage in timing, "Missing " + stage + " in " + line
-        timing["endToDispatch"] = timing["dispatch"] - timing["userEnd"]
-        timing["acceptedToResult"] = timing["result"] - timing["accepted"]
+        timing = read_timing()
         print("Timing ms", count, json.dumps(timing), flush=True)
-        (OUT / f"timing-{count}.json").write_text(json.dumps(timing, indent=2))
+        if save:
+            (OUT / f"timing-{count}.json").write_text(json.dumps(timing, indent=2))
+        return timing
 
 
 def locate(label):
@@ -78,13 +104,39 @@ def single_task():
     print("PASS one activity in one Android task", flush=True)
 
 
-def tap(label):
-    x, y = until("visible " + label, lambda: locate(label), 40)
+def tap(label, timeout=40):
+    x, y = until("visible " + label, lambda: locate(label), timeout)
     shell("input", "tap", x, y)
 
 
 def shot(name):
     (OUT / (name + ".png")).write_bytes(adb("exec-out", "screencap", "-p", binary=True))
+
+
+def grant_permissions():
+    for permission in PERMISSIONS:
+        shell("pm", "grant", PACKAGE, "android.permission." + permission)
+
+
+def start_launcher():
+    shell("am", "start", "-W", "-n", ACTIVITY, "-a", "android.intent.action.MAIN",
+          "-c", "android.intent.category.LAUNCHER")
+
+
+def pair_phone(expected_paired=1, timeout=40):
+    # A custom scheme resolves through the exposed alias; require the real confirmation button.
+    shell("am", "start", "-W", "-n", ACTIVITY, "-a", "android.intent.action.VIEW", "-d", PAIR_URL)
+    tap("Mit diesem Server verbinden", timeout)
+    wait_state("paired", expected_paired, timeout)
+    until("ready", lambda: locate("Bereit"), timeout)
+
+
+def select_project(name=PROJECT, timeout=40):
+    tap("Einstellungen", timeout)
+    tap("Standardprojekt", timeout)
+    tap(name, timeout)
+    tap("Schließen", timeout)
+    until("chosen project on home screen", lambda: locate(name), timeout)
 
 
 def assistant_key():
@@ -138,23 +190,13 @@ def exercise(apk):
     print(adb("install", "-r", "android/probe/build/outputs/apk/debug/probe-debug.apk"))
     print(adb("install", "-r", "-g", str(apk)))
     shell("pm", "clear", PACKAGE)
-    for permission in ["RECORD_AUDIO", "POST_NOTIFICATIONS", "BLUETOOTH_CONNECT"]:
-        shell("pm", "grant", PACKAGE, "android.permission." + permission)
-    # A custom scheme resolves through the exposed alias; require the real confirmation button.
-    url = "t3talk://pair?server=http%3A%2F%2F127.0.0.1%3A19131&code=emu_only_1234567890"
-    shell("am", "start", "-W", "-n", ACTIVITY, "-a", "android.intent.action.VIEW", "-d", url)
-    tap("Mit diesem Server verbinden")
-    wait_state("paired")
-    until("ready", lambda: locate("Bereit"))
+    grant_permissions()
+    pair_phone()
     shot("ready")
     single_task()
     # Select a different project from the server default through the actual settings UI.
     # Only this project contributes to the peer's mainLaunches / mainResumes counters.
-    tap("Einstellungen")
-    tap("Standardprojekt")
-    tap("Android Builds")
-    tap("Schließen")
-    until("chosen project on home screen", lambda: locate("Android Builds"))
+    select_project()
     tap("Gespräch starten")
     wait_state("started")
     wait_state("receivedAudio", 5)
@@ -223,10 +265,9 @@ def exercise(apk):
     # Exercise Android package replacement with the same signing identity. No grant,
     # role command, reset, forced startup of the assistant or fresh pairing after this.
     assert "Success" in adb("install", "-r", str(apk)), "APK replacement failed"
-    shell("am", "start", "-W", "-n", ACTIVITY, "-a", "android.intent.action.MAIN",
-          "-c", "android.intent.category.LAUNCHER")
+    start_launcher()
     until("pairing survives signed reinstall", lambda: locate("Bereit"), 60)
-    until("default project survives reinstall", lambda: locate("Android Builds"))
+    until("default project survives reinstall", lambda: locate(PROJECT))
     until("main thread restored", lambda: locate("Hauptthread fortsetzen"))
     assert counters()["paired"] == 1, "Reinstall required a second pairing"
     single_task()
@@ -244,8 +285,7 @@ def exercise(apk):
     assert counters()["dispatches"] == 5 and counters()["started"] == 5, "Duplicate after update"
     assert counters()["mainLaunches"] == 1 and counters()["mainResumes"] == 4, "Expected one persistent project thread"
     until("ready for voice hangup", lambda: locate("Gespräch starten"))
-    with urllib.request.urlopen(BASE + "/next-farewell", data=b"", timeout=4) as response:
-        assert json.load(response)["ok"]
+    arm_peer("/next-farewell")
     tap("Gespräch starten")
     wait_state("started", 6)
     shell("dumpsys", "activity", "service", PACKAGE + "/dev.t3talk.CallService", "nextOpeningAudio")
@@ -256,8 +296,7 @@ def exercise(apk):
     assert counters()["dispatches"] == 5, "A goodbye was forwarded to T3"
     single_task()
     until("ready for delayed join", lambda: locate("Gespräch starten"))
-    with urllib.request.urlopen(BASE + "/next-delay", data=b"", timeout=4) as response:
-        assert json.load(response)["ok"]
+    arm_peer("/next-delay")
     tap("Gespräch starten")
     wait_state("started", 7)
     wait_state("answered", 6)
@@ -271,14 +310,202 @@ def exercise(apk):
     print("Both early tones arrived once in order, then live audio caught up", flush=True)
     tap("Auflegen")
     wait_state("closed", 7)
+    tap("1 fertig")
+    tap("Android-Build prüfen")
+    until("native Markdown heading", lambda: locate("Buildbericht"))
+    until("Markdown table body", lambda: locate("Bestanden"))
+    shot("markdown")
+    tap("Verlauf")
+    until("rendered history text", lambda: locate("Testprotokoll"))
+    until("copyable code block", lambda: locate("Code kopieren"))
+    shot("thread-history")
+    tap("Schließen")
     if gain_failure:
         raise gain_failure
     print("Android assistant, overlay and native WebRTC passed:", counters())
 
 
-if __name__ == "__main__":
+def package_version():
+    dump = shell("dumpsys", "package", PACKAGE)
+    name = re.search(r"versionName=([^\s]+)", dump)
+    code = re.search(r"versionCode=(\d+)", dump)
+    return {
+        "versionName": name[1] if name else "unknown",
+        "versionCode": int(code[1]) if code else 0,
+    }
+
+
+def install_and_prepare(target_apk, label, timeout=90):
+    adb("reverse", "tcp:19131", "tcp:19131")
+    out = adb("install", "-r", "-d", str(target_apk), timeout=timeout)
+    assert "Success" in out, f"APK replacement (-r -d) failed for {label}: {out}"
+    info = package_version()
+    print(f"Installed {label}: {info['versionName']} (versionCode={info['versionCode']})", flush=True)
+    start_launcher()
+    end = time.monotonic() + timeout
+    relaunched = False
+    while time.monotonic() < end:
+        if locate("Bereit"):
+            break
+        if locate("Handy koppeln"):
+            grant_permissions()
+            pair_phone(counters()["paired"] + 1, timeout=60)
+            break
+        if pos := locate("Erneut versuchen"):
+            shell("input", "tap", *pos)
+            continue
+        if not relaunched and end - time.monotonic() < timeout - 15:
+            relaunched = True
+            start_launcher()
+    else:
+        raise RuntimeError(f"Timed out waiting for {label} ready state after install")
+    if not locate(PROJECT):
+        select_project(PROJECT, timeout=60)
+    until(f"{label} ready to start call", lambda: locate("Gespräch starten"), 60)
+    return info
+
+
+def run_call_cycle(label, delayed, timeout=60):
+    x, y = until(f"{label} idle", lambda: locate("Gespräch starten"), timeout)
+    state = counters()
+    if delayed:
+        arm_peer("/next-delay")
+    shell("input", "tap", x, y)
+    wait_state("started", state["started"] + 1, timeout)
+    raw = wait_state("answered", state["answered"] + 1, timeout, save=False)
+    assert counters()["dispatches"] == state["dispatches"] + 1, f"Unexpected dispatch count in {label}"
+    tap("Auflegen", timeout)
+    wait_state("closed", state["closed"] + 1, timeout)
+    until(f"{label} stopped", lambda: locate("Gespräch starten"), timeout)
+    time.sleep(0.35)
+    sample = dict(raw)
+    sample["captureVsAnswer"] = sample["capture"] - sample["answer"]
+    return sample
+
+
+def summarize_timings(samples):
+    if not samples:
+        return {}
+    common = set(samples[0]).intersection(*(s.keys() for s in samples[1:]))
+    ordered = [k for k in SUMMARY_ORDER if k in common] + sorted(k for k in common if k not in SUMMARY_ORDER)
+    out = {}
+    for key in ordered:
+        vals = [s[key] for s in samples if isinstance(s.get(key), (int, float))]
+        if len(vals) != len(samples):
+            continue
+        out[key] = {
+            "n": len(vals),
+            "median": round(statistics.median(vals), 1),
+            "mean": round(statistics.fmean(vals), 1),
+            "stdev": round(statistics.stdev(vals), 1) if len(vals) > 1 else 0.0,
+            "min": min(vals),
+            "max": max(vals),
+        }
+    return out
+
+
+def write_comparison_evidence(meta, warmups, samples, runs, schedule):
+    reports = {}
+    for variant in ("before", "after"):
+        reports[variant] = {
+            "variant": variant,
+            **meta.get(variant, {}),
+            "delayMs": 1250,
+            "warmupCycles": len(warmups[variant]),
+            "measuredCycles": len(samples[variant]),
+            "summary": summarize_timings(samples[variant]),
+            "warmups": warmups[variant],
+            "samples": samples[variant],
+        }
+        (OUT / f"timing-{variant}.json").write_text(json.dumps(reports[variant], indent=2))
+    delta = {}
+    for stage, b_stat in reports["before"]["summary"].items():
+        a_stat = reports["after"]["summary"].get(stage)
+        if a_stat is not None:
+            delta[stage] = {
+                "beforeMedian": b_stat["median"],
+                "afterMedian": a_stat["median"],
+                "medianDeltaMs": round(a_stat["median"] - b_stat["median"], 1),
+                "beforeMean": b_stat["mean"],
+                "afterMean": a_stat["mean"],
+                "meanDeltaMs": round(a_stat["mean"] - b_stat["mean"], 1),
+            }
+    combined = {
+        "delayMs": 1250,
+        "warmupCyclesPerBlock": 1,
+        "schedule": schedule,
+        "before": reports["before"],
+        "after": reports["after"],
+        "delta": delta,
+        "runs": runs,
+    }
+    (OUT / "timing-comparison.json").write_text(json.dumps(combined, indent=2))
+    return combined
+
+
+def compare_apks(before_apk, after_apk, blocks_per_apk=2, cycles_per_block=3):
+    assert blocks_per_apk * cycles_per_block >= 5, "Require at least 5 measured cycles per APK"
+    for candidate in (before_apk, after_apk):
+        if not candidate.is_file() or candidate.stat().st_size == 0:
+            raise RuntimeError(f"Comparison APK missing or empty: {candidate}")
+    until("idle before A/B comparison", lambda: locate("Gespräch starten"), 60)
+    time.sleep(0.35)
+    meta = {"before": {}, "after": {}}
+    if before_sha := os.environ.get("COMPARISON_SHA", "").strip():
+        meta["before"]["commit"] = before_sha
+    if after_sha := os.environ.get("CURRENT_SHA", "").strip():
+        meta["after"]["commit"] = after_sha
+    warmups = {"before": [], "after": []}
+    samples = {"before": [], "after": []}
+    runs = []
+    plan = []
+    for _ in range(blocks_per_apk):
+        plan.append(("before", before_apk, cycles_per_block))
+        plan.append(("after", after_apk, cycles_per_block))
+    schedule = [
+        {"slot": idx + 1, "variant": variant, "measuredCycles": count}
+        for idx, (variant, _, count) in enumerate(plan)
+    ]
+    report = None
     try:
-        exercise(Path(sys.argv[1]))
+        for slot, (variant, target_apk, count) in enumerate(plan, start=1):
+            info = install_and_prepare(target_apk, f"{variant}-b{slot}")
+            meta[variant].update(info)
+            warm = run_call_cycle(f"{variant}-b{slot}-warmup", delayed=False)
+            warmups[variant].append(warm)
+            for cycle in range(1, count + 1):
+                measured = run_call_cycle(f"{variant}-b{slot}-c{cycle}", delayed=True)
+                samples[variant].append(measured)
+                runs.append({
+                    "slot": slot,
+                    "variant": variant,
+                    "cycleInBlock": cycle,
+                    "sampleIndex": len(samples[variant]),
+                    "timing": measured,
+                })
+    finally:
+        if samples["before"] or samples["after"]:
+            report = write_comparison_evidence(meta, warmups, samples, runs, schedule)
+    assert len(samples["before"]) >= 5 and len(samples["after"]) >= 5, "Incomplete A/B sample count"
+    key_stages = ("offer", "capture", "answer", "ready", "endToDispatch", "acceptedToResult", "result")
+    highlights = {k: report["delta"][k] for k in key_stages if report and k in report["delta"]}
+    print("A/B timing comparison (ms):", json.dumps(highlights), flush=True)
+
+
+def parse_args(argv=None):
+    parser = argparse.ArgumentParser(description="Exercise T3 Talk on a disposable Android emulator.")
+    parser.add_argument("apk", type=Path, help="Primary debug APK built with -PtalkUiProbe")
+    parser.add_argument("comparison", nargs="?", type=Path,
+                        help="Optional baseline debug APK built with -PtalkUiProbe for A/B timing comparison")
+    return parser.parse_args(argv)
+
+
+if __name__ == "__main__":
+    args = parse_args()
+    try:
+        exercise(args.apk)
+        if args.comparison is not None:
+            compare_apks(args.comparison, args.apk)
     except Exception:
         if OUT.exists():
             shot("failure")

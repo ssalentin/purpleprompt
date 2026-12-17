@@ -160,7 +160,7 @@ class EmulatorPeer:
                 self.counters["mainResumes"] += 1
         run_id, ts = self._id("run-emu"), now_iso()
         self.threads[tid] = {
-            "id": tid, "title": data["message"].strip()[:78], "status": "running", "projectId": proj,
+            "id": tid, "title": "Android-Build prüfen", "status": "running", "projectId": proj,
             "project": PROJECT_TITLE, "model": str(data.get("model") or MODEL_LABEL), "runId": run_id,
             "updatedAt": ts, "text": "Build wird geprüft …", "answer": "", "polls": 0,
             "finishedAt": time.monotonic() + 1.0,
@@ -184,7 +184,22 @@ class EmulatorPeer:
                 ts = now_iso()
                 t.update(status="completed", text=ANSWER_TEXT, answer=ANSWER_TEXT, updatedAt=ts)
                 t["activity"].append({"text": ANSWER_TEXT, "time": ts, "kind": "assistant_message"})
-        return jresp(self._thread_json(t))
+        result = self._thread_json(t)
+        if req.query.get("full") == "1":
+            result.update(history=True, answer=(
+                "## Buildbericht\n\n**Alle Tests** sind grün.\n\n"
+                "| Prüfung | Ergebnis |\n| :--- | ---: |\n| WebRTC | Bestanden |\n\n"
+                "- [x] Signatur prüfen\n- [ ] Freigabe vorbereiten"
+            ))
+        return jresp(result)
+
+    async def messages(self, req: web.Request) -> web.Response:
+        if req.query.get("id") not in self.threads:
+            return jresp({"error": "t3_not_found"}, 404)
+        return jresp({"messages": [
+            {"id": "m1", "user": True, "text": USER_ORDER, "time": now_iso()},
+            {"id": "m2", "user": False, "text": "**Testprotokoll**\n\n```shell\n./gradlew test\n```", "time": now_iso()}
+        ], "earlier": None})
 
     async def interrupt(self, req: web.Request) -> web.Response:
         data = await jbody(req)
@@ -366,7 +381,7 @@ class EmulatorPeer:
             web.post("/v1/pair", self.pair), web.delete("/v1/device", revoke),
             web.get("/v1/bootstrap", self.bootstrap), web.post("/v1/session", self.session),
             web.get("/v1/threads", self.threads_list), web.post("/v1/dispatch", self.dispatch),
-            web.get("/v1/thread", self.thread_detail), web.post("/v1/interrupt", self.interrupt),
+            web.get("/v1/thread", self.thread_detail), web.get("/v1/messages", self.messages), web.post("/v1/interrupt", self.interrupt),
         ])
         app.on_shutdown.append(self.shutdown)
         return app

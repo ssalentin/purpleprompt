@@ -4,6 +4,14 @@
     <string name="retry">Erneut versuchen</string>
     <string name="saving">Wird gespeichert …</string>
     <string name="paste_complete_link">Bitte den vollständigen Link vom T3 Talk Server einfügen.</string>
+    <string name="loading_answer">%1$s · Lade Antwort …</string>
+    <string name="continue_reading">Weiterlesen</string>
+    <string name="loading_message">Lade Nachricht …</string>
+    <string name="loading_history">Lade Verlauf …</string>
+    <string name="earlier">Ältere Nachrichten</string>
+    <string name="reload_history">Verlauf erneut laden</string>
+    <string name="loading_threads">Lade Threads …</string>
+    <string name="more_threads">Weitere Threads</string>
     <color name="ink">#100E18</color>
     <style name="Theme.Talk" parent="android:style/Theme.Material.NoActionBar">
         <item name="android:windowBackground">@color/ink</item>

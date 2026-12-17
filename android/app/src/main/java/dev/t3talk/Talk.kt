@@ -1,10 +1,11 @@
 package dev.t3talk
 
 import android.content.Context
+import dev.t3talk.security.BootstrapCache
 import dev.t3talk.security.DeviceStore
 import dev.t3talk.security.PairingData
 
-/** App-process state. Only preferences and an encrypted device credential survive process death. */
+/** Only preferences, the encrypted device credential and encrypted project metadata survive process death. */
 internal object Talk {
     private lateinit var store: DeviceStore
     private lateinit var prefs: android.content.SharedPreferences
@@ -166,10 +167,17 @@ internal object Talk {
         compact = prefs.getBoolean("compact", true)
         floating = prefs.getBoolean("floating", true)
         val token = ++epoch
-        async({ store.load() }) { result ->
+        async({
+            store.load()?.let { credentials ->
+                val client = Gateway(credentials, BootstrapCache(prefs, credentials))
+                client to client.cachedCatalog()
+            }
+        }) { result ->
             if (token != epoch) return@async
             loading = false
-            api = result.getOrNull()?.let { Gateway(it) }
+            val restored = result.getOrNull()
+            api = restored?.first
+            restored?.second?.let(::useCatalog)
             if (paired) refresh() else notifyUi()
         }
     }
@@ -188,7 +196,7 @@ internal object Talk {
         notifyUi()
         async({
             val credentials = Gateway.pair(data)
-            val client = Gateway(credentials)
+            val client = Gateway(credentials, BootstrapCache(prefs, credentials))
             try {
                 store.save(credentials.baseUrl, credentials.token)
             } catch (e: Exception) {
@@ -250,32 +258,39 @@ internal object Talk {
         refreshing = false
     }
 
-    fun refresh() {
+    private fun useCatalog(c: Catalog) {
+        catalog = c
+        // Keep the user's pre-0.3 pinned choice on upgrade. Subsequent project switches
+        // affect the current conversation only. A removed project falls back to T3.
+        val saved = prefs.getString("defaultProject", null) ?: prefs.getString("project", null)
+        preferredProject = saved?.takeIf { id -> c.projects.any { it.id == id } }
+        autoRoute = prefs.getBoolean("autoRoute", saved == "auto") && !c.isFree(configuredProject)
+        if (call == null && !starting && projectId != "auto" && c.projects.none { it.id == projectId })
+            projectId = startProject
+        agent = c.models.firstOrNull {
+            it.model == prefs.getString("model", null) && it.provider == prefs.getString("provider", null)
+        }?.let { model ->
+            model.copy(effort = prefs.getString("effort", null)?.takeIf { it in model.levels })
+        }
+        voice = prefs.getString("voice", null)?.takeIf { it in c.voices } ?: c.voices.first()
+        speech = Speech.read(prefs.getString("speech", null), c.liveModels)
+        autoSettle = prefs.getString("autoSettle", null)?.takeIf { it in settleModes } ?: "lookups"
+        forwardAll = c.mode == "chatgpt" && prefs.getBoolean("forwardAll", false)
+    }
+
+    fun refresh(fresh: Boolean = false) {
         val client = api ?: return
         val token = epoch
-        loading = true
+        loading = catalog == null || projectId.isEmpty()
         error = null
         notifyUi()
-        async({ client.catalog() }) { result ->
+        async({ if (fresh) client.freshCatalog() else client.catalog() }) { result ->
             if (token != epoch) return@async
             loading = false
             result.fold({ c ->
-                catalog = c
-                // Keep the user's pre-0.3 pinned choice on upgrade. Subsequent project switches
-                // affect the current conversation only. A removed project falls back to T3.
-                val saved = prefs.getString("defaultProject", null) ?: prefs.getString("project", null)
-                preferredProject = saved?.takeIf { id -> c.projects.any { it.id == id } }
-                autoRoute = prefs.getBoolean("autoRoute", saved == "auto") && !c.isFree(configuredProject)
-                if (projectId != "auto" && c.projects.none { it.id == projectId }) projectId = startProject
-                agent = c.models.firstOrNull {
-                    it.model == prefs.getString("model", null) && it.provider == prefs.getString("provider", null)
-                }?.let { model ->
-                    model.copy(effort = prefs.getString("effort", null)?.takeIf { it in model.levels })
-                }
-                voice = prefs.getString("voice", null)?.takeIf { it in c.voices } ?: c.voices.first()
-                speech = Speech.read(prefs.getString("speech", null), c.liveModels)
-                autoSettle = prefs.getString("autoSettle", null)?.takeIf { it in settleModes } ?: "lookups"
-                forwardAll = c.mode == "chatgpt" && prefs.getBoolean("forwardAll", false)
+                // A late response cannot move an in-flight call or replace a main just created.
+                if (call == null && !starting) useCatalog(c)
+                else if (catalog?.mode != c.mode) error = "Der Sprachzugang wurde geändert. Bitte nach dem Gespräch aktualisieren."
                 refreshJobs()
             }, {
                 if (it is Problem && it.code == "unpaired") {
@@ -299,6 +314,7 @@ internal object Talk {
             refreshing = false
             result.onSuccess {
                 jobs = it.jobs
+                call?.jobs?.refreshTitles(it.jobs)
                 if (call == null) previous?.let { conversation ->
                     conversation.refresh(it.jobs)
                     // The first page may no longer include a completed job, or the thread

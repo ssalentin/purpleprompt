@@ -559,7 +559,7 @@ class MainActivity : Activity() {
         }
         box.add(row(R.drawable.link, if (Talk.paired) "Server" else "Server verbinden", Talk.api?.address) { connect() })
         if (Talk.paired) {
-            box.add(row(R.drawable.refresh, "Verbindung aktualisieren") { p.dismiss(); Talk.refresh() })
+            box.add(row(R.drawable.refresh, "Verbindung aktualisieren") { p.dismiss(); Talk.refresh(fresh = true) })
             if (Talk.call == null) box.add(row(R.drawable.close, "Kopplung aufheben", color = pink) {
                 val q = open("Kopplung aufheben?")
                 q.column.add(label("Der Server widerruft den Zugang dieses Handys. Zum erneuten Verbinden brauchst du einen neuen Kopplungslink.", 15, soft))
