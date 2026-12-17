@@ -40,8 +40,10 @@ internal class DemoApi(val subscription: Boolean = true) : TalkApi {
         SpokenVoice("sonna", "Sonna", "Deutsch", null), SpokenVoice("miko", "Miko", "Deutsch", null),
     ))
     override fun createSession(sdp: String, voice: String, direct: Boolean, speech: Speech) = Answer("sample-answer", subscription)
+    var listPage: ((String?, Int, Boolean?) -> JobPage)? = null
     override fun threads(query: String, project: String?, cursor: Int, settled: Boolean?) =
-        JobPage(jobs.filter { it.title.contains(query, ignoreCase = true) && (settled == null || it.settled == settled) }, null, 2)
+        listPage?.invoke(project, cursor, settled) ?: JobPage(jobs.filter { it.title.contains(query, ignoreCase = true) &&
+            (settled == null || it.settled == settled) && (project == null || project == it.projectId) }, null, 2)
     override fun detail(thread: String, run: String?, full: Boolean) = result ?: jobs.first { it.id == thread }
     override fun dispatch(session: String, key: String, target: Selection, message: String, context: String, direct: Boolean): Dispatch {
         conversations += session

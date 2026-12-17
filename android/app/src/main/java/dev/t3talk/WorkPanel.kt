@@ -83,8 +83,8 @@ internal class WorkPanel(context: Context, private val open: () -> Unit) : Linea
 
     fun render(call: LiveCall?, session: ConversationJobs?, error: String?) {
         val work = WorkStatus.current(session?.entries.orEmpty(), call?.sending == true, Talk.catalog)
-        val head = session?.summary?.takeUnless { call?.sending == true && session.size == 0 }
-            ?: if (call?.sending == true) "Neuer Auftrag" else "Aufträge und Verlauf"
+        val head = session?.let { context.summaryOf(it) }?.takeUnless { call?.sending == true && session.size == 0 }
+            ?: context.callLabel(if (call?.sending == true) "Neuer Auftrag" else "Aufträge und Verlauf")
         if (head != summary.text) summary.text = head
         val note = error ?: if (work == null) call?.hint?.takeIf { it.isNotBlank() && it != head } else null
         idle.visibility = if (note == null) GONE else VISIBLE
@@ -98,8 +98,8 @@ internal class WorkPanel(context: Context, private val open: () -> Unit) : Linea
         words.visibility = if (work == null) GONE else VISIBLE
         summary.setTextColor(if (work == null) light else color)
         if (work == null) return
-        title.text = work.title
-        action.text = work.action
+        title.text = if (call?.sending == true) context.callLabel(work.title) else work.title
+        action.text = context.callLabel(work.action)
         action.setTextColor(color)
         actor.text = work.actor.takeIf(String::isNotBlank)?.let { "·  $it" }.orEmpty()
         if (isShown && old != null && ValueAnimator.areAnimatorsEnabled()) {

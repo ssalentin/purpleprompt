@@ -307,8 +307,8 @@ class MainActivity : Activity() {
         c.projects.sortedWith(compareBy<Project> { it.id != Talk.fallbackProject }.thenBy { !it.free }.thenBy { it.title }).forEach { project ->
             val linked = c.mainThreads?.contains(project.id) == true
             val note = when {
-                project.free -> "Freies Gespräch mit GPT-Live"
-                linked -> "Hauptthread fortsetzen"
+                project.free -> ui("Freies Gespräch mit GPT-Live", "Talk freely with GPT-Live")
+                linked -> ui("Hauptthread fortsetzen", "Continue main thread")
                 project.id == Talk.startProject -> "Standard"
                 else -> null
             }
@@ -583,6 +583,7 @@ class MainActivity : Activity() {
         private val right: ImageView
         private val shrink = circle(R.drawable.minimize, "Kompakt anzeigen", 23, 48, lilac, Color.TRANSPARENT, ::minimize)
         private val projectButton = line()
+        private val threadsButton = line()
         private val listButton = WorkPanel(this@MainActivity) { feed.listJobs() }
         private val buttons = line()
         private val beginSetup = button("Handy koppeln") {
@@ -616,6 +617,20 @@ class MainActivity : Activity() {
             val top = root.add(line(), WIDE, 48)
             top.add(image(R.drawable.wave, 0xffd3afff.toInt()), 27, 27, end = 9)
             top.add(label("T3 Talk", 23, light, true).apply { letterSpacing = -.025f }, 0, WRAP, 1f)
+            val full = ui("Offene Threads", "Open threads")
+            val room = (min(520, resources.configuration.screenWidthDp) - 2 * gutter - 96) /
+                resources.configuration.fontScale.coerceAtLeast(1f)
+            threadsButton.apply {
+                contentDescription = full
+                isFocusable = true
+                background = press(0x10d3afff, 24, 0x21d3afff)
+                pad(if (room < 210) 7 else 12, 6)
+                gravity = Gravity.CENTER
+                if (room >= 222) add(image(R.drawable.thread, lilac), 16, 16, end = 7)
+                add(label(if (room >= 258) full else "Threads", 14, lilac, true).single(), WRAP)
+                setOnClickListener { OpenThreads(this@MainActivity, feed).show() }
+            }
+            top.add(threadsButton, WRAP, 42, end = 3)
             top.add(shrink, 48, 48)
             top.add(circle(R.drawable.gear, "Einstellungen", 24, 48, light, Color.TRANSPARENT, ::settings), 48, 48)
 
@@ -686,11 +701,12 @@ class MainActivity : Activity() {
                 Talk.paired -> "Verbindung prüfen"
                 else -> "Willkommen"
             }
-            if (status.text != title) status.text = title
+            val state = callLabel(title)
+            if (status.text != state) status.text = state
             val subtitle = when {
-                call != null && call.began != 0L -> (when {
+                call != null && call.began != 0L -> callLabel(when {
                     Talk.sideNext -> "Separater Auftrag"
-                    Talk.target != null -> "Ausgewählter Thread"
+                    Talk.target != null -> Talk.target?.project ?: "Ausgewählter Thread"
                     Talk.free -> "Freies Gespräch"
                     Talk.hasMainSupport && Talk.projectId != "auto" -> "Hauptthread"
                     Talk.hasMainSupport -> "Automatisch"
@@ -698,15 +714,15 @@ class MainActivity : Activity() {
                     else -> "GPT-Live"
                 }) + "  ·  $duration" +
                     if (call.boosted) "  ·  " + Talk.boost.title else ""
-                call?.buffered == true -> "GPT-Live wird verbunden …"
+                call?.buffered == true -> ui("GPT-Live wird verbunden …", "Connecting to GPT-Live…")
                 call != null -> "GPT-Live  ·  " + catalog?.source
-                connected && Talk.free -> "Freies Gespräch mit GPT-Live"
-                connected && Talk.target != null -> "Hier weitersprechen"
-                connected && Talk.mainId != null -> "Hauptthread fortsetzen"
-                connected -> "Tippe auf das Mikrofon"
+                connected && Talk.free -> ui("Freies Gespräch mit GPT-Live", "Talk freely with GPT-Live")
+                connected && Talk.target != null -> Talk.target?.project.orEmpty() + "  ·  " + ui("Hier weitersprechen", "Continue in this thread")
+                connected && Talk.mainId != null -> ui("Hauptthread fortsetzen", "Continue main thread")
+                connected -> ui("Tippe auf das Mikrofon", "Tap the microphone")
                 Talk.loading || Talk.pairing -> "T3 Talk"
-                Talk.paired -> "Tippe für einen neuen Versuch"
-                else -> "Verbinde dein Handy mit T3 Code"
+                Talk.paired -> ui("Tippe für einen neuen Versuch", "Tap to try again")
+                else -> ui("Verbinde dein Handy mit T3 Code", "Connect your phone to T3 Code")
             }
             if (sub.text != subtitle) sub.text = subtitle
             orbit.mode = when {
@@ -734,6 +750,7 @@ class MainActivity : Activity() {
             }
             val waiting = Talk.loading || Talk.pairing
             projectButton.visibility = if (connected) View.VISIBLE else View.GONE
+            threadsButton.visibility = projectButton.visibility
             listButton.visibility = projectButton.visibility
             buttons.visibility = projectButton.visibility
             beginSetup.visibility = if (connected || waiting) View.GONE else View.VISIBLE

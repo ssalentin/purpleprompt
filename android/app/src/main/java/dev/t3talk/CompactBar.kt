@@ -101,7 +101,8 @@ internal class CompactBar(
     fun render() {
         val call = Talk.call
         val status = call?.status ?: if (Talk.error != null) "Verbindung prüfen" else "Verbinde …"
-        if (state.text != status) state.text = status
+        val voice = context.callLabel(status)
+        if (state.text != voice) state.text = voice
         val elapsed = call?.began?.takeIf { it > 0L }?.let { (SystemClock.elapsedRealtime() - it) / 1000 }
         val clock = if (elapsed == null) "T3 Talk" else String.format(Locale.ROOT, "T3 Talk  ·  %02d:%02d", elapsed / 60, elapsed % 60)
         if (subtitle.text != clock) subtitle.text = clock
@@ -110,14 +111,14 @@ internal class CompactBar(
         val visible = work?.takeUnless { call?.navigation == true || call?.buffered == true }
         val info = when {
             call == null -> Talk.error ?: project
-            call.navigation -> "Mikrofon und Stimme pausieren"
-            call.buffered -> "GPT-Live wird verbunden …"
-            visible != null -> visible.action
+            call.navigation -> context.ui("Mikrofon und Stimme pausieren", "Mic and voice paused")
+            call.buffered -> context.ui("GPT-Live wird verbunden …", "Connecting to GPT-Live…")
+            visible != null -> context.callLabel(visible.action)
             call.hint.isNotBlank() -> call.hint
             else -> project + "   ·   " + call.route
         }
         if (detail.text != info) detail.text = info
-        val counts = call?.jobs?.summary.orEmpty()
+        val counts = call?.jobs?.let { context.summaryOf(it) }.orEmpty()
         val trailing = when {
             visible == null -> ""
             visible.more > 0 -> "+" + visible.more

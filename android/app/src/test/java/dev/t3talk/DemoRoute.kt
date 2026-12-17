@@ -70,10 +70,10 @@ internal class DemoRoute(context: Context) : View(context) {
             }
         }
         route(roads, 0xff344258.toInt(), 9f)
-        caption("Am Park", 69f, 316f, 12f, 0xff9faabe.toInt())
-        caption("Westviertel", 76f, 443f, 16f, 0xff9faabe.toInt(), true)
-        caption("Stadtgarten", 257f, 231f, 12f, 0xff89baa7.toInt())
-        caption("Seestraße", 235f, 507f, 12f, 0xff9faabe.toInt())
+        caption(context.ui("Am Park", "Park Lane"), 69f, 316f, 12f, 0xff9faabe.toInt())
+        caption(context.ui("Westviertel", "West End"), 76f, 443f, 16f, 0xff9faabe.toInt(), true)
+        caption(context.ui("Stadtgarten", "City Park"), 257f, 231f, 12f, 0xff89baa7.toInt())
+        caption(context.ui("Seestraße", "Lake Street"), 235f, 507f, 12f, 0xff9faabe.toInt())
         val path = Path().apply {
             moveTo(189f, 533f)
             lineTo(189f, 337f)
@@ -115,10 +115,10 @@ internal class DemoRoute(context: Context) : View(context) {
             lineTo(62f, 98f)
         }, white, 6f)
         caption("350 m", 114f, 94f, 32f, white, true)
-        caption("Links in die Straße Am Park", 114f, 122f, 17f, 0xffc7e9e3.toInt())
+        caption(context.ui("Links in die Straße Am Park", "Turn left onto Park Lane"), 114f, 122f, 17f, 0xffc7e9e3.toInt())
         block(-1f, 819f, 414f, 100f, 24f, 0xff101823.toInt())
         caption("12 min", 26f, 860f, 24f, 0xff8cdfc1.toInt(), true)
-        caption("5,8 km   ·   17:20", 120f, 859f, 17f, 0xffe6ebf7.toInt())
+        caption(context.ui("5,8 km   ·   17:20", "5.8 km   ·   17:20"), 120f, 859f, 17f, 0xffe6ebf7.toInt())
         caption("DEMO", 339f, 858f, 12f, 0xff91a2bc.toInt(), true)
         restore()
     }

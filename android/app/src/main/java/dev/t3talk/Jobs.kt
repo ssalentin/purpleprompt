@@ -16,13 +16,13 @@ import java.util.Locale
 internal class Jobs(private val host: MainActivity) {
     fun listJobs(): Unit = with(host) {
         val api = Talk.api ?: return
-        val p = open("Aufträge")
+        val p = open(ui("Aufträge", "Tasks"))
         val box = p.column
         val conversation = Talk.conversation
         var here = conversation != null
         val filters = box.add(line())
-        val local = filters.add(label(if (Talk.call == null) "Letztes Gespräch" else "Gespräch", 14, light, true), 0, 46, 1f)
-        val global = filters.add(label("Alle Projekte", 14, light, true), 0, 46, 1f, start = 6)
+        val local = filters.add(label(if (Talk.call == null) ui("Letztes Gespräch", "Last call") else ui("Gespräch", "This call"), 14, light, true), 0, 46, 1f)
+        val global = filters.add(label(ui("Alle Projekte", "All projects"), 14, light, true), 0, 46, 1f, start = 6)
         filters.visibility = if (conversation == null) View.GONE else View.VISIBLE
         fun scope() {
             listOf(local, global).forEach {
@@ -35,9 +35,9 @@ internal class Jobs(private val host: MainActivity) {
             }
         }
         if (Talk.hasMainSupport && Talk.mainId != null) {
-            box.add(row(R.drawable.thread, "Hauptthread", Talk.catalog?.project(Talk.projectId)) { projectHistory() })
+            box.add(row(R.drawable.thread, ui("Hauptthread", "Main thread"), Talk.catalog?.project(Talk.projectId)) { projectHistory() })
         }
-        box.add(button(if (Talk.hasMainSupport) "Separater Sprachauftrag" else "Neuer Sprachauftrag", false) {
+        box.add(button(if (Talk.hasMainSupport) ui("Separater Sprachauftrag", "Start a side task") else ui("Neuer Sprachauftrag", "New voice task"), false) {
             if (Talk.hasMainSupport) Talk.newSideJob() else Talk.selectThread(null)
             p.dismiss()
             if (Talk.call == null) nextCall() else toast("Der nächste Auftrag bekommt einen eigenen Thread.")
@@ -47,7 +47,7 @@ internal class Jobs(private val host: MainActivity) {
         var change = 0
         var revision = -1
         var showSettled = false
-        val filter = box.add(button("Abgelegte anzeigen", false) {}, top = 8)
+        val filter = box.add(button(ui("Abgelegte anzeigen", "Show settled tasks"), false) {}, top = 8)
         val results = box.add(line(false))
         fun load(cursor: Int = 0) {
             val current = ++change
@@ -60,19 +60,19 @@ internal class Jobs(private val host: MainActivity) {
                 results.removeAllViews()
                 val items = conversation.entries
                 if (items.isEmpty()) {
-                    results.add(label("Hier erscheinen die Aufträge aus diesem Gespräch. Andere T3-Threads findest du unter „Alle Projekte“.", 15, soft), top = 18)
+                    results.add(label(ui("Hier erscheinen die Aufträge aus diesem Gespräch. Andere T3-Threads findest du unter „Alle Projekte“.", "Tasks from this call will appear here. See All projects for other T3 threads."), 15, soft), top = 18)
                 } else {
-                    results.add(label(conversation.summary, 15, lilac, true), top = 16)
-                    section(results, "In Arbeit", items.filter { it.phase == JobPhase.RUNNING }, true)
-                    section(results, "Wartet", items.filter { it.phase == JobPhase.WAITING }, true)
-                    section(results, "Abgeschlossen", items.filter { it.phase == JobPhase.FINISHED }, true)
-                    section(results, "Weitere", items.filterNot { it.live || it.phase == JobPhase.FINISHED }, true)
+                    results.add(label(summaryOf(conversation), 15, lilac, true), top = 16)
+                    section(results, ui("In Arbeit", "Running"), items.filter { it.phase == JobPhase.RUNNING }, true)
+                    section(results, ui("Wartet", "Waiting"), items.filter { it.phase == JobPhase.WAITING }, true)
+                    section(results, ui("Abgeschlossen", "Completed"), items.filter { it.phase == JobPhase.FINISHED }, true)
+                    section(results, ui("Weitere", "More"), items.filterNot { it.live || it.phase == JobPhase.FINISHED }, true)
                 }
                 return
             }
             fetching = true
             val old = results.childCount
-            if (old == 0) results.add(label("Lade T3 …", 15, soft), top = 16)
+            if (old == 0) results.add(label(ui("Lade T3 …", "Loading T3…"), 15, soft), top = 16)
             async({ api.threads(cursor = cursor, settled = showArchive) }) { res ->
                 if (!p.isShowing || current != change) return@async
                 fetching = false
@@ -86,28 +86,28 @@ internal class Jobs(private val host: MainActivity) {
                     }
                     val items = data.jobs.filter { (it.settled && !it.live) == showArchive }
                     if (showArchive) {
-                        section(results, "Abgelegt", items)
+                        section(results, ui("Abgelegt", "Settled"), items)
                     } else {
                         val roots = items.filter { it.parent == null }
-                        section(results, "In Arbeit", roots.filter { it.phase == JobPhase.RUNNING })
-                        section(results, "Wartet", roots.filter { it.phase == JobPhase.WAITING })
-                        section(results, "Unteragenten", items.filter { it.parent != null })
-                        section(results, "Zuletzt", roots.filterNot { it.live })
+                        section(results, ui("In Arbeit", "Running"), roots.filter { it.phase == JobPhase.RUNNING })
+                        section(results, ui("Wartet", "Waiting"), roots.filter { it.phase == JobPhase.WAITING })
+                        section(results, ui("Unteragenten", "Subagents"), items.filter { it.parent != null })
+                        section(results, ui("Zuletzt", "Recent"), roots.filterNot { it.live })
                     }
                     if (cursor == 0 && items.isEmpty() && data.next == null)
-                        results.add(label(if (showArchive) "Keine abgelegten Aufträge." else "Keine passenden Aufträge.", 15, soft), top = 22)
+                        results.add(label(if (showArchive) ui("Keine abgelegten Aufträge.", "No settled tasks.") else ui("Keine passenden Aufträge.", "No matching tasks."), 15, soft), top = 22)
                     data.next?.let { next ->
-                        results.add(button("Weitere laden", false) { if (!fetching) load(next) }, top = 12)
+                        results.add(button(ui("Weitere laden", "Load more"), false) { if (!fetching) load(next) }, top = 12)
                     }
                 }, {
                     if (old == 0) results.removeAllViews()
-                    results.add(row(R.drawable.refresh, "Erneut versuchen", it.display()) { load() })
+                    results.add(row(R.drawable.refresh, ui("Erneut versuchen", "Try again"), it.display()) { load() })
                 })
             }
         }
         filter.setOnClickListener {
             showSettled = !showSettled
-            filter.text = if (showSettled) "Aktuelle anzeigen" else "Abgelegte anzeigen"
+            filter.text = if (showSettled) ui("Aktuelle anzeigen", "Show current tasks") else ui("Abgelegte anzeigen", "Show settled tasks")
             results.removeAllViews()
             load()
         }
@@ -230,13 +230,13 @@ internal class Jobs(private val host: MainActivity) {
         items.forEach { j ->
             val work = WorkStatus.of(j, Talk.catalog)
             val info = listOf(if (Talk.catalog?.mainThreads?.get(j.projectId) == j.id) "Hauptthread" else "",
-                j.project, work.actor, if (j.live) "" else j.state, clock(j.updatedAt), if (j.children > 0) "+" + j.children else "")
+                j.project, work.actor, if (j.live) "" else callLabel(j.state), clock(j.updatedAt), if (j.children > 0) "+" + j.children else "")
                 .filter { it.isNotBlank() }.joinToString(" · ")
             val entry = row(work.tone.icon, if (byRun) work.title else j.title, info) { detail(j, byRun) }
             (entry.getChildAt(0) as android.widget.ImageView).setColorFilter(work.tone.color)
             val col = entry.getChildAt(1) as LinearLayout
             if (j.live) {
-                col.add(label(work.action, 15, work.tone.color, true), top = 7)
+                col.add(label(callLabel(work.action), 15, work.tone.color, true), top = 7)
                 work.note?.let { note ->
                     val extra = note.removePrefix(work.action + ".").trim()
                     if (extra.isNotEmpty() && extra != work.action)
@@ -356,7 +356,7 @@ internal class Jobs(private val host: MainActivity) {
         refresh.run()
     }
 
-    private fun clock(iso: String): String = runCatching {
+    internal fun clock(iso: String): String = runCatching {
         val local = Instant.parse(iso).atZone(ZoneId.systemDefault())
         val recent = local.toLocalDate() == java.time.LocalDate.now()
         local.format(DateTimeFormatter.ofPattern(if (recent) "HH:mm" else "dd.MM. HH:mm", Locale.GERMANY))

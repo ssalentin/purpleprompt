@@ -16,10 +16,12 @@ import android.view.accessibility.AccessibilityWindowInfo;
  */
 public final class WindowProbe extends Instrumentation {
     private String label;
+    private String alternate;
 
     @Override public void onCreate(Bundle args) {
         super.onCreate(args);
         label = args.getString("label", "");
+        alternate = args.getString("alternate", label);
         start();
     }
 
@@ -45,10 +47,13 @@ public final class WindowProbe extends Instrumentation {
         finish(Activity.RESULT_CANCELED, result);
     }
 
+    private boolean matches(CharSequence value) {
+        return value != null && (label.contentEquals(value) || alternate.contentEquals(value));
+    }
+
     private Rect find(AccessibilityNodeInfo node) {
         if (node == null || !"dev.t3talk.debug".contentEquals(String.valueOf(node.getPackageName()))) return null;
-        if (node.isVisibleToUser() && (label.equals(String.valueOf(node.getText()))
-                || label.equals(String.valueOf(node.getContentDescription())))) {
+        if (node.isVisibleToUser() && (matches(node.getText()) || matches(node.getContentDescription()))) {
             Rect bounds = new Rect();
             node.getBoundsInScreen(bounds);
             if (!bounds.isEmpty()) return bounds;
