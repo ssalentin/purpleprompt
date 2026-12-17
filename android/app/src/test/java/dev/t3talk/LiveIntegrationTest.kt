@@ -25,6 +25,9 @@ class LiveIntegrationTest {
         assumeTrue(System.getenv("TALK_LIVE_TEST") == "1")
         val metadata = System.getenv("TALK_TEST_METADATA") == "1"
         val expected = env("TALK_EXPECT")
+        // A one-syllable answer can be shorter than 400 ms. Require both the matching
+        // spoken transcript and significant non-silent 20 ms frames after the result.
+        val audibleFrames = (expected.length * 2).coerceIn(6, 20)
         val url = env("TALK_URL")
         require(url.startsWith("https://") || url.startsWith("http://127.0.0.1:"))
         val gateway = Gateway(DeviceCredentials(url, File(env("TALK_TOKEN_FILE")).readText().trim()))
@@ -33,7 +36,6 @@ class LiveIntegrationTest {
             override fun dispatch(session: String, key: String, target: Selection, message: String, context: String, direct: Boolean): Dispatch {
                 if (metadata) {
                     // This test must never dispatch a misheard instruction to an agent.
-                    println("Status test, synthetic question " + message.take(100))
                     check(Regex("(?i)wie viele (?:threads|threats|triads|treads|threds|treds) laufen " +
                         "(?:jetzt )?gerade in (?:t ?3|tee drei|t drei)(?:[ -]?code)?[?.! ]*").matches(message.trim()))
                 }
@@ -65,7 +67,7 @@ class LiveIntegrationTest {
             native.inputStream.bufferedReader().useLines { stream -> stream.forEach { events.put(JSONObject(it)) } }
         }
         var deliveries = 0
-        var sentAt = 0
+        var sentAt = -1
         var audible = 0
         var spoken = ""
         var mic = false
@@ -83,8 +85,15 @@ class LiveIntegrationTest {
             override fun answer(sdp: String) = post("answer", sdp)
             override fun send(text: String) {
                 val frame = JSONObject(text)
-                if (frame.optString("type") == "delegation.context.append" && frame.optString("channel") == "speakable" || frame.optString("type") == "session.commentary.append") {
+                val kind = frame.optString("type")
+                val speakable = kind == "session.commentary.append" ||
+                    kind in setOf("session.context.append", "delegation.context.append") && frame.optString("channel") == "speakable"
+                // A direct turn can produce a session-level answer without a delegation id.
+                // Exclude the proactive greeting, which always precedes the first receipt.
+                if (speakable && receipts.isNotEmpty()) {
                     deliveries++
+                    println("Voice test, result path " + kind + ", expected in result " +
+                        text.contains(expected, ignoreCase = true))
                     if (text.contains(expected, ignoreCase = true)) {
                         sentAt = audible
                         spoken = ""
@@ -94,12 +103,14 @@ class LiveIntegrationTest {
             }
             override fun shutdown(closeFrame: String?) = post("close", closeFrame ?: "")
         }
-        val call = LiveCall(api, catalog.voices.first(), { peer }, {}, { failure = it; finished = true })
+        val direct = System.getenv("TALK_TEST_DIRECT") == "1"
+        val call = LiveCall(api, catalog.voices.first(), { peer }, {}, { failure = it; finished = true }, directMode = direct)
         val started = System.nanoTime()
         fun elapsed() = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started)
         var last = 0L
         var complete = false
         var progress = -1
+        var completedAt = 0L
         try {
             call.start()
             while (elapsed() < (if (metadata) 40000 else 150000) && !finished) {
@@ -135,16 +146,21 @@ class LiveIntegrationTest {
                     println("Voice test, " + elapsed() + " ms, active work " + progress)
                 }
                 if (metadata && deliveries > 0) require(receipts.singleOrNull()?.source == "mcp") { "Expected a direct MCP answer" }
-                if (deliveries > 0 && spoken.contains(expected, ignoreCase = true) && audible - sentAt >= 20) {
+                if (call.busy == 0 && receipts.isNotEmpty() && completedAt == 0L) completedAt = now
+                if (completedAt > 0 && now - completedAt > 23000) break
+                if (sentAt >= 0 && spoken.contains(expected, ignoreCase = true) && audible - sentAt >= audibleFrames) {
                     complete = true
                     break
                 }
             }
+            println("Voice test, expected in speech " + spoken.contains(expected, ignoreCase = true) +
+                ", frames since result " + (if (sentAt >= 0) audible - sentAt else 0))
             assertNull(failure)
             assertTrue("No microphone enable after session.started", mic)
             assertTrue("No expected T3 result in the voice transcript and audio", complete)
             assertEquals("Unexpected number of spoken deliveries", 1, deliveries)
             assertEquals(0, call.busy)
+            assertEquals("One voice request", 1, receipts.size)
         } finally {
             call.close()
             frames.close()

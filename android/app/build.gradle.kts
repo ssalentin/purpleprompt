@@ -49,6 +49,13 @@ dependencies {
 }
 
 tasks.withType<Test>().configureEach {
+    // Integration probes depend on real services. A cached JVM test report cannot certify a new call.
+    val live = providers.environmentVariable("TALK_LIVE_TEST").orNull == "1"
+    val video = providers.environmentVariable("TALK_DEMO").orNull == "1"
+    inputs.property("usesLiveVoice", live)
+    inputs.property("rendersDemo", video)
+    outputs.upToDateWhen { !live && !video }
+    outputs.doNotCacheIf("Explicit integration or media capture") { live || video }
     maxHeapSize = "1536m"
     systemProperty("robolectric.dependency.repo.url", "https://repo.maven.apache.org/maven2")
 }

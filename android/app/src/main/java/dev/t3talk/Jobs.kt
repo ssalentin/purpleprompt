@@ -56,10 +56,10 @@ internal class Jobs(private val host: MainActivity) {
                     results.add(label("Hier erscheinen die Aufträge aus diesem Gespräch. Andere T3-Threads findest du unter „Alle Projekte“.", 15, soft), top = 18)
                 } else {
                     results.add(label(conversation.summary, 15, lilac, true), top = 16)
-                    section(results, "In Arbeit", items.filter { it.live && !it.needsAttention && it.status != "queued" }, true)
-                    section(results, "Wartet", items.filter { it.needsAttention || it.status == "queued" }, true)
-                    section(results, "Abgeschlossen", items.filter { it.status == "completed" || it.status == "idle" }, true)
-                    section(results, "Weitere", items.filterNot { it.live || it.waiting || it.status == "completed" || it.status == "idle" }, true)
+                    section(results, "In Arbeit", items.filter { it.phase == JobPhase.RUNNING }, true)
+                    section(results, "Wartet", items.filter { it.phase == JobPhase.WAITING }, true)
+                    section(results, "Abgeschlossen", items.filter { it.phase == JobPhase.FINISHED }, true)
+                    section(results, "Weitere", items.filterNot { it.live || it.phase == JobPhase.FINISHED }, true)
                 }
                 return
             }
@@ -80,8 +80,8 @@ internal class Jobs(private val host: MainActivity) {
                     val roots = data.jobs.filter { it.parent == null }
                     val live = roots.filter { it.live }
                     val rest = roots.filterNot { it.live }
-                    section(results, "In Arbeit", live.filterNot { it.needsAttention || it.status == "queued" })
-                    section(results, "Wartet", live.filter { it.needsAttention || it.status == "queued" })
+                    section(results, "In Arbeit", live.filter { it.phase == JobPhase.RUNNING })
+                    section(results, "Wartet", live.filter { it.phase == JobPhase.WAITING })
                     section(results, "Unteragenten", data.jobs.filter { it.parent != null })
                     if (rest.isNotEmpty()) section(results, "Zuletzt", rest)
                     if (data.jobs.isEmpty()) results.add(label("Keine passenden Aufträge.", 15, soft), top = 22)

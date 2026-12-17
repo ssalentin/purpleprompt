@@ -101,7 +101,11 @@ internal class AssistantWindow(context: Context) : VoiceInteractionSession(conte
             Talk.call != null -> {
                 connected = true
                 // With permission the service can keep the card visible across task switches.
-                if (Talk.floating && context.overlayAllowed() && !Talk.foreground) {
+                if (Talk.foreground) {
+                    // The open Talk activity already owns the controls. Avoid showing a
+                    // second surface over the same call on repeated assistant gestures.
+                    hide()
+                } else if (Talk.floating && context.overlayAllowed()) {
                     Talk.assistantVisible = false
                     if (Talk.floatingVisible) hide() else Talk.assistantVisible = true
                 }

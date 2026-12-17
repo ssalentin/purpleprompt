@@ -58,7 +58,8 @@ function summary(t: ThreadRecord, projects: Project[]) {
     id: t.threadId, title: label(t), status: t.status, runId: t.activeRunId || t.latestRunId || null,
     model: t.model, projectId: t.projectId, project: projects.find(p => p.id === t.projectId)?.title || "T3",
     updatedAt: t.updatedAt, link: t.link, parent: isChild(t) ? t.parentThreadId : null, children: t.pendingBackgroundTasks?.length || 0,
-    ...(t.pendingRequestCount || t.blockedOnThreadWait ? { waiting: true } : {}),
+    ...(t.pendingRequestCount ? { waiting: true } : {}),
+    ...(t.blockedOnThreadWait ? { blocked: true } : {}),
     ...(typeof t.settled === "boolean" ? { settled: t.settled } : {}),
   };
 }
@@ -192,7 +193,8 @@ export class T3 {
       result || speechState(t));
     return {
       ...summary(t, projects), status, runId: selected, model: run?.executedModel || run?.model || t.model,
-      waiting, question: question || null, activity,
+      waiting, blocked: !!t.blockedOnThreadWait && isLive(status) && selected === (t.activeRunId || t.latestRunId),
+      question: question || null, activity,
       text: speakable(text).slice(0, 1800), answer: full ? result : undefined,
     };
   }

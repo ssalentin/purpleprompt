@@ -1,3 +1,4 @@
+import { setupPage } from "../src/setup.js";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import * as fs from "node:fs/promises";
@@ -949,6 +950,16 @@ describe("rate limits, single-flight session lock, and client abort", () => {
 });
 
 describe("APK download handling", () => {
+  it("offers an update rather than pairing again to a linked handset", () => {
+    const linked = setupPage("https://talk.example.org", true, true, true);
+    assert.ok(linked.includes("Update für Android laden"));
+    assert.ok(linked.includes('href="./t3talk.apk"'));
+    assert.doesNotMatch(linked, /Kopplungslink erstellen|<form|#pair=|t3talk:\/\/pair/);
+    const fresh = setupPage("https://talk.example.org", true, true, false);
+    assert.match(fresh, /Kopplungslink erstellen/);
+    assert.doesNotMatch(fresh, /Update für Android laden/);
+  });
+
   it("serves HEAD and GET /t3talk.apk with exact binary content even with browser headers", async () => {
     const dir = await makeTempDir("t3talk-apk-");
     const apkPath = path.join(dir, "sample.apk");

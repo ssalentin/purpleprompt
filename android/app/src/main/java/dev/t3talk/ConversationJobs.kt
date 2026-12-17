@@ -20,7 +20,7 @@ internal class ConversationJobs {
         val old = byRun[key]
         val job = Job(thread, title.take(160), "starting", project, Talk.catalog?.project(project) ?: project,
             target.agent?.display.orEmpty(), result.runId, "", result.text, "", false, emptyList(), null, 0, null)
-        byRun[key] = old?.copy(status = "running", waiting = false) ?: job
+        byRun[key] = old?.copy(status = "running", waiting = false, blocked = false) ?: job
         revision++
         return key
     }
@@ -39,28 +39,33 @@ internal class ConversationJobs {
     }
 
     fun unavailable(key: Key) {
-        byRun[key]?.let { observed(key, it.copy(status = "unknown", waiting = false)) }
+        byRun[key]?.let { observed(key, it.copy(status = "unknown", waiting = false, blocked = false)) }
+    }
+
+    fun missing(rows: List<Job>): List<Key> {
+        val visible = rows.mapTo(mutableSetOf()) { Key(it.id, it.runId) }
+        return byRun.filter { (key, job) -> job.live && key !in visible }.keys.toList()
     }
 
     fun refresh(rows: List<Job>) {
         rows.forEach { j ->
             val key = Key(j.id, j.runId)
             val former = byRun[key] ?: return@forEach
-            if (former.live || former.status == "unknown" || former.waiting) {
+            if (former.live || former.status == "unknown" || former.settled != j.settled) {
                 observed(key, former.copy(title = j.title, status = j.status, updatedAt = j.updatedAt,
-                    waiting = j.waiting, model = j.model, settled = j.settled))
+                    waiting = j.waiting, blocked = j.blocked, model = j.model, settled = j.settled))
             }
         }
     }
 
     val summary: String get() {
-        val items = byRun.values
-        val running = items.count { it.live && !it.needsAttention && it.status != "queued" }
-        val waiting = items.count { it.needsAttention || it.status == "queued" }
-        val done = items.count { it.status == "completed" || it.status == "idle" }
-        val stopped = items.count { it.status in setOf("interrupted", "cancelled", "rolled_back") }
-        val failed = items.count { it.status == "failed" }
-        val unknown = items.size - running - waiting - done - stopped - failed
+        val counts = byRun.values.groupingBy { it.phase }.eachCount()
+        val running = counts[JobPhase.RUNNING] ?: 0
+        val waiting = counts[JobPhase.WAITING] ?: 0
+        val done = counts[JobPhase.FINISHED] ?: 0
+        val stopped = counts[JobPhase.STOPPED] ?: 0
+        val failed = counts[JobPhase.FAILED] ?: 0
+        val unknown = counts[JobPhase.UNKNOWN] ?: 0
         return buildList {
             if (running > 0) add(if (running == 1) "1 läuft" else "$running laufen")
             if (waiting > 0) add(if (waiting == 1) "1 wartet" else "$waiting warten")
@@ -89,5 +94,3 @@ internal class ConversationJobs {
         }
     }
 }
-
-internal val Job.needsAttention get() = waiting || status == "waiting"

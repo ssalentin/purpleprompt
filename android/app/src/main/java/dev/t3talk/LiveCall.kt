@@ -27,6 +27,9 @@ internal class LiveCall(
         private set
     private val finishedTurns = linkedMapOf<String, String>()
     private val delegatedTurns = linkedSetOf<String>()
+    private var latestTurn: String? = null
+    private var anonymousReceipt = -1
+    private var subscription = false
     private var questionTarget: Selection? = null
     private var lastDisconnect = 0L
     private var signalCount = 0
@@ -80,7 +83,8 @@ internal class LiveCall(
         async({ api.createSession(sdp, voice, directMode, speech) }) { result ->
             if (ended) return@async
             result.fold({
-                wire = LiveWire(it.subscription)
+                subscription = it.subscription
+                wire = LiveWire(subscription)
                 peer.answer(it.sdp)
             }, { failed(it.display()) })
         }
@@ -153,10 +157,11 @@ internal class LiveCall(
                 val now = SystemClock.elapsedRealtime()
                 if (e.user) {
                     lastSpeech = now
+                    latestTurn = null
                     speakingUntil = 0
                     val version = ++signalCount
                     // The API protocol provides fragments instead of turn.done.
-                    if (hangUp(words.tail())) later(1150) {
+                    if (!subscription && hangUp(words.tail())) later(1150) {
                         if (version == signalCount && hangUp(words.tail())) end(null)
                     }
                 } else {
@@ -169,15 +174,21 @@ internal class LiveCall(
             is LiveEvent.UserTurn -> {
                 if (finishedTurns.containsKey(e.id)) return
                 lastSpeech = SystemClock.elapsedRealtime()
+                latestTurn = e.id
                 finishedTurns[e.id] = e.text
                 if (finishedTurns.size > 12) finishedTurns.remove(finishedTurns.keys.first())
                 if (hangUp(e.text)) { end(null); return }
+                if (anonymousReceipt == signalCount) {
+                    // A client handoff without a turn id already consumed these very fragments.
+                    anonymousReceipt = -1
+                    rememberDelegation(e.id)
+                }
                 val selection = questionTarget ?: Talk.current
                 val conversation = session
                 if (directMode) later(420) {
                     if (e.id !in delegatedTurns && e.text.any(Char::isLetterOrDigit)) {
                         rememberDelegation(e.id)
-                        words.takeRequest()
+                        if (latestTurn == e.id) words.takeRequest()
                         questionTarget = null
                         submit(e.text, selection.copy(autoSettle = Talk.autoSettle), conversation, direct = true)
                     }
@@ -192,20 +203,27 @@ internal class LiveCall(
                 queued++
                 fun collect() {
                     val now = SystemClock.elapsedRealtime()
-                    val complete = e.turnId?.let { finishedTurns[it] }
-                    if (complete == null && now - start < 2000 &&
-                        (e.turnId != null || lastSpeech == 0L || now - lastSpeech < 320)) {
+                    val turnId = e.turnId ?: latestTurn
+                    val complete = turnId?.let { finishedTurns[it] }
+                    // Wait for turn.done on ChatGPT. A premature delegation must not ship
+                    // half of a long instruction while additional words are still arriving.
+                    val waitingForTurn = subscription && now - start < 2000
+                    val stillTalking = lastSpeech > 0 && now - lastSpeech < if (subscription) 1300 else 520
+                    val firstWords = lastSpeech == 0L && now - start < 2200
+                    if (complete == null && (waitingForTurn || stillTalking || firstWords)) {
                         later(110, ::collect)
                         return
                     }
-                    val fragments = words.takeRequest()
-                    val request = complete ?: fragments
                     queued--
+                    if (e.turnId == null && turnId != null && !rememberDelegation(turnId)) return
+                    val fragments = if (turnId == null || latestTurn == null || latestTurn == turnId) words.takeRequest() else null
+                    val request = complete ?: fragments
                     if (request == null || request.none(Char::isLetterOrDigit)) {
                         if (queued == 0 && busy == 0) feedback(e.id, "Die Bitte kam nicht vollständig an. Bitte kurz nachfragen.", true)
                         return
                     }
                     if (hangUp(request)) { end(null); return }
+                    if (subscription && turnId == null) anonymousReceipt = signalCount
                     questionTarget = null
                     submit(request, target.copy(autoSettle = Talk.autoSettle), conversation, e.id, directMode)
                 }

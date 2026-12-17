@@ -190,6 +190,55 @@ class ConversationTest {
         assertEquals(1,peer.outbound.count { it.optString("channel") == "speakable" })
     }
 
+    @Test fun aHandoffWithoutTurnIdAndDirectFallbackCannotDuplicateWork() {
+        for (lag in listOf(25L, 560L, 2250L)) {
+            begin(direct = true)
+            delta("Bitte prüfe den Kalender.")
+            delegate("anonymous", "")
+            advance(lag)
+            turn("Bitte prüfe den Kalender.")
+            advance(800)
+            delegate("replayed", "")
+            advance(2100)
+            until { api.submitted.isNotEmpty() && call.jobs.size == 1 }
+            assertEquals(1, api.submitted.size)
+            delta("Und jetzt die Termine morgen.")
+            turn("Und jetzt die Termine morgen.", "user2")
+            advance(650)
+            until { api.submitted.size >= 2 }
+            assertEquals(listOf("Bitte prüfe den Kalender.", "Und jetzt die Termine morgen."), api.submitted.map { it.second })
+            call.close()
+        }
+    }
+
+    @Test fun earlyHandoffsWaitForLongSpeechAndUseTheFinalTranscript() {
+        begin()
+        delta("Schau mal")
+        delegate()
+        for (part in listOf(" bitte nach", " ob wir", " im Sommer", " dort sind", " und ruf", " den Kalender ab")) {
+            advance(790)
+            delta(part)
+            assertTrue(api.submitted.isEmpty())
+        }
+        val final = "Schau mal bitte nach, ob wir im Sommer dort sind, und ruf den Kalender ab."
+        turn(final)
+        advance(400)
+        until { api.submitted.isNotEmpty() }
+        assertEquals(final, api.submitted.single().second)
+    }
+
+    @Test fun subscriptionWaitsForFinalWordsBeforeTreatingAFarewellAsACommand() {
+        begin()
+        delta("Tschüss")
+        advance(1700)
+        assertEquals(0, ends)
+        delta(" sagt man im Norden.")
+        turn("Tschüss sagt man im Norden.")
+        assertEquals(0, ends)
+        turn("Tschüss!", "user2")
+        assertEquals(1, ends)
+    }
+
     @Test fun globalWorkersCannotInflateCallTotalsAndRunsAreDistinctFromThreads() {
         begin()
         assertEquals(2,Talk.activeCount)
@@ -212,6 +261,37 @@ class ConversationTest {
         assertFalse(ConversationJobs.asksAboutCall("Wie viele Threads laufen gerade in T3?"))
         assertFalse(ConversationJobs.asksAboutCall("Wie viele Threads laufen gerade?"))
         assertTrue(ConversationJobs.asksAboutCall("Wie viele Threads laufen in diesem Gespräch?"))
+    }
+
+    @Test fun aNewerRunInTheSameThreadDoesNotHideTheOriginalResult() {
+        begin()
+        val job = api.jobs.first()
+        val key = call.jobs.accepted(Dispatch(job.id, job.runId, job.title, true), job.title, Talk.current)
+        assertTrue(call.jobs.missing(listOf(job)).isEmpty())
+        val later = listOf(job.copy(runId = "other", status = "completed"))
+        call.jobs.refresh(later)
+        assertEquals(listOf(key), call.jobs.missing(later))
+        assertEquals("1 läuft", call.jobs.summary)
+        call.jobs.observed(key, job.copy(status = "completed"))
+        assertTrue(call.jobs.missing(later).isEmpty())
+        assertEquals("1 fertig", call.jobs.summary)
+    }
+
+    @Test fun pendingQuestionsAndBlockedParentsOccupyExactlyOneCategory() {
+        begin()
+        val job = api.jobs.first()
+        val key = call.jobs.accepted(Dispatch(job.id, job.runId, job.title, true), job.title, Talk.current)
+        for (row in listOf(job.copy(status = "idle", waiting = true), job.copy(blocked = true), job.copy(status = "queued"))) {
+            call.jobs.observed(key, row)
+            assertEquals("1 wartet", call.jobs.summary)
+            assertTrue(row.live)
+        }
+        call.jobs.observed(key, job.copy(status = "failed", waiting = true))
+        assertEquals("1 fehlgeschlagen", call.jobs.summary)
+        call.jobs.unavailable(key)
+        assertEquals("1 ungeklärt", call.jobs.summary)
+        call.jobs.refresh(listOf(job.copy(status = "completed")))
+        assertEquals("1 fertig", call.jobs.summary)
     }
 
     @Test fun preferencesSurviveRelaunchAndUnsupportedModelsResetToTheServerDefault() {

@@ -203,6 +203,26 @@ def exercise(apk):
     assert counters()["dispatches"] == 4, "Duplicate jobs after assistant reentry"
     tap("Auflegen")
     wait_state("closed", 4)
+    # Exercise Android package replacement with the same signing identity. No grant,
+    # role command, reset, forced startup of the assistant or fresh pairing after this.
+    assert "Success" in adb("install", "-r", str(apk)), "APK replacement failed"
+    shell("am", "start", "-W", "-n", ACTIVITY, "-a", "android.intent.action.MAIN",
+          "-c", "android.intent.category.LAUNCHER")
+    until("pairing survives signed reinstall", lambda: locate("Bereit"), 60)
+    assert counters()["paired"] == 1, "Reinstall required a second pairing"
+    single_task()
+    until("assistant role kept after reinstall",
+          lambda: "dev.t3talk.TalkAssistant" in shell("settings", "get", "secure", "voice_interaction_service"))
+    assistant_key()
+    wait_state("started", 5, 60)
+    wait_state("answered", 5)
+    until("foreground app owns the call", lambda: locate("Kompakt anzeigen"))
+    assert not locate("Vollbild"), "Extra compact window above full screen"
+    single_task()
+    shot("foreground")
+    tap("Auflegen")
+    wait_state("closed", 5)
+    assert counters()["dispatches"] == 5 and counters()["started"] == 5, "Duplicate after update"
     if gain_failure:
         raise gain_failure
     print("Android assistant, overlay and native WebRTC passed:", counters())

@@ -65,23 +65,36 @@ internal fun displayProject(title: String) = when (title.lowercase()) {
     else -> title.replaceFirstChar { it.uppercase() }
 }
 internal data class ActivityLine(val text: String, val time: String, val kind: String)
+internal enum class JobPhase { RUNNING, WAITING, FINISHED, STOPPED, FAILED, UNKNOWN }
+
 internal data class Job(
     val id: String, val title: String, val status: String, val projectId: String,
     val project: String, val model: String, val runId: String?, val updatedAt: String,
     val text: String, val answer: String, val waiting: Boolean, val activity: List<ActivityLine>,
     val link: String?, val children: Int, val parent: String?, val settled: Boolean = false,
+    val blocked: Boolean = false,
 ) {
-    val live get() = status in setOf("preparing", "queued", "starting", "running", "waiting")
+    // All views and counters use the same mutually exclusive category for a run.
+    val phase get() = when {
+        status == "failed" -> JobPhase.FAILED
+        status in setOf("cancelled", "interrupted", "rolled_back") -> JobPhase.STOPPED
+        waiting || blocked || status == "queued" || status == "waiting" -> JobPhase.WAITING
+        status == "running" || status == "starting" || status == "preparing" -> JobPhase.RUNNING
+        status == "completed" || status == "idle" -> JobPhase.FINISHED
+        else -> JobPhase.UNKNOWN
+    }
+    val live get() = phase == JobPhase.RUNNING || phase == JobPhase.WAITING
     val state get() = when {
+        phase == JobPhase.FAILED -> "Fehler"
+        phase == JobPhase.STOPPED -> "Gestoppt"
         waiting -> "Rückfrage"
+        blocked -> "Wartet auf eine Aufgabe"
         status == "waiting" -> "Wartet"
         status == "queued" -> "Warteschlange"
         status == "preparing" || status == "starting" -> "Startet"
         status == "running" -> "Läuft"
-        status == "failed" -> "Fehler"
-        status == "unknown" -> "Status offen"
-        status in setOf("cancelled", "interrupted", "rolled_back") -> "Gestoppt"
         status == "found" -> "Treffer"
+        phase == JobPhase.UNKNOWN -> "Status offen"
         settled -> "Erledigt · abgelegt"
         else -> "Fertig"
     }
@@ -105,7 +118,7 @@ private fun job(r: JSONObject) = Job(
     displayProject(r.optString("project", "T3")), r.str("model") ?: "", r.str("runId"), r.str("updatedAt").orEmpty(),
     r.str("text").orEmpty(), r.str("answer").orEmpty(), r.optBoolean("waiting"),
     r.optJSONArray("activity").items { ActivityLine(it.getString("text"), it.optString("time"), it.optString("kind")) },
-    r.str("link"), r.optInt("children"), r.str("parent"), r.optBoolean("settled"),
+    r.str("link"), r.optInt("children"), r.str("parent"), r.optBoolean("settled"), r.optBoolean("blocked"),
 )
 
 internal interface TalkApi {

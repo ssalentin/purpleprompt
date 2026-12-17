@@ -9,7 +9,7 @@ export function setupPage(server: string, apk: boolean, claim: boolean, linked: 
   const deepLink = code && pairingLink(server, code);
   const intent = deepLink?.replace(/^t3talk:/, "intent:") + "#Intent;scheme=t3talk;package=dev.t3talk;end";
   const pair = code ? '<a class="action" href="' + html(intent) + '">In T3 Talk öffnen</a>' +
-    '<details><summary>Link von Hand einfügen</summary><p>Kopiere diesen Link in T3 Talk. Er ist zehn Minuten gültig und kann einmal verwendet werden.</p><code>' +
+    '<details><summary>Link kopieren</summary><p>Kopiere den Link. Tippe in T3 Talk auf „Kopplungslink einfügen“. Er ist zehn Minuten gültig und kann einmal verwendet werden.</p><code>' +
     html(server + "/#pair=" + code) + '</code></details>' :
     linked ? '<p class="done">Dieses Gerät ist eingerichtet. Starte T3 Talk über das App-Symbol.</p>' :
     claim ? '<form method="post" action="./setup"><input type="hidden" name="form" value="' + html(form) +
@@ -25,9 +25,14 @@ export function setupPage(server: string, apk: boolean, claim: boolean, linked: 
     '.done{color:#9edfc6}details{font-size:14px;margin:16px 0}code{overflow-wrap:anywhere;user-select:all;display:block;padding:12px;border-radius:12px;background:#272032}</style>' +
     '<main><header><svg width="26" height="26" viewBox="0 0 24 24"><path d="M3 10v4m4.5-9v14M12 2v20m4.5-15v10M21 10v4" stroke="currentColor" stroke-width="2.7" stroke-linecap="round"/></svg>T3 Talk</header>' +
     (code ? '<h1>Verbinde dein Handy.</h1><p>Bestätige die Verbindung in der App. Der Link funktioniert nur einmal.</p>' + pair :
+    linked && apk ? '<h1>Dein Handy ist<br>verbunden.</h1><p class="done">Die Kopplung bleibt beim Update erhalten.</p>' +
+      '<section><h2>T3 Talk aktualisieren</h2><p>Lade die APK herunter, öffne sie und wähle „Aktualisieren“. Lass die bisherige App installiert.</p>' +
+      '<a class="action" href="./t3talk.apk">Update für Android laden</a></section>' +
+      '<section><h2>Nach dem Update</h2><p>Öffne T3 Talk einmal. Unter Einstellungen kannst du die Kompaktansicht freigeben, die Stimme ändern oder den Audio-Boost aktivieren.</p></section>' :
     '<h1>Dein T3 Code.<br>Jetzt mit Stimme.</h1><p>Sprich mit deinen Projekten, während deine Agenten weiterarbeiten.</p>' +
     (apk ? '<section><h2><b>01</b> App installieren</h2><p>Lade die APK auf Android herunter und öffne sie. Erlaube die Installation bei Bedarf für diesen Browser.</p><a class="action" href="./t3talk.apk">T3 Talk für Android laden</a></section>' : '') +
-    '<section><h2><b>02</b> Handy koppeln</h2><p>Nach der Installation hierher zurückkehren. Dein privates Netzwerk bleibt verbunden.</p>' + pair + '</section>' +
-    '<section><h2><b>03</b> Lossprechen</h2><p>Tippe aufs Mikrofon und erlaube den Zugriff. Unter Einstellungen kannst du T3 Talk als digitalen Assistenten auswählen.</p></section>') +
+    '<section><h2><b>' + (apk ? '02' : '01') + '</b> Handy koppeln</h2>' +
+      (apk ? '<p>Kehre nach der Installation hierher zurück. Lass dein privates Netzwerk verbunden.</p>' : '') + pair + '</section>' +
+    '<section><h2><b>' + (apk ? '03' : '02') + '</b> Lossprechen</h2><p>Tippe aufs Mikrofon und erlaube den Zugriff. Unter Einstellungen kannst du T3 Talk als digitalen Assistenten auswählen.</p></section>') +
     '</main></html>';
 }

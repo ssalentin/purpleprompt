@@ -38,7 +38,12 @@ internal object Talk {
     var meter: ((Float, Boolean) -> Unit)? = null
     val bars = mutableSetOf<CompactBar>()
     var foreground = false
-        set(value) { field = value; overlayChanged?.invoke() }
+        set(value) {
+            if (value == field) return
+            field = value
+            overlayChanged?.invoke()
+            assistantChanged?.invoke()
+        }
     var assistantVisible = false
         set(value) { field = value; overlayChanged?.invoke() }
     var floatingVisible = false
@@ -221,7 +226,25 @@ internal object Talk {
             refreshing = false
             result.onSuccess {
                 jobs = it.jobs
-                if (call == null) previous?.refresh(it.jobs)
+                if (call == null) previous?.let { conversation ->
+                    conversation.refresh(it.jobs)
+                    // The first page may no longer include a completed job, or the thread
+                    // may already have a different run. Resolve those exact ids after hangup.
+                    conversation.missing(it.jobs).forEach { key ->
+                        async({ client.detail(key.thread, key.run) }) done@{ detail ->
+                            if (token != epoch || previous !== conversation || call != null) return@done
+                            detail.fold(
+                                { job -> conversation.observed(key, job) },
+                                { error ->
+                                    if (error is Problem && error.code in setOf("run_missing", "t3_not_found", "t3_forbidden")) {
+                                        conversation.unavailable(key)
+                                    }
+                                },
+                            )
+                            notifyUi()
+                        }
+                    }
+                }
                 activeCount = it.active
                 notifyUi()
             }

@@ -36,7 +36,7 @@ async def bridge(wav):
                     frame = await track.recv()
                     if np.abs(frame.to_ndarray().astype(float)).max() > 350:
                         speech_frames += 1
-                        if speech_frames % 10 == 0:
+                        if speech_frames % 2 == 0:
                             emit("audio", speech_frames)
             except MediaStreamError:
                 return

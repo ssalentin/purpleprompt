@@ -211,6 +211,7 @@ class HandsetTest {
         val peer = DemoPeer()
         val call = peer.newCall(api)
         Talk.call = call
+        call.route = "Lautsprecher"
         call.start()
         until { call.listening }
         advance(42000)
@@ -259,7 +260,7 @@ class HandsetTest {
         assertEquals("lively", Talk.speech.reactions)
         ShadowDialog.getLatestDialog().dismiss()
         val frame = android.widget.FrameLayout(a)
-        frame.setBackgroundColor(0xffe6e3ec.toInt())
+        frame.addView(DemoRoute(a), ViewGroup.LayoutParams(WIDE, WIDE))
         val bar = CompactBar(a, { _, _ -> }, {})
         frame.addView(bar, android.widget.FrameLayout.LayoutParams(a.barWidth(), WRAP,
             android.view.Gravity.BOTTOM or android.view.Gravity.CENTER_HORIZONTAL).apply { bottomMargin = a.dp(92) })
