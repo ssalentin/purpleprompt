@@ -10,7 +10,7 @@ import { afterEach, describe, it } from "node:test";
 import { loadConfig } from "../src/config.js";
 import { Devices } from "../src/devices.js";
 import { PublicError } from "../src/errors.js";
-import { createCall, liveInstructions, voices, type LiveConfig } from "../src/live.js";
+import { createLiveRuntime, createCall, liveInstructions, voices, type LiveConfig } from "../src/live.js";
 import { gateway } from "../src/server.js";
 import { T3, type T3Transport } from "../src/t3.js";
 
@@ -173,6 +173,10 @@ rl.on("line", (line) => {
   }
   if (m.id === 4 && m.method === "account/voiceSettings/write") {
     send({ id: 4, result: {} });
+    return;
+  }
+  if (m.id === 5 && m.method === "config/read") {
+    send({ id: 5, result: { config: { mcp_servers: { "example": { enabled: true, url: "not-forwarded" } } } } });
     return;
   }
   if (m.id === 3 && m.method === "thread/start") {
@@ -634,7 +638,9 @@ describe("fake Codex RPC (mode: chatgpt)", () => {
     const entries = await fake.readLog();
     const start = entries.find((e) => e.type === "start");
     assert.ok(start);
-    assert.deepEqual(start.argv, ["app-server", "--stdio"]);
+    assert.deepEqual(start.argv, ["app-server", "--stdio", "--disable", "apps", "--disable", "plugins",
+      "--disable", "remote_plugin", "--disable", "shell_snapshot", "--disable", "hooks",
+      "--disable", "code_mode_host", "--enable", "skip_host_skill_discovery"]);
     assert.equal(start.cwd, os.tmpdir());
     assert.equal(start.lang, "C.UTF-8");
     assert.ok(!start.envKeys?.includes("OPENAI_API_KEY"));
@@ -642,11 +648,12 @@ describe("fake Codex RPC (mode: chatgpt)", () => {
     assert.ok(!start.envKeys?.includes("T3TALK_TEST_SECRET_CANARY"));
 
     const msgs = entries.filter((e) => e.type === "msg").map((e) => e.data!);
-    assert.equal(msgs.length, 5);
+    assert.equal(msgs.length, 6);
+    assert.deepEqual(msgs.splice(3, 1)[0], { id: 5, method: "config/read", params: { includeLayers: false, cwd: os.tmpdir() } });
     assert.equal(msgs[0].id, 1);
     assert.equal(msgs[0].method, "initialize");
     assert.deepEqual(msgs[0].params, {
-      clientInfo: { name: "t3talk", version: "0.3.0" },
+      clientInfo: { name: "t3talk", version: "0.4.0" },
       capabilities: { experimentalApi: true },
     });
     assert.deepEqual(msgs[1], { method: "initialized" });
@@ -658,7 +665,8 @@ describe("fake Codex RPC (mode: chatgpt)", () => {
       ephemeral: true,
       sandbox: "read-only",
       approvalPolicy: "never",
-      config: { mcp_servers: {}, web_search: "disabled" },
+      environments: [],
+      config: { mcp_servers: { example: { enabled: false } }, web_search: "disabled" },
       developerInstructions: "Transport setup only. T3 Code handles all work in separate threads.",
     });
     assert.equal(msgs[4].id, 4);
@@ -874,5 +882,79 @@ describe("Phone speech settings and ChatGPT voice scope", () => {
     assert.equal(change.json().selected, "miko");
     assert.deepEqual(await messages("account/voiceSettings/write"), [{voice: "miko"}]);
     assert.deepEqual(await messages("thread/start"), []);
+  });
+});
+
+describe("ChatGPT transport standby", () => {
+  async function eventually(fn: () => boolean | Promise<boolean>) {
+    const end = Date.now() + 5000;
+    while (!(await fn())) {
+      if (Date.now() > end) assert.fail("Fake Codex transport did not reach the expected state");
+      await new Promise(resolve => setTimeout(resolve, 10));
+    }
+  }
+
+  it("only starts realtime with a real SDP and gives concurrent phones separate one-shot processes", async () => {
+    const fake = await createFakeCodex({behavior:"ok"});
+    const live: LiveConfig = {mode:"chatgpt", codex:fake.codexPath};
+    const runtime = createLiveRuntime(live);
+    const methods = async (name: string) => (await fake.readLog()).filter(e=>e.data?.method === name);
+    const signal = new AbortController().signal;
+    try {
+      await eventually(()=>runtime.ready);
+      runtime.warm();
+      runtime.warm();
+      assert.equal((await methods("thread/start")).length, 1);
+      assert.equal((await methods("thread/realtime/start")).length, 0);
+      await assert.rejects(runtime.call(live, "v=123", "default", signal));
+      assert.equal(runtime.ready, true);
+      assert.equal((await methods("thread/realtime/start")).length, 0);
+      const offers = [VALID_OFFER_SDP, VALID_OFFER_SDP.replace("s=-", "s=other")];
+      const data = await Promise.all(offers.map(sdp=>runtime.call(live, sdp, "default", signal)));
+      assert.equal(data.length, 2);
+      assert.ok(data.every(value=>value.sdp===VALID_ANSWER_SDP));
+      await eventually(()=>runtime.ready);
+      const starts = (await methods("thread/realtime/start")).map(e=>
+        (e.data!.params as {transport:{sdp:string}}).transport.sdp);
+      assert.deepEqual(starts.sort(), offers.sort());
+      assert.equal((await methods("thread/start")).length, 3);
+      assert.equal((await fake.readLog()).filter(e=>e.type === "start").length, 3);
+    } finally {
+      runtime.close();
+    }
+    await assert.rejects(runtime.call(live, VALID_OFFER_SDP, "default", signal));
+    assert.equal(runtime.ready, false);
+  });
+
+  it("leaves API and disabled installations cold, and never retries a submitted offer", async () => {
+    const fake = await createFakeCodex({behavior:"rpc_error_429"});
+    const live: LiveConfig = {mode:"chatgpt", codex:fake.codexPath};
+    for (const runtime of [createLiveRuntime(live,false), createLiveRuntime({...live,mode:"api"})]) {
+      runtime.warm();
+      assert.equal(runtime.ready, false);
+      runtime.close();
+    }
+    assert.deepEqual(await fake.readLog(), []);
+    const runtime = createLiveRuntime(live);
+    try {
+      await eventually(()=>runtime.ready);
+      await assert.rejects(runtime.call(live, VALID_OFFER_SDP, "default", new AbortController().signal),
+        (err: unknown)=>err instanceof PublicError && err.status===429);
+      await eventually(()=>runtime.ready);
+      assert.equal((await fake.readLog()).filter(e=>e.data?.method==="thread/realtime/start").length, 1);
+    } finally { runtime.close(); }
+  });
+
+  it("closes a waiting helper on shutdown and sends no SDP after cancellation", async () => {
+    const fake = await createFakeCodex({behavior:"hang_after_init"});
+    const live: LiveConfig = {mode:"chatgpt", codex:fake.codexPath};
+    const runtime = createLiveRuntime(live);
+    try {
+      await eventually(async ()=> (await fake.readLog()).some(e=>e.data?.method==="initialize"));
+      const call = runtime.call(live,VALID_OFFER_SDP,"default",new AbortController().signal);
+      runtime.close();
+      await assert.rejects(call, (err: unknown)=>err instanceof PublicError);
+      assert.equal((await fake.readLog()).some(e=>e.data?.method==="thread/realtime/start"), false);
+    } finally {runtime.close();}
   });
 });

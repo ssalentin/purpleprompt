@@ -1700,3 +1700,72 @@ describe("body validation, error mapping, and no-secret-echo guarantees", () => 
     }
   });
 });
+
+describe("Reading and observing a voice job", () => {
+  it("keeps the original Markdown out of speech and delivers message pages plus continuations to a paired phone", async () => {
+    const transport = new FakeT3Transport();
+    const heading = "## Kalender\n\n**Zwei** Termine · [Agenda](https://example.test/a)\n\n";
+    const text = heading + "```json\n" + "1".repeat(19930);
+    const tail = "\n```\n\nErledigt.";
+    const item = { type: "assistant_message", itemId: "a1", runId: "r1", text, position: 13,
+      textTruncated: true, nextTextOffset: text.length };
+    const tool = { type: "command_execution", itemId: "b2", position: 14, runId: "r1", text: "ignored tool payload" };
+    const user = { type: "user_message", itemId: "u", position: 12, runId: "r1", text: "Zeig meinen Kalender" };
+    transport.on("t3_thread_read", args => {
+      assert.equal(args.threadId, "t");
+      const lines = args.itemId ? [{ ...item, text: tail, textTruncated: false }] : [user, item, tool];
+      return {
+        thread: { threadId: "t", title: "Termine", status: "completed", latestRunId: "r1", projectId: "proj-talk" },
+        recentRuns: [{ runId: "r1", model: "test", status: "completed" }],
+        items: lines, earlierPosition: 12, hasMore: false,
+      };
+    });
+    const gw = await startGateway({ transport });
+    const {token} = await gw.pairAdmin();
+    const headers = {Authorization: "Bearer " + token};
+    const get = (s: string) => httpRequest(gw.listenUrl, "GET", "/v1/" + s, {headers});
+    assert.equal((await httpRequest(gw.listenUrl, "GET", "/v1/messages?id=t")).status, 401);
+    const detail = (await get("thread?id=t&full=1")).json();
+    assert.equal(detail.history, true);
+    assert.equal(detail.answer, text);
+    assert.equal(detail.answerId, "a1");
+    assert.equal(detail.answerNext, text.length);
+    assert.equal((detail.activity as Array<{text: string}>)[0].text, text);
+    assert.match(String(detail.text), /^Kalender Zwei Termine · Agenda/);
+    const spoken = (await get("thread?id=t&waitMs=1200")).json();
+    assert.equal(spoken.answer, undefined);
+    assert.doesNotMatch(JSON.stringify(spoken), /ignored tool payload|example\.test\/a|\*\*|##|```/);
+    const history = (await get("messages?id=t")).json();
+    assert.equal(history.earlier, 12);
+    assert.deepEqual(history.messages, [
+      {id:"u", position:12, runId:"r1", user:true, text:user.text, next:null},
+      {id:"a1", position:13, runId:"r1", user:false, text, next:text.length},
+    ]);
+    const next = await get("messages?id=t&item=a1&offset=" + text.length);
+    assert.deepEqual(next.json().messages, [{id:"a1", position:13, runId:"r1", user:false, text:tail, next:null}]);
+    assert.equal(next.json().earlier, null);
+    assert.equal(transport.calls.at(-1)?.args.textOffset, text.length);
+    await get("messages?id=t&before=12");
+    assert.equal(transport.calls.at(-1)?.args.beforePosition, 12);
+    for (const bad of ["messages", "messages?id=t&before=-1", "messages?id=t&item=a1", "messages?id=t&offset=0",
+      "messages?id=t&item=a1&offset=1&before=4", "thread?id=t&waitMs=5001", "thread?id=t&waitMs=0.1",
+      "thread?id=t&waitMs=no"]) assert.equal((await get(bad)).status, 400, bad);
+  });
+
+  it("refreshes the catalog on demand and refuses a cached access mode when the server has changed", async () => {
+    const gw = await startGateway();
+    const {token} = await gw.pairAdmin();
+    const headers = {Authorization: "Bearer " + token};
+    for (const path of ["/v1/bootstrap", "/v1/bootstrap", "/v1/bootstrap?fresh=1"]) {
+      const result = await httpRequest(gw.listenUrl, "GET", path, {headers});
+      assert.equal(result.status, 200);
+    }
+    assert.equal(gw.transport.calls.filter(c=>c.name === "t3_project_list").length, 2);
+    const result = await httpRequest(gw.listenUrl, "POST", "/v1/session", {headers, json: {
+      mode: "chatgpt", sdp: SAMPLE_SDP_OFFER, voice: "default",
+    }});
+    assert.equal(result.status, 409);
+    assert.equal(result.json().error, "voice_mode");
+    assert.equal(gw.liveCalls.length, 0);
+  });
+});

@@ -1,3 +1,4 @@
+import { listen, type Wake } from "./events.js";
 import { execFile } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { constants as fsConstants } from "node:fs";
@@ -35,6 +36,8 @@ export const CORE_T3_TOOLS = [
   "t3_project_list",
   "t3_thread_list",
   "t3_thread_read",
+  "t3_thread_wait",
+  "t3_thread_update",
   "t3_thread_search",
   "t3_pending_request",
   "t3_thread_launch",
@@ -60,7 +63,7 @@ const LOCAL_MCP_URL = `${LOCAL_MCP_ORIGIN}/mcp`;
 const OAUTH_REDIRECT_URI = "http://127.0.0.1/callback";
 const OAUTH_CLIENT_NAME = "T3 Talk";
 const MCP_PROTOCOL_VERSION = "2025-06-18";
-const MCP_CLIENT_INFO = { name: "t3-talk", version: "0.3.0" } as const;
+const MCP_CLIENT_INFO = { name: "t3-talk", version: "0.4.0" } as const;
 
 const ACCESS_LEVELS = new Set<McpAccessLevel>(["auto", "approval-required", "full-access"]);
 
@@ -1006,6 +1009,31 @@ export class McpClient {
     this.t3Path = validateT3Path(options.t3Path);
     this.stateDir = validateStateDir(options.stateDir);
     this.allowedTools = validateAllowedTools(options.allowedTools);
+  }
+
+  private nextStreamAttempt = 0;
+
+  /** Stateless T3 event streams use the same OAuth scopes, never the tools session ID.
+   * Subscribe only while an authenticated handset is watching one particular voice job. */
+  public async changes(threadId: string, runId: string | undefined, signal: AbortSignal,
+      ready: () => void): Promise<Wake> {
+    if (this.nextStreamAttempt > Date.now() ||
+        this.allowedTools && !this.allowedTools.has("t3_thread_read")) return "unsupported";
+    const token = await this.getToken(signal);
+    const stop = new AbortController();
+    const linked = AbortSignal.any([signal, stop.signal]);
+    let open = 0;
+    const active = () => { if (++open === 2) ready(); };
+    try {
+      const wake = await Promise.race([
+        listen(this.url, token, "thread.run_settled", threadId, runId, linked, active),
+        listen(this.url, token, "thread.needs_input", threadId, runId, linked, active),
+      ]);
+      if (wake === "unsupported") this.nextStreamAttempt = Date.now() + 60_000;
+      return wake;
+    } finally {
+      stop.abort();
+    }
   }
 
   public async tools(signal?: AbortSignal): Promise<Array<McpTool>> {

@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
-import { describe, it } from "node:test";
+import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, it } from "node:test";
 
 import { loadConfig } from "../src/config.js";
 import { McpError } from "../src/mcp.js";
@@ -181,8 +184,20 @@ function completedSnapshot(
   };
 }
 
-function testConfig() {
+const tempDirs: string[] = [];
+afterEach(() => {
+  while (tempDirs.length) rmSync(tempDirs.pop()!, { recursive: true, force: true });
+});
+
+function makeStateDir(prefix = "t3talk-settle-"): string {
+  const dir = mkdtempSync(join(tmpdir(), prefix));
+  tempDirs.push(dir);
+  return dir;
+}
+
+function testConfig(stateDir?: string) {
   return loadConfig({
+    ...(stateDir ? { TALK_STATE: stateDir } : {}),
     TALK_URL: "https://talk.example.test",
     TALK_VOICE: "api",
     OPENAI_API_KEY: "test-key-placeholder",
@@ -282,6 +297,37 @@ describe("voice lookup heuristic", () => {
     assert.equal(needsHumanFollowUp("Bitte bestätige kurz, bevor ich fortfahre."), true);
     assert.equal(needsHumanFollowUp("Would you like me to open that message?"), true);
     assert.equal(needsHumanFollowUp("Please let me know which one you prefer."), true);
+  });
+
+  it("handles German and English filler-word lead-ins and side-task cues without weakening mutation rejections", () => {
+    const allowedWithFillers = [
+      "Gut, was habe ich morgen für Termine?",
+      "Ähm, also, was habe ich morgen für Termine?",
+      "Mhm, genau, schau mal kurz nach meinen Terminen für morgen.",
+      "Ach so, na gut, wie wird das Wetter heute?",
+      "Alles klar, danke! Welche ungelesenen E-Mails habe ich?",
+      "Prima, ich wollte gerne wissen: Wann fährt mein Zug?",
+      "Ich möchte wissen, was morgen im Kalender steht.",
+      "I would like to know what is on my calendar tomorrow",
+      "Nebenbei: Gut, was habe ich morgen für Termine?",
+      "Bitte in einem neuen Thread: Was steht morgen im Kalender?",
+    ];
+    for (const sample of allowedWithFillers) {
+      assert.equal(isQuickLookup(sample), true, `Expected lookup=true for: ${sample}`);
+      assert.equal(shouldAutoSettle(sample, "lookups"), true, `Expected autoSettle=true for: ${sample}`);
+    }
+
+    const rejectedWithFillers = [
+      "Gut, trag bitte morgen um 10 Uhr Zahnarzt in meinen Kalender ein.",
+      "Ähm, ach so, lösche bitte den Entwurf im Postfach.",
+      "Also, fix bitte den Login-Bug im Backend.",
+      "Mhm, schau in meinen Kalender und trag danach Mittagessen ein.",
+      "Gut, was habe ich morgen für Termine? Und wie wird das Wetter?",
+    ];
+    for (const sample of rejectedWithFillers) {
+      assert.equal(isQuickLookup(sample), false, `Expected lookup=false for: ${sample}`);
+      assert.equal(shouldAutoSettle(sample, "lookups"), false, `Expected lookups mode=false for: ${sample}`);
+    }
   });
 });
 
@@ -598,6 +644,609 @@ describe("AutoSettler watcher", () => {
     await clock.advance(200);
     assert.equal(settlerPerm.activeCount, 0);
     assert.equal(transportPerm.calls.filter(c => c.name === "t3_thread_read").length, 1);
+  });
+
+  it("waits on queued initial run or title regeneration, accelerates on completedRun, and settles cleanly", async () => {
+    const clock = new FakeClock();
+    const transport = new MockTransport();
+    let stage: "queued" | "title" | "ready" = "queued";
+
+    transport.on("t3_thread_read", () => {
+      if (stage === "queued") {
+        return {
+          thread: {
+            threadId: "t-queued",
+            status: "queued",
+            activeRunId: "r-q1",
+            latestRunId: "r-q1",
+            runCount: 1,
+            queuedCount: 0,
+            pendingRequestCount: 0,
+          },
+          recentRuns: [{ runId: "r-q1", status: "queued", completedAt: null }],
+          items: [],
+        };
+      }
+      if (stage === "title") {
+        return completedSnapshot({
+          threadId: "t-queued",
+          runId: "r-q1",
+          thread: { titleRegeneration: { status: "running" } },
+        });
+      }
+      return completedSnapshot({ threadId: "t-queued", runId: "r-q1" });
+    });
+    transport.on("t3_thread_organize", () => ({ sequence: 2 }));
+
+    const settler = new AutoSettler(transport, {
+      initialDelayMs: 100,
+      maxDelayMs: 10_000,
+      backoffFactor: 5,
+      graceMs: 200,
+      now: clock.now,
+      setTimer: clock.setTimer,
+      clearTimer: clock.clearTimer,
+    });
+
+    assert.equal(settler.watch("t-queued", "r-q1", "lookups"), true);
+    // Poll 1: initial run is queued -> wait (not disqualified), backoff 500ms.
+    await clock.advance(100);
+    assert.equal(settler.activeCount, 1);
+    assert.deepEqual(clock.pendingDelays(), [500]);
+
+    // Poll 2: completed, but titleRegeneration is active -> still wait, backoff 2500ms.
+    stage = "title";
+    await clock.advance(500);
+    assert.equal(settler.activeCount, 1);
+    assert.deepEqual(clock.pendingDelays(), [2500]);
+    assert.equal(transport.calls.filter(c => c.name === "t3_thread_organize").length, 0);
+
+    // Handset observes completion -> completedRun trims remaining 2500ms backoff to 0ms.
+    stage = "ready";
+    settler.completedRun("t-queued", "r-q1");
+    assert.deepEqual(clock.pendingDelays(), [0]);
+
+    // Immediate re-read enters grace (+200ms), then settles once after grace.
+    await clock.advance(0);
+    assert.equal(transport.calls.filter(c => c.name === "t3_thread_organize").length, 0);
+    assert.deepEqual(clock.pendingDelays(), [200]);
+
+    await clock.advance(200);
+    assert.equal(settler.activeCount, 0);
+    assert.deepEqual(
+      transport.calls.filter(c => c.name === "t3_thread_organize").map(c => c.args),
+      [{ threadId: "t-queued", action: "settle" }],
+    );
+  });
+});
+
+describe("AutoSettler pending-settles.json restart recovery", () => {
+  it("persists minimal 0600 journal without prompts/titles, recovers across stop/restart, and never resumes grace from disk", async () => {
+    const stateDir = makeStateDir();
+    const journalPath = join(stateDir, "pending-settles.json");
+    const clock = new FakeClock();
+    const transport = new MockTransport();
+    const states = new Map<string, SettleSnapshot>();
+    let seq = 0;
+
+    transport.on("t3_thread_launch", () => {
+      seq += 1;
+      const threadId = `t-persist-${seq}`;
+      const runId = `r-persist-${seq}`;
+      states.set(threadId, completedSnapshot({ threadId, runId }));
+      return { threadId, runId };
+    });
+    transport.on("t3_thread_read", (args) => {
+      const id = String(args.threadId);
+      return states.get(id) ?? completedSnapshot({ threadId: id, runId: "r-persist-1" });
+    });
+    transport.on("t3_thread_organize", () => ({ sequence: 1 }));
+
+    const settler1 = new AutoSettler(transport, {
+      stateDir,
+      initialDelayMs: 100,
+      graceMs: 250,
+      maxWaitMs: 60_000,
+      now: clock.now,
+      setTimer: clock.setTimer,
+      clearTimer: clock.clearTimer,
+    });
+    const t3 = new T3(transport, testConfig(stateDir), settler1);
+
+    const lookupPrompt = "Gut, was habe ich morgen für Termine?";
+    const secretPrompt = "Prüfe Geheimwort998877 und https://private.example/secret-path";
+    const res1 = await t3.dispatch("dev-1", {
+      sessionId: "s-1",
+      requestId: "req-p1",
+      projectId: "proj-assistant",
+      threadMode: "side",
+      message: lookupPrompt,
+      autoSettle: "lookups",
+    });
+    const res2 = await t3.dispatch("dev-1", {
+      sessionId: "s-2",
+      requestId: "req-p2",
+      projectId: "proj-code",
+      threadMode: "side",
+      message: secretPrompt,
+      autoSettle: "all",
+    });
+    assert.equal(res1.autoSettle, true);
+    assert.equal(res2.autoSettle, true);
+
+    // Privacy & permission assertions on persisted pending-settles.json.
+    assert.equal(statSync(journalPath).mode & 0o777, 0o600);
+    const rawBeforeStop = readFileSync(journalPath, "utf8");
+    for (const forbidden of [
+      lookupPrompt,
+      secretPrompt,
+      "Geheimwort998877",
+      "private.example",
+      "Termine für morgen",
+      "grace",
+      "phase",
+    ]) {
+      assert.equal(rawBeforeStop.includes(forbidden), false, `Journal leaked forbidden text: ${forbidden}`);
+    }
+    const parsedBeforeStop = JSON.parse(rawBeforeStop) as Array<Record<string, unknown>>;
+    assert.equal(parsedBeforeStop.length, 2);
+    for (const row of parsedBeforeStop) {
+      assert.deepEqual(Object.keys(row).sort(), ["mode", "runId", "startedAt", "threadId"]);
+    }
+    assert.deepEqual(parsedBeforeStop, [
+      { threadId: "t-persist-1", runId: "r-persist-1", mode: "lookups", startedAt: 1_000_000 },
+      { threadId: "t-persist-2", runId: "r-persist-2", mode: "all", startedAt: 1_000_000 },
+    ]);
+
+    // Advance settler1 into grace phase (+100ms), then simulate service shutdown mid-grace.
+    await clock.advance(100);
+    assert.equal(transport.calls.filter(c => c.name === "t3_thread_organize").length, 0);
+    assert.deepEqual(clock.pendingDelays(), [250, 250]);
+
+    settler1.stop();
+    assert.equal(settler1.activeCount, 0);
+    // Journal keeps outstanding jobs across stop() and never stores grace state.
+    assert.deepEqual(JSON.parse(readFileSync(journalPath, "utf8")), parsedBeforeStop);
+
+    // Restart with a fresh AutoSettler reading the same stateDir.
+    const transportAfter = new MockTransport();
+    transportAfter.on("t3_thread_read", (args) => states.get(String(args.threadId))!);
+    transportAfter.on("t3_thread_organize", () => ({ sequence: 2 }));
+
+    const settler2 = new AutoSettler(transportAfter, {
+      stateDir,
+      initialDelayMs: 100,
+      graceMs: 250,
+      maxWaitMs: 60_000,
+      now: clock.now,
+      setTimer: clock.setTimer,
+      clearTimer: clock.clearTimer,
+    });
+    assert.equal(settler2.activeCount, 2);
+    assert.equal(settler2.isWatching("t-persist-1"), true);
+    assert.equal(settler2.isWatching("t-persist-2"), true);
+
+    // Poll 1 after restart MUST enter grace, NEVER settle immediately (grace is never resumed from disk).
+    await clock.advance(100);
+    assert.equal(transportAfter.calls.filter(c => c.name === "t3_thread_read").length, 2);
+    assert.equal(transportAfter.calls.filter(c => c.name === "t3_thread_organize").length, 0);
+    assert.deepEqual(clock.pendingDelays(), [250, 250]);
+
+    // Poll 2 after post-restart grace verifies again and settles each thread once.
+    await clock.advance(250);
+    assert.equal(settler2.activeCount, 0);
+    assert.deepEqual(
+      transportAfter.calls.filter(c => c.name === "t3_thread_organize").map(c => c.args),
+      [
+        { threadId: "t-persist-1", action: "settle" },
+        { threadId: "t-persist-2", action: "settle" },
+      ],
+    );
+    assert.deepEqual(JSON.parse(readFileSync(journalPath, "utf8")), []);
+    assert.equal(statSync(journalPath).mode & 0o777, 0o600);
+
+    // A subsequent restart sees an empty journal and makes zero MCP calls.
+    const transportThird = new MockTransport();
+    const settler3 = new AutoSettler(transportThird, {
+      stateDir,
+      initialDelayMs: 100,
+      graceMs: 250,
+      maxWaitMs: 60_000,
+      now: clock.now,
+      setTimer: clock.setTimer,
+      clearTimer: clock.clearTimer,
+    });
+    assert.equal(settler3.activeCount, 0);
+    await clock.advance(1_000);
+    assert.equal(transportThird.calls.length, 0);
+  });
+
+  it("keeps pending-settles.json intact when stop() interrupts an in-flight read", async () => {
+    const stateDir = makeStateDir();
+    const journalPath = join(stateDir, "pending-settles.json");
+    const clock = new FakeClock();
+    let releaseRead!: () => void;
+    const readBlocked = new Promise<void>(resolve => {
+      releaseRead = resolve;
+    });
+
+    const transport1 = new MockTransport();
+    transport1.on("t3_thread_read", async () => {
+      await readBlocked;
+      return completedSnapshot({ threadId: "t-inflight", runId: "r-inflight" });
+    });
+
+    const settler1 = new AutoSettler(transport1, {
+      stateDir,
+      initialDelayMs: 50,
+      graceMs: 50,
+      now: clock.now,
+      setTimer: clock.setTimer,
+      clearTimer: clock.clearTimer,
+    });
+    assert.equal(settler1.watch("t-inflight", "r-inflight", "lookups"), true);
+    await clock.advance(50); // read is now in-flight
+    settler1.stop();
+    releaseRead();
+    await clock.flushMicrotasks();
+
+    // Outstanding job remains persisted and settles cleanly after restart.
+    const stored = JSON.parse(readFileSync(journalPath, "utf8")) as Array<{ threadId: string }>;
+    assert.deepEqual(stored.map(r => r.threadId), ["t-inflight"]);
+
+    const transport2 = new MockTransport();
+    transport2.on("t3_thread_read", () => completedSnapshot({ threadId: "t-inflight", runId: "r-inflight" }));
+    transport2.on("t3_thread_organize", () => ({ sequence: 1 }));
+    const settler2 = new AutoSettler(transport2, {
+      stateDir,
+      initialDelayMs: 50,
+      graceMs: 50,
+      now: clock.now,
+      setTimer: clock.setTimer,
+      clearTimer: clock.clearTimer,
+    });
+    await clock.advance(150);
+    assert.equal(settler2.activeCount, 0);
+    assert.deepEqual(
+      transport2.calls.filter(c => c.name === "t3_thread_organize").map(c => c.args),
+      [{ threadId: "t-inflight", action: "settle" }],
+    );
+  });
+
+  it("rejects pinned, changed, followup, and waiting threads after restart without settling", async () => {
+    const postRestartCases: Array<{
+      name: string;
+      mode?: "lookups" | "all";
+      snap: (readCount: number) => SettleSnapshot;
+    }> = [
+      {
+        name: "pinned after restart",
+        snap: () => completedSnapshot({ threadId: "t-case", runId: "r-1", thread: { pinned: true } }),
+      },
+      {
+        name: "pinnedAt set after restart",
+        snap: () =>
+          completedSnapshot({
+            threadId: "t-case",
+            runId: "r-1",
+            thread: { pinnedAt: "2026-12-17T18:00:00.000Z" },
+          }),
+      },
+      {
+        name: "changed run (new runCount / latestRunId) after restart",
+        snap: () =>
+          completedSnapshot({
+            threadId: "t-case",
+            runId: "r-1",
+            thread: { runCount: 2, latestRunId: "r-2" },
+            recentRuns: [
+              { runId: "r-2", status: "completed", completedAt: "2026-12-17T18:01:00.000Z" },
+              { runId: "r-1", status: "completed", completedAt: "2026-12-17T18:00:05.000Z" },
+            ],
+          }),
+      },
+      {
+        name: "changed files (file_change item in lookups mode) after restart",
+        mode: "lookups",
+        snap: () =>
+          completedSnapshot({
+            threadId: "t-case",
+            runId: "r-1",
+            items: [
+              { position: 0, type: "file_change", status: "completed", runId: "r-1" },
+              { position: 1, type: "assistant_message", status: "completed", runId: "r-1", text: "Geändert." },
+            ],
+          }),
+      },
+      {
+        name: "changed during post-restart grace window (pinned on second read)",
+        snap: (readCount) =>
+          readCount === 1
+            ? completedSnapshot({ threadId: "t-case", runId: "r-1" })
+            : completedSnapshot({ threadId: "t-case", runId: "r-1", thread: { pinned: true } }),
+      },
+      {
+        name: "assistant followup question after restart",
+        snap: () =>
+          completedSnapshot({
+            threadId: "t-case",
+            runId: "r-1",
+            answer: "Es gibt zwei Kalender. Soll ich beide für morgen prüfen?",
+          }),
+      },
+      {
+        name: "queued user followup message on T3 after restart",
+        snap: () => ({
+          ...completedSnapshot({
+            threadId: "t-case",
+            runId: "r-1",
+            thread: { queuedCount: 1 },
+          }),
+          queuedMessages: [{ id: "q-1" }],
+        }),
+      },
+      {
+        name: "waiting status after restart",
+        snap: () => completedSnapshot({ threadId: "t-case", runId: "r-1", thread: { status: "waiting" } }),
+      },
+      {
+        name: "waiting on pending user request after restart",
+        snap: () => completedSnapshot({ threadId: "t-case", runId: "r-1", thread: { pendingRequestCount: 1 } }),
+      },
+      {
+        name: "blocked on thread wait after restart",
+        snap: () =>
+          completedSnapshot({ threadId: "t-case", runId: "r-1", thread: { blockedOnThreadWait: true } }),
+      },
+    ];
+
+    for (const testCase of postRestartCases) {
+      const stateDir = makeStateDir();
+      const journalPath = join(stateDir, "pending-settles.json");
+      const clock = new FakeClock();
+
+      // Persist active watch before shutdown.
+      const before = new AutoSettler(new MockTransport(), {
+        stateDir,
+        initialDelayMs: 50,
+        graceMs: 100,
+        now: clock.now,
+        setTimer: clock.setTimer,
+        clearTimer: clock.clearTimer,
+      });
+      assert.equal(before.watch("t-case", "r-1", testCase.mode ?? "lookups"), true, testCase.name);
+      before.stop();
+
+      // Restart against T3 reporting the disqualifying post-restart state.
+      let reads = 0;
+      const transportAfter = new MockTransport();
+      transportAfter.on("t3_thread_read", () => testCase.snap(++reads));
+      transportAfter.on("t3_thread_organize", () => ({ sequence: 1 }));
+
+      const after = new AutoSettler(transportAfter, {
+        stateDir,
+        initialDelayMs: 50,
+        graceMs: 100,
+        now: clock.now,
+        setTimer: clock.setTimer,
+        clearTimer: clock.clearTimer,
+      });
+      assert.equal(after.isWatching("t-case"), true, `Expected restored watch for: ${testCase.name}`);
+
+      await clock.advance(300);
+      assert.equal(after.activeCount, 0, `Watcher should finish for: ${testCase.name}`);
+      assert.equal(
+        transportAfter.calls.filter(c => c.name === "t3_thread_organize").length,
+        0,
+        `Should never settle after restart for: ${testCase.name}`,
+      );
+      assert.deepEqual(
+        JSON.parse(readFileSync(journalPath, "utf8")),
+        [],
+        `Disqualified entry should be cleared from journal for: ${testCase.name}`,
+      );
+    }
+
+    // Explicit user follow-up via T3.dispatch after restart immediately cancels the restored watcher.
+    const stateDir = makeStateDir();
+    const journalPath = join(stateDir, "pending-settles.json");
+    const clock = new FakeClock();
+    const before = new AutoSettler(new MockTransport(), {
+      stateDir,
+      initialDelayMs: 100,
+      graceMs: 100,
+      now: clock.now,
+      setTimer: clock.setTimer,
+      clearTimer: clock.clearTimer,
+    });
+    assert.equal(before.watch("t-user-follow", "r-1", "lookups"), true);
+    before.stop();
+
+    const transportAfter = new MockTransport();
+    transportAfter.on("t3_thread_read", () =>
+      completedSnapshot({
+        threadId: "t-user-follow",
+        runId: "r-1",
+        thread: { projectId: "proj-assistant", title: "Termine für morgen" },
+      }),
+    );
+    transportAfter.on("t3_thread_send", () => ({ runId: "r-2", delivery: "started" }));
+    transportAfter.on("t3_thread_organize", () => ({ sequence: 1 }));
+
+    const settlerAfter = new AutoSettler(transportAfter, {
+      stateDir,
+      initialDelayMs: 100,
+      graceMs: 100,
+      now: clock.now,
+      setTimer: clock.setTimer,
+      clearTimer: clock.clearTimer,
+    });
+    assert.equal(settlerAfter.isWatching("t-user-follow"), true);
+
+    const t3After = new T3(transportAfter, testConfig(stateDir), settlerAfter);
+    const sent = await t3After.dispatch("dev-1", {
+      sessionId: "s-after",
+      requestId: "req-follow",
+      projectId: "proj-assistant",
+      threadId: "t-user-follow",
+      message: "Und zeig mir die Details zum ersten Termin.",
+    });
+    assert.equal(sent.threadId, "t-user-follow");
+    assert.equal(settlerAfter.isWatching("t-user-follow"), false);
+    assert.deepEqual(JSON.parse(readFileSync(journalPath, "utf8")), []);
+
+    await clock.advance(500);
+    assert.equal(transportAfter.calls.filter(c => c.name === "t3_thread_organize").length, 0);
+  });
+
+  it("rejects expired and malformed entries on restart and enforces original startedAt maxWaitMs", async () => {
+    // 1. Entry already past maxWaitMs at restart is rejected and pruned from disk immediately without any MCP calls.
+    {
+      const stateDir = makeStateDir();
+      const journalPath = join(stateDir, "pending-settles.json");
+      const clock = new FakeClock();
+      const before = new AutoSettler(new MockTransport(), {
+        stateDir,
+        initialDelayMs: 100,
+        graceMs: 200,
+        maxWaitMs: 5_000,
+        now: clock.now,
+        setTimer: clock.setTimer,
+        clearTimer: clock.clearTimer,
+      });
+      assert.equal(before.watch("t-expired", "r-exp", "lookups"), true);
+      before.stop();
+
+      await clock.advance(5_000);
+      const transportAfter = new MockTransport();
+      const after = new AutoSettler(transportAfter, {
+        stateDir,
+        initialDelayMs: 100,
+        graceMs: 200,
+        maxWaitMs: 5_000,
+        now: clock.now,
+        setTimer: clock.setTimer,
+        clearTimer: clock.clearTimer,
+      });
+      assert.equal(after.isWatching("t-expired"), false);
+      assert.equal(after.activeCount, 0);
+      assert.deepEqual(JSON.parse(readFileSync(journalPath, "utf8")), []);
+      assert.equal(statSync(journalPath).mode & 0o777, 0o600);
+      await clock.advance(5_000);
+      assert.equal(transportAfter.calls.length, 0);
+    }
+
+    // 2. Entry restored close to maxWaitMs keeps original startedAt and aborts instead of settling past deadline.
+    {
+      const stateDir = makeStateDir();
+      const journalPath = join(stateDir, "pending-settles.json");
+      const clock = new FakeClock();
+      const before = new AutoSettler(new MockTransport(), {
+        stateDir,
+        initialDelayMs: 100,
+        graceMs: 300,
+        maxWaitMs: 5_000,
+        now: clock.now,
+        setTimer: clock.setTimer,
+        clearTimer: clock.clearTimer,
+      });
+      assert.equal(before.watch("t-near-exp", "r-near", "lookups"), true);
+      before.stop();
+
+      await clock.advance(4_750); // Only 250ms left; poll (+100ms) + grace (+300ms) exceeds 5_000ms.
+      const transportAfter = new MockTransport();
+      transportAfter.on("t3_thread_read", () => completedSnapshot({ threadId: "t-near-exp", runId: "r-near" }));
+      transportAfter.on("t3_thread_organize", () => ({ sequence: 1 }));
+
+      const after = new AutoSettler(transportAfter, {
+        stateDir,
+        initialDelayMs: 100,
+        graceMs: 300,
+        maxWaitMs: 5_000,
+        now: clock.now,
+        setTimer: clock.setTimer,
+        clearTimer: clock.clearTimer,
+      });
+      assert.equal(after.isWatching("t-near-exp"), true);
+      await clock.advance(500);
+      assert.equal(after.activeCount, 0);
+      assert.equal(transportAfter.calls.filter(c => c.name === "t3_thread_organize").length, 0);
+      assert.deepEqual(JSON.parse(readFileSync(journalPath, "utf8")), []);
+    }
+
+    // 3. Mixed expired / future / invalid rows alongside one valid row: only the valid row restores and settles.
+    {
+      const stateDir = makeStateDir();
+      const journalPath = join(stateDir, "pending-settles.json");
+      const clock = new FakeClock();
+      writeFileSync(
+        journalPath,
+        JSON.stringify([
+          { threadId: "t-old", runId: "r-old", mode: "lookups", startedAt: clock.nowMs - 6_000 },
+          { threadId: "t-future", runId: "r-future", mode: "lookups", startedAt: clock.nowMs + 1_000 },
+          { threadId: "t-bad-mode", runId: "r-bm", mode: "off", startedAt: clock.nowMs - 100 },
+          { threadId: "t-missing-run", mode: "lookups", startedAt: clock.nowMs - 100 },
+          null,
+          { threadId: "t-valid", runId: "r-valid", mode: "lookups", startedAt: clock.nowMs - 500 },
+        ]),
+        { mode: 0o600 },
+      );
+
+      const transport = new MockTransport();
+      transport.on("t3_thread_read", () => completedSnapshot({ threadId: "t-valid", runId: "r-valid" }));
+      transport.on("t3_thread_organize", () => ({ sequence: 1 }));
+
+      const settler = new AutoSettler(transport, {
+        stateDir,
+        initialDelayMs: 50,
+        graceMs: 50,
+        maxWaitMs: 5_000,
+        now: clock.now,
+        setTimer: clock.setTimer,
+        clearTimer: clock.clearTimer,
+      });
+      assert.equal(settler.activeCount, 1);
+      assert.equal(settler.isWatching("t-valid"), true);
+      assert.equal(settler.isWatching("t-old"), false);
+      assert.equal(settler.isWatching("t-future"), false);
+      assert.equal(settler.isWatching("t-bad-mode"), false);
+      // Restore immediately prunes expired/malformed rows on disk while preserving 0600 permissions.
+      assert.deepEqual(JSON.parse(readFileSync(journalPath, "utf8")), [
+        { threadId: "t-valid", runId: "r-valid", mode: "lookups", startedAt: clock.nowMs - 500 },
+      ]);
+      assert.equal(statSync(journalPath).mode & 0o777, 0o600);
+
+      await clock.advance(200);
+      assert.equal(settler.activeCount, 0);
+      assert.deepEqual(
+        transport.calls.filter(c => c.name === "t3_thread_organize").map(c => c.args),
+        [{ threadId: "t-valid", action: "settle" }],
+      );
+      assert.deepEqual(JSON.parse(readFileSync(journalPath, "utf8")), []);
+      assert.equal(statSync(journalPath).mode & 0o777, 0o600);
+    }
+
+    // 4. Corrupt or non-array journal never crashes startup.
+    const origWarn = console.warn;
+    console.warn = () => {};
+    try {
+      for (const raw of ["{corrupt-json", '{"not":"an-array"}']) {
+        const stateDir = makeStateDir();
+        writeFileSync(join(stateDir, "pending-settles.json"), raw, { mode: 0o600 });
+        const clock = new FakeClock();
+        const settler = new AutoSettler(new MockTransport(), {
+          stateDir,
+          initialDelayMs: 50,
+          graceMs: 50,
+          now: clock.now,
+          setTimer: clock.setTimer,
+          clearTimer: clock.clearTimer,
+        });
+        assert.equal(settler.activeCount, 0);
+      }
+    } finally {
+      console.warn = origWarn;
+    }
   });
 });
 

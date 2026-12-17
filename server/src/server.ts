@@ -126,7 +126,7 @@ export function gateway(config: Config, t3 = new T3(new McpClient(config.mcp), c
     const abort = new AbortController();
     res.on("close", () => { if (!res.writableEnded) abort.abort(); });
     if (route === "GET /v1/bootstrap") {
-      const { projects, models, defaultProject } = await t3.catalog();
+      const { projects, models, defaultProject } = await t3.catalog(url.searchParams.get("fresh") === "1");
       return json(res, { projects, models, defaultProjectId: defaultProject.id,
         mainThreads: t3.mainThreads(device.id).filter(m => projects.some(p => p.id === m.projectId)),
         mode: config.live.mode, liveModels: liveModels[config.live.mode], voices: voices[config.live.mode], access: config.mcp.access, version: 1 });
@@ -146,6 +146,8 @@ export function gateway(config: Config, t3 = new T3(new McpClient(config.mcp), c
       throttle.check("call:" + device.id, 12);
       const data = await body(req);
       if (typeof data.sdp !== "string") invalid();
+      if (data.mode !== undefined && data.mode !== config.live.mode)
+        throw new PublicError(409, "voice_mode", "Der Sprachzugang wurde geändert. Bitte die Verbindung aktualisieren.");
       if (starting.has(device.id)) throw new PublicError(409, "connecting", "Anruf wird bereits verbunden.");
       starting.add(device.id);
       try {
@@ -159,9 +161,23 @@ export function gateway(config: Config, t3 = new T3(new McpClient(config.mcp), c
       if (!Number.isSafeInteger(cursor) || cursor < 0) invalid();
       return json(res, await t3.threads((q.get("q") || "").slice(0, 256), q.get("project") || "", cursor, abort.signal));
     }
+    if (route === "GET /v1/messages") {
+      const q = url.searchParams;
+      const before = q.has("before") ? Number(q.get("before")) : undefined;
+      const item = q.has("item") ? value(q.get("item"), 1024) : undefined;
+      const offset = q.has("offset") ? Number(q.get("offset")) : undefined;
+      if ((before !== undefined && (!Number.isSafeInteger(before) || before < 0 || item)) ||
+          (offset !== undefined && (!Number.isSafeInteger(offset) || offset < 0)) ||
+          (!!item !== (offset !== undefined))) invalid();
+      return json(res, await t3.history(value(q.get("id"), 512), before, item, offset, abort.signal));
+    }
     if (route === "GET /v1/thread") {
       const q = url.searchParams;
-      return json(res, await t3.detail(value(q.get("id"), 512), q.get("run") || undefined, q.get("full") === "1", abort.signal));
+      const id = value(q.get("id"), 512), run = q.get("run") || undefined, full = q.get("full") === "1";
+      const waitMs = Number(q.get("waitMs") || 0);
+      if (!Number.isSafeInteger(waitMs) || waitMs < 0 || waitMs > 5000) invalid();
+      return json(res, !full && waitMs ? await t3.watch(id, run, waitMs, abort.signal)
+        : await t3.detail(id, run, full, abort.signal));
     }
     if (route === "POST /v1/main-thread") {
       const data = await body(req);
@@ -182,6 +198,10 @@ export function gateway(config: Config, t3 = new T3(new McpClient(config.mcp), c
         if (data.autoSettle !== "off" && data.autoSettle !== "lookups" && data.autoSettle !== "all") invalid();
         cmd.autoSettle = data.autoSettle;
       }
+      // Earlier phones sent a speech request without the threadMode field. Give those
+      // callers the same one-main-per-project behaviour, respecting explicit destinations.
+      cmd.threadMode ??= "project";
+      cmd.autoSettle ??= "lookups";
       if (data.threadId) cmd.threadId = value(data.threadId, 512);
       if (data.fallbackProjectId) cmd.fallbackProjectId = value(data.fallbackProjectId, 512);
       if (data.model) { cmd.model = value(data.model); cmd.provider = value(data.provider); }

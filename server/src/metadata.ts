@@ -13,7 +13,7 @@ const child = /\b(?:unteragenten?|sub ?agents?|subagenten?)\b/;
 const threads = /\b(?:threads?|threats?|treads?|freds?|chats?|laeufe|auftraege|aufgaben|jobs?|agenten?|tasks?|agents?)\b/;
 const t3 = /\b(?:t|tee|ti|tier) ?(?:3|drei|three)(?: ?(?:code|kode))?\b/g;
 const count = /\b(?:wie ?viel(?:e|en)?|anzahl|zaehle|how many|number of|count)\b/;
-const introduction = /^(?:(?:und|du|okay|ok|also|gut|bitte|mal|kurz|hey|hallo|noch|eben|mir|einmal|denn|kannst du|koenntest du|wuerdest du|magst du|sag|sage|sagen|zeig|zeige|zeigen|nenn|nenne|nennen|gib|gibst du|guck|schau|schaue|sieh|nach|pruef|pruefe|verrate|please|can you|tell me|show me) )*/;
+const introduction = /^(?:(?:aehm?|mhm+|hm+|ach|so|ja|genau|dann|und|du|okay|ok|also|gut|bitte|mal|kurz|hey|hallo|noch|eben|mir|einmal|denn|kannst du|koenntest du|wuerdest du|magst du|sag|sage|sagen|zeig|zeige|zeigen|nenn|nenne|nennen|gib|gibst du|guck|schau|schaue|sieh|nach|pruef|pruefe|verrate|please|can you|tell me|show me) )*/;
 const request = /^(?:wie ?viel\w*|welche\w*|wie steht es um|wie ist (?:der )?status|wie sieht es|was|wer|sind|laufen|warten|hat|hast du|gibt es|liste|alle|eine liste|die anzahl|anzahl|zaehle|status|uebersicht|einen? ueberblick|eine uebersicht|list|how many|what|which|are|count|number of)\b/;
 const extraAction = /\b(?:und dann|und (?:bitte|starte|oeffne|stoppe|beende|lege|setze|analysiere|schicke?|sende|erstelle|fasse|recherchiere|aendere|such\w*|schreib\w*|bearbeite|sag\w*|erklaere?|zeige?|mach\w*|pruefe?)|anschliessend|ausserdem|danach|loesche?|schliesse?|abbrechen|starte\w*|stoppen|beenden|erstellen|erzeugen|schreiben|loeschen|aendern|senden|zusammenfassen|and then|then|delete|create|start|stop|cancel|send|change|update|build|fix|fork)\b/;
 
@@ -64,6 +64,18 @@ export function metadataQuery(text: string, projects: Project[], hints: Record<s
   if (filter === "all" && !inT3 && !project && !withChildren && !/\bthreads?\b/.test(clean)) return;
   if (filter === "all" && !total && !/\b(?:liste|alle|gibt es|anzahl|list|welche threads (?:gibt|habe|hast))\b/.test(clean)) return;
   return { topic: "threads", filter, count: total, project, children: withChildren };
+}
+
+// A short elided follow-up may refer to a T3 count from this call. Never carry the
+// subject across conversations or turn a second instruction into a metadata lookup.
+export function expandThreadCount(text: string) {
+  return "Wie viele Threads " + normalize(text).replace(introduction, "");
+}
+
+export function threadCountFollowUp(text: string) {
+  if (text.length > 110) return false;
+  const core = normalize(text).replace(introduction, "");
+  return /^(?:(?:wie ?viele?|welche|how many|which) )?(?:(?:davon|sind|sind es|gerade|jetzt|aktuell|momentan|noch|denn|auch|im moment|are|of those) )*(?:aktiv\w*|laufen\w*|wart\w*|offen\w*|abgeschlossen\w*|erledigt\w*|fertig\w*|fehlgeschlagen\w*|active|running|done|waiting)(?: (?:sind|davon|es|gerade|noch|jetzt|bitte))*$/.test(core);
 }
 
 export function isChild(t: Thread) {

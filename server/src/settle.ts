@@ -1,3 +1,5 @@
+import { join } from "node:path";
+import { atomic, read } from "./devices.js";
 import { McpError } from "./mcp.js";
 import { normalize } from "./routing.js";
 import type { T3Transport } from "./t3.js";
@@ -67,6 +69,7 @@ export interface TimerHandle {
 }
 
 export interface SettleOptions {
+  stateDir?: string;
   initialDelayMs?: number;
   maxDelayMs?: number;
   backoffFactor?: number;
@@ -80,7 +83,7 @@ export interface SettleOptions {
 }
 
 const LEAD_IN_RE =
-  /^(?:(?:hey|hi|hallo|hello|guten (?:morgen|tag|abend)|servus|moin|okay|ok|du|sag mal|kurze frage|eine kurze frage|mal eine frage|quick question|excuse me|entschuldigung)(?: t3(?: talk| code)?)?[\s,.:!]+)+/iu;
+  /^(?:(?:aehm?|ähm?|mhm+|mm+|hm+|ah|ach(?: so)?|also|ja|gut|genau|na(?: gut)?|prima|danke|alles klar|super|und|dann|hey|hi|hallo|hello|guten (?:morgen|tag|abend)|servus|moin|okay|ok|du|sag mal|kurze frage|eine kurze frage|mal eine frage|quick question|excuse me|entschuldigung)(?: t3(?: talk| code)?)?[\s,.:!]+)+/iu;
 
 const PROJECT_PREFIX_RE =
   /^(?:(?:in|im|bei|unter|fuer|for) (?:dem projekt |projekt |project )?[\p{L}\d_-]+(?: [\p{L}\d_-]+){0,2}\s*[:,]\s*)/iu;
@@ -203,7 +206,10 @@ export function isQuickLookup(message: string): boolean {
   if (/`|\s--[a-z0-9]/i.test(collapsed) || /https?:\/\/\S+/i.test(collapsed)) return false;
   if (FILE_OR_PATH_RE.test(collapsed)) return false;
 
-  let body = collapsed.replace(LEAD_IN_RE, "").trim();
+  let body = collapsed.replace(LEAD_IN_RE, "").trim()
+    .replace(/^(?:(?:ich (?:wollte|möchte|moechte|würde) (?:gerne? |mal )*(?:wissen|fragen)|ich (?:hätte|haette) (?:da )?eine (?:kurze )?frage|sag mir (?:bitte )?mal)[\s,.:!]+)+/iu, "")
+    .replace(/^(?:(?:bitte |in |einen? |einem |einer |als |im |(?:starte|mach|öffne|leg) )*(?:neue\w*|separate\w*|eigene\w*|parallele\w*) (?:thread|auftrag|aufgabe|chat)\b(?: an)?[\s,.:!\-–]+|(?:nebenbei|separat|parallel(?: dazu)?|in parallel)[\s,.:!]+|(?:as a |in a )?(?:new|separate) (?:thread|task)[\s,.:!]+)/iu, "")
+    .replace(LEAD_IN_RE, "").trim();
   body = body.replace(PROJECT_PREFIX_RE, "").trim();
   if (!body) return false;
 
@@ -232,7 +238,8 @@ export function isQuickLookup(message: string): boolean {
     return false;
   }
 
-  const core = clean.replace(POLITE_LEAD_RE, "");
+  const core = clean.replace(POLITE_LEAD_RE, "")
+    .replace(/^(?:ich wuerde gerne wissen|ich moechte wissen|ich wuesste gerne|i would like to know) /, "");
   if (
     DIRECT_QUESTION_STARTER_RE.test(core) ||
     DE_LOOKUP_REQUEST_RE.test(core) ||
@@ -315,7 +322,7 @@ function evaluateSnapshot(
   }
 
   const runs = Array.isArray(snap.recentRuns) ? snap.recentRuns : [];
-  if (runs.some(r => r.runId !== runId || r.status === "queued")) return "disqualify";
+  if (runs.some(r => r.runId !== runId)) return "disqualify";
 
   const targetRun = runs.find(r => r.runId === runId);
   if (NON_SUCCESS_STATUSES.has(t.status) || (targetRun && NON_SUCCESS_STATUSES.has(targetRun.status))) {
@@ -439,6 +446,8 @@ export class AutoSettler {
   private readonly clearTimer: (timer: TimerHandle) => void;
 
   private readonly jobs = new Map<string, WatchedJob>();
+  private readonly file?: string;
+  private restoring = false;
   private readonly completed = new Map<string, number>();
 
   constructor(private readonly transport: T3Transport, options: SettleOptions = {}) {
@@ -452,6 +461,46 @@ export class AutoSettler {
     this.now = options.now ?? Date.now;
     this.setTimer = options.setTimer ?? defaultSetTimer;
     this.clearTimer = options.clearTimer ?? defaultClearTimer;
+    if (options.stateDir) {
+      this.file = join(options.stateDir, "pending-settles.json");
+      this.restore();
+    }
+  }
+
+  private restore() {
+    if (!this.file) return;
+    this.restoring = true;
+    let prune = false;
+    try {
+      const rows = read<unknown>(this.file);
+      if (!Array.isArray(rows)) return;
+      for (const row of rows.slice(-this.maxTracked)) {
+        const { threadId, runId, mode, startedAt } = row ?? {};
+        if (typeof threadId !== "string" || !threadId || threadId.length > 512 ||
+            typeof runId !== "string" || !runId || runId.length > 512 ||
+            !Number.isSafeInteger(startedAt) || startedAt > this.now() ||
+            this.now() - startedAt >= this.maxWaitMs || (mode !== "lookups" && mode !== "all")) continue;
+        // Never resume a grace decision from disk. Check the current T3 state twice again.
+        this.watch(threadId, runId, mode, startedAt);
+      }
+      prune = rows.length !== this.jobs.size;
+    } catch {
+      console.warn("T3 Talk could not load pending settlements.");
+    } finally {
+      this.restoring = false;
+      if (prune) this.save();
+    }
+  }
+
+  private save() {
+    if (!this.file || this.restoring) return;
+    try {
+      atomic(this.file, Array.from(this.jobs.values(), ({threadId, runId, mode, startedAt}) =>
+        ({threadId, runId, mode, startedAt})));
+    } catch {
+      // The launch has already succeeded. Never tell a phone to retry the actual command.
+      console.warn("Pending settlements could not be saved. Continuing in memory.");
+    }
   }
 
   get activeCount(): number {
@@ -466,6 +515,7 @@ export class AutoSettler {
     threadId: string | undefined,
     runId: string | null | undefined,
     mode: AutoSettleMode = "lookups",
+    startedAt = this.now(),
   ): boolean {
     if (mode === "off") return false;
     const tid = threadId?.trim();
@@ -492,13 +542,14 @@ export class AutoSettler {
       threadId: tid,
       runId: rid,
       mode,
-      startedAt: this.now(),
+      startedAt,
       delayMs: Math.min(this.maxDelayMs, Math.round(Math.max(1, this.initialDelayMs) * this.backoffFactor)),
       phase: "polling",
       errors: 0,
       cancelled: false,
     };
     this.jobs.set(tid, job);
+    this.save();
     this.arm(job, this.initialDelayMs);
     return true;
   }
@@ -507,10 +558,20 @@ export class AutoSettler {
     return this.finish(threadId);
   }
 
+  /** Detach local timers on service shutdown. Outstanding work stays in the journal. */
   stop(): void {
-    for (const tid of [...this.jobs.keys()]) {
-      this.finish(tid);
+    for (const job of this.jobs.values()) {
+      job.cancelled = true;
+      if (job.timer !== undefined) this.clearTimer(job.timer);
+      job.abort?.abort();
     }
+    this.jobs.clear();
+  }
+
+  /** A completion observed by a handset removes the remainder of exponential backoff. */
+  completedRun(threadId: string, runId?: string | null) {
+    const job = this.jobs.get(threadId);
+    if (job && job.runId === runId && job.phase === "polling" && !job.abort) this.arm(job, 0);
   }
 
   private pruneCompleted(): void {
@@ -554,6 +615,7 @@ export class AutoSettler {
     job.abort?.abort();
     job.abort = undefined;
     this.jobs.delete(threadId);
+    this.save();
     this.completed.set(threadId, this.now());
     return true;
   }

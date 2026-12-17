@@ -38,8 +38,9 @@ function instructions(speech: Speech, direct = false) {
 export const liveInstructions = instructions(speechOptions({}, "api"));
 
 type Message = {
-  id?: number; method?: string; result?: { thread?: { id?: string }; account?: { type?: string } };
-  error?: { message?: string }; params?: { message?: string; sdp?: string };
+  id?: number; method?: string; result?: { thread?: { id?: string }; account?: { type?: string };
+    config?: { mcp_servers?: Record<string, unknown> } };
+  error?: { message?: string }; params?: { message?: string; sdp?: string; authMode?: string | null };
 };
 type Send = (message: unknown) => void;
 
@@ -47,12 +48,26 @@ type Send = (message: unknown) => void;
 async function codexSession<T>(codex: string, signal: AbortSignal,
     step: (m: Message, send: Send, cwd: string) => T | undefined): Promise<T> {
   const cwd = tmpdir();
-  const child = spawn(codex, ["app-server", "--stdio"], {
+  signal.throwIfAborted();
+  // Only for this short-lived signalling process. No changes to the user's Codex or T3 config.
+  const child = spawn(codex, ["app-server", "--stdio", "--disable", "apps", "--disable", "plugins",
+    "--disable", "remote_plugin", "--disable", "shell_snapshot", "--disable", "hooks",
+    "--disable", "code_mode_host", "--enable", "skip_host_skill_discovery"], {
     cwd, stdio: ["pipe", "pipe", "ignore"],
     env: { HOME: process.env.HOME, PATH: process.env.PATH, CODEX_HOME: process.env.CODEX_HOME,
       XDG_RUNTIME_DIR: process.env.XDG_RUNTIME_DIR, LANG: "C.UTF-8" },
   });
-  const stop = () => { if (child.exitCode == null && !child.killed) child.kill(); };
+  let stopping = false;
+  const stop = () => {
+    if (stopping || child.exitCode != null || child.signalCode != null) return;
+    stopping = true;
+    child.stdin.end();
+    child.kill();
+    const kill = setTimeout(() => {
+      if (child.exitCode == null && child.signalCode == null) child.kill("SIGKILL");
+    }, 1400).unref();
+    child.once("close", () => clearTimeout(kill));
+  };
   child.on("error", stop);
   child.stdin.on("error", stop);
   signal.addEventListener("abort", stop, { once: true });
@@ -60,10 +75,12 @@ async function codexSession<T>(codex: string, signal: AbortSignal,
   try {
     signal.throwIfAborted();
     send({ id: 1, method: "initialize", params: {
-      clientInfo: { name: "t3talk", version: "0.3.0" }, capabilities: { experimentalApi: true },
+      clientInfo: { name: "t3talk", version: "0.4.0" }, capabilities: { experimentalApi: true },
     } });
     for await (const line of createInterface({ input: child.stdout })) {
       const m = JSON.parse(line) as Message;
+      if (signal.aborted) break;
+      if (m.method === "account/updated" && m.params?.authMode === null) throw signIn();
       if (m.error || m.method === "thread/realtime/error") {
         const description = String(m.error?.message || m.params?.message);
         if (/401|not logged in|not authenticated|sign in/i.test(description)) throw signIn();
@@ -85,7 +102,6 @@ async function codexSession<T>(codex: string, signal: AbortSignal,
     if (e instanceof PublicError) throw e;
   } finally {
     signal.removeEventListener("abort", stop);
-    child.stdin.end();
     stop();
   }
   throw new PublicError(502, "live_codex", "Codex konnte GPT-Live nicht verbinden. Anmeldung und Codex-Version prüfen.");
@@ -112,26 +128,131 @@ export async function voiceList(config: LiveConfig, language: string, signal: Ab
   });
 }
 
-/** Hand the WebRTC session to the phone before it connects. No Codex turn is started. */
-export async function chatgpt(codex: string, sdp: string, signal: AbortSignal, direct = false,
-    speech = speechOptions({}, "chatgpt")): Promise<string> {
-  return codexSession(codex, signal, (m, send, cwd) => {
+type Start = { sdp: string; direct: boolean; speech: Speech };
+
+/**
+ * Prepare only the empty local transport. A handset SDP, speech options and permission to
+ * start realtime arrive together, at checkout. The process can never serve a second call.
+ */
+function prepareCodex(codex: string) {
+  const lifetime = new AbortController();
+  const cancel = () => lifetime.abort();
+  let start: ((request: Start) => void) | undefined;
+  let request: Start | undefined;
+  let claimed = false;
+  let submitted = false;
+  let done = false;
+  const timer = setTimeout(cancel, 24_000).unref();
+  const answer = codexSession<string>(codex, lifetime.signal, (m, send, cwd) => {
     if (m.id === 2) {
+      send({ id: 5, method: "config/read", params: { includeLayers: false, cwd } });
+    } else if (m.id === 5 && m.result) {
+      // An empty map alone merges with the user's entries. Disable each inherited server
+      // in this ephemeral helper. Only the T3 agent should connect to project tools.
+      const names = Object.keys(m.result.config?.mcp_servers ?? {});
+      const mcp_servers = Object.fromEntries(names.map(name => [name, { enabled: false }]));
       send({ id: 3, method: "thread/start", params: {
-        cwd, ephemeral: true, sandbox: "read-only", approvalPolicy: "never",
-        config: { mcp_servers: {}, web_search: "disabled" },
+        cwd, ephemeral: true, sandbox: "read-only", approvalPolicy: "never", environments: [],
+        config: { mcp_servers, web_search: "disabled" },
         developerInstructions: "Transport setup only. T3 Code handles all work in separate threads.",
       } });
-    } else if (m.id === 3 && m.result?.thread?.id) {
-      send({ id: 4, method: "thread/realtime/start", params: {
-        threadId: m.result.thread.id, clientManagedHandoffs: true, version: "v3",
-        transport: { type: "webrtc", sdp }, prompt: instructions(speech, direct), includeStartupContext: false,
-        initialItems: [{ role: "developer", text: delivery(speech) }],
-        delegationAckFiller: speech.reactions !== "quiet",
-        model: speech.model, outputModality: "audio",
-      } });
-    } else if (m.method === "thread/realtime/sdp" && m.params?.sdp) return m.params.sdp;
+    } else if (m.id === 3 && m.result?.thread?.id && !start) {
+      const threadId = m.result.thread.id;
+      clearTimeout(timer);
+      start = ({sdp, direct, speech}) => {
+        if (submitted || lifetime.signal.aborted || done) return;
+        submitted = true;
+        send({ id: 4, method: "thread/realtime/start", params: {
+          threadId, clientManagedHandoffs: true, version: "v3",
+          transport: { type: "webrtc", sdp }, prompt: instructions(speech, direct), includeStartupContext: false,
+          initialItems: [{ role: "developer", text: delivery(speech) }],
+          delegationAckFiller: speech.reactions !== "quiet",
+          model: speech.model, outputModality: "audio",
+        } });
+      };
+      if (request) start(request);
+    } else if (submitted && m.method === "thread/realtime/sdp" && m.params?.sdp) return m.params.sdp;
   });
+  const clean = () => { done = true; clearTimeout(timer); start = undefined; request = undefined; };
+  // An idle helper may exit, e.g. after logout. Handle this even if nobody calls.
+  answer.then(clean, clean);
+  return {
+    cancel,
+    get ended() { return done || lifetime.signal.aborted; },
+    get submitted() { return submitted; },
+    get prepared() { return !!start && !claimed && !done && !lifetime.signal.aborted; },
+    async take(input: Start, signal: AbortSignal) {
+      if (claimed) throw new Error("Transport already used");
+      claimed = true;
+      signal.addEventListener("abort", cancel, { once: true });
+      try {
+        if (signal.aborted) cancel();
+        else if (start) start(input);
+        else request = input;
+        return await answer;
+      } finally {
+        signal.removeEventListener("abort", cancel);
+        cancel();
+      }
+    },
+  };
+}
+
+/** Cold path used without a standby process. No session exists before a real client offer. */
+export async function chatgpt(codex: string, sdp: string, signal: AbortSignal, direct = false,
+    speech = speechOptions({}, "chatgpt")): Promise<string> {
+  return prepareCodex(codex).take({sdp, direct, speech}, signal);
+}
+
+/** One standby per gateway, regardless of phone count. No mic, SDP or Live quota while idle. */
+export function createLiveRuntime(config: LiveConfig, enabled = true) {
+  let slot: ReturnType<typeof prepareCodex> | undefined;
+  const active = new Set<ReturnType<typeof prepareCodex>>();
+  let closed = false;
+  const warm = () => {
+    if (enabled && !closed && config.mode === "chatgpt" && (!slot || slot.ended))
+      slot = prepareCodex(config.codex);
+  };
+  const connect: typeof chatgpt = async (codex, sdp, signal, direct = false, speech = speechOptions({}, "chatgpt")) => {
+    if (closed || signal.aborted) throw new PublicError(503, "closing", "Verbindung beendet.");
+    if (!enabled || codex !== config.codex || config.mode !== "chatgpt")
+      return chatgpt(codex, sdp, signal, direct, speech);
+    // No yield between selection and removal. Never share credentials, SDP or responses.
+    const standby = slot && !slot.ended ? slot : undefined;
+    let worker = standby ?? prepareCodex(codex);
+    slot = undefined;
+    active.add(worker);
+    try {
+      try {
+        return await worker.take({sdp, direct, speech}, signal);
+      } catch (error) {
+        // The helper may have exited at checkout. Retry only before submitting an SDP.
+        if (!standby || worker.submitted || closed || signal.aborted ||
+            !(error instanceof PublicError) || error.code !== "live_codex") throw error;
+        active.delete(worker);
+        worker = prepareCodex(codex);
+        active.add(worker);
+        return await worker.take({sdp, direct, speech}, signal);
+      }
+    } finally {
+      active.delete(worker);
+      // Refill only on demand, never spin-restart an exited or signed-out helper.
+      setImmediate(warm).unref();
+    }
+  };
+  warm();
+  return {
+    call: (settings: LiveConfig, sdp: string, voice: string, signal: AbortSignal) =>
+      createCall(settings, sdp, voice, signal, fetch, connect),
+    get ready() { return !!slot?.prepared; },
+    warm,
+    close() {
+      closed = true;
+      slot?.cancel();
+      slot = undefined;
+      active.forEach(worker => worker.cancel());
+    },
+  };
 }
 
 function limit() {

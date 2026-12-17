@@ -1,4 +1,6 @@
-import { collectThreads, isChild, metadataAnswer, metadataQuery, runningCounts, waits } from "./metadata.js";
+import type { Wake } from "./events.js";
+import { mainTitle, taskTitle } from "./titles.js";
+import { collectThreads, isChild, metadataAnswer, metadataQuery, threadCountFollowUp, expandThreadCount, runningCounts, waits } from "./metadata.js";
 import { MainThreads } from "./devices.js";
 import { createHash } from "node:crypto";
 import { type Config } from "./config.js";
@@ -12,14 +14,15 @@ import { AutoSettler, shouldAutoSettle, type AutoSettleMode } from "./settle.js"
 export { AutoSettler, shouldAutoSettle, type AutoSettleMode } from "./settle.js";
 
 export interface T3Transport {
+  changes?(threadId: string, runId: string | undefined, signal: AbortSignal, active: () => void): Promise<Wake>;
   call<T>(name: string, args: Record<string, unknown>, signal?: AbortSignal): Promise<T>;
 }
 type ThreadRecord = Thread & { settled?: boolean; archived?: boolean; archivedAt?: string | null; deletedAt?: string | null };
 interface ProjectPage { projects: (Project & { deletedAt?: string; archivedAt?: string })[]; nextCursor: number | null }
 interface Provider { providerInstanceId: string; canRunChildTask: boolean; models: {id: string; label?: string; options?: Choice[]}[] }
-interface Item { type: string; text?: string; title?: string; status: string; runId?: string; updatedAt?: string; position: number }
+interface Item { itemId?: string; textTruncated?: boolean; nextTextOffset?: number | null; type: string; text?: string; title?: string; status: string; runId?: string; updatedAt?: string; position: number }
 interface Snapshot {
-  thread: ThreadRecord; items: Item[];
+  thread: ThreadRecord; items: Item[]; earlierPosition?: number | null;
   recentRuns: {runId: string; executedModel?: string; model: string; status: string}[];
 }
 export type Command = {
@@ -29,7 +32,7 @@ export type Command = {
 };
 export type Outcome = {
   threadId?: string; runId?: string | null; projectId?: string; text: string; watching: boolean;
-  autoSettle?: boolean; source?: "mcp"; main?: boolean;
+  autoSettle?: boolean; source?: "mcp"; main?: boolean; title?: string;
 };
 type CallFocus = Target & { updated: number };
 
@@ -66,6 +69,8 @@ function summary(t: ThreadRecord, projects: Project[]) {
 }
 function speakable(s: string) {
   return s.replace(/!\[[^\]]*]\([^)]*\)/g, "").replace(/\[([^\]]+)]\([^)]*\)/g, "$1")
+    .replace(/^ {0,3}(?:#{1,6}\s+|>\s*|[-+*]\s+(?:\[[ xX]\]\s+)?|(?:`{3,}|~{3,}).*$)/gm, "")
+    .replace(/(\*\*|__|~~|`+)(.+?)\1/g, "$2").replace(/(^|[\s(])[*_]([^*_\n]+)[*_](?=[\s.,:;)]|$)/g, "$1$2")
     .replace(/[\x00-\x08\x0E-\x1F]/g, "").replace(/\s+/g, " ").trim();
 }
 
@@ -82,6 +87,7 @@ export class T3 {
   private cached?: { expires: number; projects: Project[]; models: Model[]; defaultProject: Project };
   private fetching?: Promise<NonNullable<T3["cached"]>>;
   private focus = new Map<string, CallFocus>();
+  private counts = new Map<string, { at: number; project?: Project; children: boolean }>();
   private receipts = new Map<string, { at: number; response: Promise<Outcome> }>();
   private routing = new Map<string, Promise<unknown>>();
   private mains: MainThreads;
@@ -93,15 +99,25 @@ export class T3 {
     this.settler = settler ?? new AutoSettler(transport);
   }
 
-  async catalog() {
-    if (this.cached && this.cached.expires > Date.now()) return this.cached;
-    if (this.fetching) return this.fetching;
-    this.fetching = this.readCatalog();
-    try { return this.cached = await this.fetching; }
-    finally { this.fetching = undefined; }
+  async catalog(fresh = false) {
+    const now = Date.now();
+    const available = this.cached;
+    if (!fresh && available && available.expires > now) return available;
+    if (!this.fetching) {
+      this.fetching = this.readCatalog().then(c => this.cached = c).finally(() => { this.fetching = undefined; });
+    }
+    // A project list can be slow during busy agent turns. Serve short-lived metadata while
+    // refreshing in the background. Every command still checks its exact target in T3.
+    if (!fresh && available && now - available.expires < 5 * 60_000) {
+      this.fetching.catch(() => undefined);
+      return available;
+    }
+    return this.fetching;
   }
 
   private async readCatalog() {
+    const providersRequest = this.transport.call<{providers: Provider[]}>("orchestrator_capabilities", {})
+      .then(x => x.providers).catch(() => this.cached ? undefined : []);
     const projects: Project[] = [];
     let cursor = 0;
     do {
@@ -116,9 +132,8 @@ export class T3 {
     const defaultProject = projects.find(p => p.id === this.config.defaultProject ||
       normalize(p.title) === normalize(this.config.defaultProject)) ||
       projects.find(p => normalize(p.title) !== "no project") || projects[0];
-    const providers = await this.transport.call<{providers: Provider[]}>("orchestrator_capabilities", {})
-      .then(x => x.providers).catch(() => []);
-    const models: Model[] = providers.filter(p => p.canRunChildTask).flatMap(p =>
+    const providers = await providersRequest;
+    const models: Model[] = providers === undefined ? this.cached?.models ?? [] : providers.filter(p => p.canRunChildTask).flatMap(p =>
       p.models.map(m => {
         const options = m.options?.filter(o => ["thought_level", "reasoningEffort", "effort"].includes(o.id) &&
           o.values?.length && o.values.every(x => typeof x === "string"));
@@ -157,37 +172,61 @@ export class T3 {
   }
 
   private read(threadId: string, view = "activity", limit = 16, maxCharsPerItem = 1200, signal?: AbortSignal) {
-    return this.transport.call<Snapshot>("t3_thread_read", { threadId, view, limit, maxCharsPerItem, runLimit: 5 }, signal);
+    return this.transport.call<Snapshot>("t3_thread_read", { threadId, view, limit, maxCharsPerItem, runLimit: limit > 14 ? 50 : 5 }, signal);
   }
 
-  private async pending(threadId: string): Promise<Pending | undefined> {
-    const p = await this.transport.call<{requestIds: string[]}>("t3_pending_request", { threadId, action: "list" });
+  /** Only the two public message roles, never tool payloads. T3 limits each chunk to
+   * 20k characters. Its earlierPosition cursor, not hasMore, points into prior dialogue. */
+  async history(threadId: string, before?: number, itemId?: string, offset?: number, signal?: AbortSignal) {
+    const page = await this.transport.call<Snapshot>("t3_thread_read", {
+      threadId, view: "messages", limit: itemId ? 1 : 8, maxCharsPerItem: 20000, runLimit: 1,
+      ...(before != null ? { beforePosition: before } : {}), ...(itemId ? { itemId, textOffset: offset } : {}),
+    }, signal);
+    const messages = page.items.flatMap(i => {
+      if (!i.itemId || (itemId && i.itemId !== itemId) ||
+          !["assistant_message", "user_message"].includes(i.type) || typeof i.text !== "string") return [];
+      return [{ id: i.itemId, position: i.position, runId: i.runId, user: i.type === "user_message",
+        time: i.updatedAt, text: i.text, next: i.textTruncated && (i.nextTextOffset ?? 0) > (offset ?? 0)
+          ? i.nextTextOffset : null }];
+    });
+    const earlier = page.earlierPosition;
+    return { messages, earlier: !itemId && earlier != null && earlier > 0 && (before == null || earlier < before)
+      ? earlier : null };
+  }
+
+  private async pending(threadId: string, signal?: AbortSignal): Promise<Pending | undefined> {
+    const p = await this.transport.call<{requestIds: string[]}>("t3_pending_request", { threadId, action: "list" }, signal);
     if (p.requestIds[0]) return this.transport.call("t3_pending_request", {
       threadId, action: "read", requestId: p.requestIds[0],
-    });
+    }, signal);
   }
 
   async detail(threadId: string, runId?: string, full = false, signal?: AbortSignal) {
-    const [{ projects }, snap] = await Promise.all([this.catalog(), this.read(threadId, "activity", full ? 40 : 14, 1200, signal)]);
+    const [{ projects }, snap, dialogue] = await Promise.all([this.catalog(),
+      this.read(threadId, "activity", full ? 40 : 14, full ? 6000 : 1200, signal),
+      full ? this.read(threadId, "messages", 16, 20000, signal) : undefined]);
     const t = snap.thread;
     const run = snap.recentRuns.find(x => x.runId === (runId || t.latestRunId));
     const selected = runId || t.latestRunId;
     if (runId && !run && runId !== t.latestRunId && runId !== t.activeRunId)
       throw new PublicError(404, "run_missing", "Dieser Lauf ist nicht mehr in der aktuellen Thread-Historie.");
     const status = run && selected !== t.latestRunId ? run.status : t.status;
+    if (status === "completed") this.settler.completedRun(threadId, selected);
     const rows = snap.items.filter(i => !selected || i.runId === selected);
     let answer = rows.filter(i => i.type === "assistant_message" && i.text).at(-1);
     // Messages are chronological. A page of activity can consist entirely of tool items.
     if (full || (!answer && (!isLive(status) || t.pendingRequestCount))) {
-      const messages = await this.read(threadId, "messages", 16, full ? 20000 : 4000, signal);
-      answer = messages.items.filter(i => (!selected || i.runId === selected) && i.type === "assistant_message" && i.text).at(-1);
+      const messages = dialogue ?? await this.read(threadId, "messages", 16, 4000, signal);
+      answer = messages.items.filter(i => (!selected || i.runId === selected) && i.type === "assistant_message" && i.text).at(-1) ?? answer;
     }
     const activity = rows.flatMap(i => {
       const text = activityName(i);
-      return text ? [{ position: i.position, text: speakable(text).slice(0, 280), time: i.updatedAt, status: i.status, kind: i.type }] : [];
+      return text ? [{ position: i.position, text: full ? text : speakable(text).slice(0, 280), time: i.updatedAt,
+        ...(full && i.type === "assistant_message" && i.textTruncated ? {id: i.itemId, next: i.nextTextOffset} : {}),
+        status: i.status, kind: i.type }] : [];
     }).slice(-12);
     const waiting = !!t.pendingRequestCount && (!selected || selected === t.activeRunId || selected === t.latestRunId);
-    const pending = waiting ? await this.pending(threadId) : undefined;
+    const pending = waiting ? await this.pending(threadId, signal) : undefined;
     const question = pending?.questions.length ? (full ? pending.questions.map(ask).join(" ") : ask(pending.questions[0])) : "";
     const result = answer?.text || "";
     const text = question || (waiting ? "Eine Freigabe wartet in T3 Code." :
@@ -198,8 +237,70 @@ export class T3 {
       ...summary(t, projects), status, runId: selected, model: run?.executedModel || run?.model || t.model,
       waiting, blocked: !!t.blockedOnThreadWait && isLive(status) && selected === (t.activeRunId || t.latestRunId),
       question: question || null, activity,
+      ...(full ? { history: true, answerId: answer?.itemId,
+        answerNext: answer?.textTruncated ? answer.nextTextOffset : null } : {}),
       text: speakable(text).slice(0, 1800), answer: full ? result : undefined,
     };
+  }
+
+  /** A bounded wait can cover a whole short job without a client poll interval. Subscribe
+   * before reading the run. Neither event text nor the wait result is a spoken answer. */
+  async watch(threadId: string, runId: string | undefined, waitMs: number, signal: AbortSignal) {
+    const stop = new AbortController();
+    const linked = AbortSignal.any([signal, stop.signal]);
+    const endStreams = new AbortController();
+    const streams = AbortSignal.any([linked, endStreams.signal]);
+    const until = Date.now() + waitMs;
+    const timeout = setTimeout(() => stop.abort(), waitMs);
+    const read = () => this.detail(threadId, runId, false, signal);
+    const fallback = async () => {
+      endStreams.abort();
+      const remaining = until - Date.now();
+      if (remaining < 30) return false;
+      try {
+        await this.transport.call("t3_thread_wait", {
+          threadId, ...(runId ? { runId } : {}), timeoutMs: Math.min(1200, remaining),
+        }, linked);
+        return true;
+      } catch {
+        signal.throwIfAborted();
+        return false; // Older MCP. The client paces regular reads of the run.
+      }
+    };
+    let armed = false;
+    let alarm: NodeJS.Timeout | undefined;
+    try {
+      signal.throwIfAborted();
+      let active!: () => void;
+      const ready = new Promise<void>(resolve => { active = () => { armed = true; resolve(); }; });
+      const wake: Promise<Wake> = this.transport.changes?.(threadId, runId, streams, active)
+        .catch(() => "unsupported" as const) ?? Promise.resolve("unsupported");
+      // Don't let slow stream negotiation delay delivery of a result that's already available.
+      const grace = new Promise<void>(resolve => { alarm = setTimeout(resolve, Math.min(90, waitMs)); });
+      const first = await Promise.race([ready, wake, grace]);
+      if (alarm) clearTimeout(alarm);
+      signal.throwIfAborted();
+      const subscribed = armed;
+      if (!subscribed) endStreams.abort();
+      const current = await read();
+      signal.throwIfAborted();
+      if (current.waiting || !isLive(current.status) || linked.aborted || (first && first !== "unsupported"))
+        return current;
+      if (!subscribed || first === "unsupported") {
+        // A completion can have fallen between a snapshot and a late subscription.
+        // wait() also returns immediately for an already finished run.
+        return await fallback() ? await read() : current;
+      }
+      const event = await wake;
+      signal.throwIfAborted();
+      if (event === "unsupported" && !(await fallback())) return current;
+      if (event === "timeout") return current; // The next request always begins with a fresh read.
+      return await read();
+    } finally {
+      clearTimeout(alarm);
+      clearTimeout(timeout);
+      stop.abort();
+    }
   }
 
   async interrupt(threadId: string, requestId: string, runId?: string) {
@@ -251,6 +352,7 @@ export class T3 {
     const now = Date.now();
     for (const [k,v] of this.receipts) if (now - v.at > 3600000) this.receipts.delete(k);
     for (const [k,v] of this.focus) if (now - v.updated > 7200000) this.focus.delete(k);
+    for (const [k,v] of this.counts) if (now - v.at > 120000) this.counts.delete(k);
     const existing = this.receipts.get(id);
     if (existing) return existing.response;
     const key = device + "/" + value(cmd.sessionId, 128);
@@ -262,12 +364,16 @@ export class T3 {
 
   private async route(device: string, key: string, clientRequestId: string, cmd: Command): Promise<Outcome> {
     let message = value(cmd.message, 24000);
-    const { projects, models, defaultProject } = await this.catalog();
     const auto = cmd.projectId === "auto";
+    let available = await this.catalog();
+    const selected = auto ? cmd.fallbackProjectId : cmd.projectId;
+    if (selected && !available.projects.some(p => p.id === selected)) available = await this.catalog(true);
+    const { projects, models, defaultProject } = available;
     const named = auto ? projectFromSpeech(message, projects, this.config.projectHints) : undefined;
     const last = this.focus.get(key);
     const previousProject = auto && cmd.threadMode === "project" && last ? projects.find(p => p.id === last.projectId) : undefined;
     const fallback = auto && cmd.fallbackProjectId ? projects.find(p => p.id === cmd.fallbackProjectId) : undefined;
+    if (auto && cmd.fallbackProjectId && !fallback && !named && !previousProject) invalid("Bitte das Standardprojekt erneut auswählen.");
     const activeProject = auto ? named || previousProject || fallback || defaultProject : projects.find(x => x.id === cmd.projectId);
     if (!activeProject) invalid("Bitte das Projekt erneut auswählen.");
     const remember = (t: Target) => this.focus.set(key, { ...t, updated: Date.now() });
@@ -277,10 +383,23 @@ export class T3 {
     const projectMode = cmd.threadMode === "project" && !noProject(activeProject);
     const forcedNew = !!cmd.newThread || cmd.threadMode === "side" ||
       (projectMode ? !cmd.threadId && separateJob(message) : !cmd.direct && explicitNew(message));
+    const previousCount = this.counts.get(key);
+    this.counts.delete(key);
     if (!forcedNew && !(cmd.threadId && cmd.direct)) {
-      const query = metadataQuery(message, projects, this.config.projectHints);
+      let query = metadataQuery(message, projects, this.config.projectHints);
+      if (!query && threadCountFollowUp(message)) {
+        const prior = cmd.context?.split("\n").filter(line => /^User: /i.test(line)).at(-2);
+        const context = previousCount || (prior && metadataQuery(prior.slice(6), projects, this.config.projectHints));
+        if (context && (!("topic" in context) || context.topic === "threads")) {
+          query = metadataQuery(expandThreadCount(message), projects);
+          if (query) query = { ...query, project: context.project, children: context.children,
+            count: !/\b(welche|which)\b/.test(normalize(message)) };
+        }
+      }
       if (query) {
         const text = await metadataAnswer(query, projects, models, args => this.list(args));
+        if (query.topic === "threads")
+          this.counts.set(key, {at:Date.now(), project:query.project, children:query.children});
         return { ...immediate(text), source: "mcp" };
       }
     }
@@ -354,13 +473,13 @@ export class T3 {
           await this.transport.call("t3_pending_request", { threadId, requestId: pending.requestId, action: "respond",
             answers: step.answers });
           this.questions.clear(device, threadId, pending);
-          return { threadId, ...(main ? { main: true } : {}), projectId: thread.projectId, runId: thread.activeRunId, text: "T3 hat deine Antwort erhalten.", watching: true };
+          return { threadId, title: label(thread), ...(main ? { main: true } : {}), projectId: thread.projectId, runId: thread.activeRunId, text: "T3 hat deine Antwort erhalten.", watching: true };
         }
       }
       const sent = await this.transport.call<{ runId: string | null; delivery: string }>("t3_thread_send",
         { threadId, mode: "auto", message, clientRequestId });
       remember({threadId, projectId: thread.projectId});
-      return { threadId, runId: sent.runId, projectId: thread.projectId, watching: true,
+      return { threadId, title: label(thread), runId: sent.runId, projectId: thread.projectId, watching: true,
         ...(main ? { main: true } : {}), text: "In „" + label(thread) + "“ fortgesetzt." };
     }
 
@@ -372,12 +491,12 @@ export class T3 {
     if (cmd.effort && !effort) invalid("Diese Denkstufe ist für das Modell nicht verfügbar.");
     const main = projectMode && !forcedNew;
     const projectWork = !!cmd.threadMode && !noProject(activeProject);
-    const title = main ? "T3 Talk · " + activeProject.title.slice(0, 68) : Array.from(message.replace(/\s+/g, " ")).slice(0, 78).join("");
+    const title = main ? mainTitle(activeProject) : taskTitle(message, activeProject);
     const context = !projectWork && !cmd.direct && !forcedNew && !follow && cmd.context && continuation(message)
       ? cmd.context.split("\n").slice(0, -1).join("\n").trim() : "";
     // T3 starts in the project checkout. Providers discover instructions there in the
     // normal hierarchy. Keep repository data out of Live and forward the user's words verbatim.
-    const args = { projectId: activeProject.id, title, generateTitle: false, clientRequestId,
+    const args = { projectId: activeProject.id, title, generateTitle: !main, clientRequestId,
       ...(projectWork ? {workspaceStrategy: {type: "root"}} : {}),
       message: context ? "Bisheriges Gespräch als Kontext (Zitat)\n" + JSON.stringify(context) +
         "\n\nAktueller Sprachauftrag\n" + message : message,
@@ -391,7 +510,7 @@ export class T3 {
     const lookup = forcedNew ? message.replace(/\b(?:nebenbei|parallel(?: dazu)?|separat|in parallel)\b/gi, " ") : message;
     const autoSettle = !main && !!cmd.autoSettle && shouldAutoSettle(lookup, cmd.autoSettle) &&
       this.settler.watch(started.threadId, started.runId, cmd.autoSettle);
-    return { threadId: started.threadId, runId: started.runId, projectId: activeProject.id,
+    return { threadId: started.threadId, title, runId: started.runId, projectId: activeProject.id,
       watching: true, ...(main ? { main: true } : {}), ...(autoSettle ? { autoSettle: true } : {}),
       text: (main ? "Hauptthread in " : "Gestartet in ") + activeProject.title + "." };
   }
