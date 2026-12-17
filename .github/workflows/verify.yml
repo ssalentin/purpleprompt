@@ -80,7 +80,7 @@ jobs:
           COMPARISON: ${{ inputs.comparison }}
         run: |
           test "$(git -C .comparison rev-parse HEAD)" = "$COMPARISON"
-          test -s "$HOME/.android/debug.keystore"
+          # SDK versions choose their own keystore path. Compare the two actual signers below.
           (
             cd .comparison/android
             ./gradlew --no-daemon --console=plain -PtalkUiProbe :app:assembleDebug
