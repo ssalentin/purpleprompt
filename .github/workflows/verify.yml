@@ -32,7 +32,11 @@ jobs:
       - name: Build, lint and run Android tests
         working-directory: android
         run: |
-          sdkmanager --install 'platforms;android-36' 'build-tools;36.0.0' 'build-tools;35.0.0' >/dev/null
+          sdkbin=$(dirname "$(find "$ANDROID_HOME/cmdline-tools" -type f -name sdkmanager -print -quit)")
+          echo "$sdkbin" >>"$GITHUB_PATH"
+          if ! test -s "$ANDROID_HOME/platforms/android-36/android.jar" || ! test -x "$ANDROID_HOME/build-tools/36.0.0/aapt2"; then
+            "$sdkbin/sdkmanager" --install 'platforms;android-36' 'build-tools;36.0.0' 'build-tools;35.0.0' >/dev/null
+          fi
           ./gradlew --no-daemon --console=plain testDebugUnitTest lintDebug assembleDebug
           python ../scripts/verify-apk.py app/build/outputs/apk/debug/app-debug.apk
       - name: Verify the installed APK on Android 15
