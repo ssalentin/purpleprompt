@@ -91,6 +91,27 @@ class ConversationTest {
             projects = listOf(Project("a", "web-shop"), Project("b", "Web Shop")))).size)
     }
 
+    @Test fun notificationTracksCallWorkAndRedactsPrivateContent() {
+        begin()
+        val service = org.robolectric.Robolectric.buildService(CallService::class.java).create().get()
+        val job = api.jobs.first()
+        val key = call.jobs.accepted(Dispatch(job.id, job.runId, "OK", true), job.title, Talk.current)
+        call.jobs.observed(key, job.copy(activity = listOf(ActivityLine("secret", "", "file_edit", status = "running"))))
+        val notice = service.notification()
+        assertEquals(android.app.Notification.VISIBILITY_PRIVATE, notice.visibility)
+        val text = notice.extras.getCharSequence(android.app.Notification.EXTRA_BIG_TEXT).toString()
+        assertTrue(text.contains(job.title))
+        assertTrue(text.contains("Ändert Dateien"))
+        assertTrue(text.contains(job.model))
+        assertFalse(text.contains("secret"))
+        assertEquals("1 läuft", notice.publicVersion.extras.getCharSequence(android.app.Notification.EXTRA_TEXT))
+        call.jobs.observed(key, job.copy(waiting = true, question = "Geheim"))
+        assertTrue(CallNotice.current().line.contains("Rückfrage"))
+        assertFalse(CallNotice.current().details.contains("Geheim"))
+        call.jobs.observed(key, job.copy(status = "completed"))
+        assertEquals("1 fertig", CallNotice.current().summary)
+    }
+
     @Test fun greetsOnceAndYieldsTheFloorToSpeech() {
         begin(s = Speech(greeting = "personal", salutation = "Moin, wie geht’s?"))
         advance(600)

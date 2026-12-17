@@ -4,6 +4,7 @@
 
 ## Unreleased
 
+- Follow the current task, model and progress in the expandable Android call notification. Hidden lock-screen content shows only general call status and task counts.
 - Switch the active project by voice during a call. The app confirms the selection and keeps the next call’s default unchanged.
 
 - Voice tasks get clearer headings that keep the question, action and time together. The call screen, task list, details and spoken status use the same heading for each task, even when several share a main thread.

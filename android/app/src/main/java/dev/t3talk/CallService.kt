@@ -100,6 +100,12 @@ class CallService : Service() {
                 { events -> PhoneSpeech(applicationContext, Talk.speech, events) } else null)
             Talk.previous = null
             Talk.call = session
+            Talk.notificationChanged = {
+                if (!refreshPending) {
+                    refreshPending = true
+                    main.postDelayed(refreshNotice, 500)
+                }
+            }
             Talk.error = null
             var launching = true
             audio = CallAudio(this, { route ->
@@ -131,20 +137,27 @@ class CallService : Service() {
         }
     }
 
-    private fun notification(): Notification {
+    private var refreshPending = false
+    private val refreshNotice = Runnable { refreshPending = false; update() }
+    private var lastNotice: CallNotice? = null
+
+    internal fun notification(content: CallNotice = CallNotice.current()): Notification {
         fun pending(action: String, request: Int) = PendingIntent.getService(this, request,
             Intent(this, CallService::class.java).setAction(action), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val session = Talk.call
         val open = PendingIntent.getActivity(this, 1, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
+        val public = Notification.Builder(this, CHANNEL)
+            .setSmallIcon(R.drawable.wave)
+            .setContentTitle(content.title)
+            .setContentText(content.summary)
+            .setOngoing(true)
+            .build()
         return Notification.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.wave)
-            .setContentTitle(when {
-                session == null || session.began == 0L -> "T3 Talk verbindet …"
-                session.navigation -> "T3 Talk · Ansage läuft"
-                session.muted -> "T3 Talk · Stummgeschaltet"
-                else -> "T3 Talk · Im Gespräch"
-            })
-            .setContentText(session?.route ?: "GPT-Live")
+            .setContentTitle(content.title)
+            .setContentText(content.line)
+            .setStyle(Notification.BigTextStyle().bigText(content.details))
+            .setPublicVersion(public)
             .setContentIntent(open)
             .setOngoing(true).setOnlyAlertOnce(true).setCategory(Notification.CATEGORY_SERVICE)
             .setVisibility(Notification.VISIBILITY_PRIVATE)
@@ -155,13 +168,20 @@ class CallService : Service() {
 
     private fun update() {
         if (!closing && Talk.call != null) {
-            getSystemService(NotificationManager::class.java).notify(NOTICE, notification())
+            val content = CallNotice.current()
+            if (content == lastNotice) return
+            getSystemService(NotificationManager::class.java).notify(NOTICE, notification(content))
+            lastNotice = content
         }
     }
 
     private fun finishCall(message: String?) {
         if (closing) return
         closing = true
+        Talk.notificationChanged = null
+        main.removeCallbacks(refreshNotice)
+        refreshPending = false
+        lastNotice = null
         main.removeCallbacks(renew)
         overlay?.close()
         overlay = null
@@ -197,6 +217,28 @@ class CallService : Service() {
         fun action(context: Context, action: String) {
             val intent = Intent(context, CallService::class.java).setAction(action)
             if (action == START) context.startForegroundService(intent) else context.startService(intent)
+        }
+    }
+}
+
+internal data class CallNotice(val title: String, val summary: String, val line: String, val details: String) {
+    companion object {
+        fun current(): CallNotice {
+            val call = Talk.call
+            val title = when {
+                call == null || call.began == 0L -> "T3 Talk verbindet …"
+                call.navigation -> "T3 Talk · Ansage läuft"
+                call.muted -> "T3 Talk · Stummgeschaltet"
+                else -> "T3 Talk · Im Gespräch"
+            }
+            val route = call?.route.orEmpty()
+            val work = call?.let { WorkStatus.current(it.jobs.entries, it.sending, Talk.catalog) }
+                ?: return CallNotice(title, route, route, route)
+            val summary = if (call.jobs.size == 0) "Übergabe an T3" else call.jobs.summary
+            val line = listOf(work.action, work.actor).filter { it.isNotBlank() }.joinToString(" · ")
+            val details = listOf(line, work.title.take(100), summary, route).distinct()
+                .filter { it.isNotBlank() }.joinToString("\n")
+            return CallNotice(title, summary, line, details)
         }
     }
 }

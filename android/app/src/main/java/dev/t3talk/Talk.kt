@@ -215,7 +215,10 @@ internal object Talk {
         }
     }
 
+    var notificationChanged: (() -> Unit)? = null
+
     fun notifyUi() {
+        notificationChanged?.invoke()
         changed?.invoke()
         assistantChanged?.invoke()
         bars.toList().forEach { it.render() }

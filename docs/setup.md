@@ -181,6 +181,10 @@ Bei einer manuellen Installation baust du für ein Update den Dienst erneut, fü
   &nbsp;&nbsp;<img src="../assets/screens/history.webp" width="31%" alt="Den Hauptthread öffnen, neu beginnen oder wechseln">
 </p>
 
+### Aufträge auf dem Sperrbildschirm
+
+Erlaube Benachrichtigungen für T3 Talk und den Kanal **Sprachgespräche** auf dem Sperrbildschirm. Ziehe die laufende Meldung auf, um Arbeitsschritt, Modell, Auftrag und Anzahl der laufenden oder abgeschlossenen Aufgaben zu sehen. Bei verborgenen privaten Inhalten zeigt Android je nach Einstellung nur den Gesprächsstatus und die Anzahl oder blendet die Meldung ganz aus.
+
 ### Standardprojekt festlegen
 
 1. Öffne das Zahnrad und tippe auf **Standardprojekt**.
