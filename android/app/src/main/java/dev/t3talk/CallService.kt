@@ -18,6 +18,7 @@ import android.os.PowerManager
 import dev.t3talk.audio.CallAudio
 
 class CallService : Service() {
+    private var overlay: FloatingCall? = null
     private var audio: CallAudio? = null
     private var wake: PowerManager.WakeLock? = null
     private var closing = false
@@ -38,6 +39,11 @@ class CallService : Service() {
             setShowBadge(false)
             lockscreenVisibility = Notification.VISIBILITY_PRIVATE
         })
+    }
+
+    override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
+        super.onConfigurationChanged(newConfig)
+        overlay?.rotate()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -71,7 +77,10 @@ class CallService : Service() {
                     main.postDelayed({ tone.release() }, 230)
                 }
             }, ::finishCall)
+            Talk.previous = null
             Talk.call = session
+            overlay = runCatching { FloatingCall(this) }.getOrNull()
+            overlay?.sync()
             Talk.error = null
             Talk.lastHeard = ""
             Talk.notifyUi()
@@ -79,7 +88,8 @@ class CallService : Service() {
                 session.route = route
                 Talk.notifyUi()
                 update()
-            }, { finishCall("Gespräch durch einen anderen Anruf oder eine Audio-App unterbrochen.") })
+            }, { finishCall("Gespräch durch einen anderen Anruf oder eine Audio-App unterbrochen.") },
+                { session.navigation(it); update() })
             audio?.start()
             if (closing) return
             wake = getSystemService(PowerManager::class.java)
@@ -103,6 +113,7 @@ class CallService : Service() {
             .setSmallIcon(R.drawable.wave)
             .setContentTitle(when {
                 session == null || session.began == 0L -> "T3 Talk verbindet …"
+                session.navigation -> "T3 Talk · Ansage läuft"
                 session.muted -> "T3 Talk · Stummgeschaltet"
                 else -> "T3 Talk · Im Gespräch"
             })
@@ -125,7 +136,9 @@ class CallService : Service() {
         if (closing) return
         closing = true
         main.removeCallbacks(renew)
-        Talk.call?.close()
+        overlay?.close()
+        overlay = null
+        Talk.call?.let { Talk.previous = it.jobs.takeIf { jobs -> jobs.size > 0 }; it.close() }
         Talk.call = null
         audio?.stop()
         audio = null

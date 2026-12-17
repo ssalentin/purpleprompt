@@ -50,6 +50,7 @@ internal data class Catalog(
     val mode: String,
     val voices: List<String>,
     val access: String,
+    val liveModels: List<String> = emptyList(),
 ) {
     fun project(id: String) = if (id == "auto") "Automatisch" else
         projects.firstOrNull { it.id == id }?.title?.let(::displayProject) ?: "Projekt wählen"
@@ -68,7 +69,7 @@ internal data class Job(
     val id: String, val title: String, val status: String, val projectId: String,
     val project: String, val model: String, val runId: String?, val updatedAt: String,
     val text: String, val answer: String, val waiting: Boolean, val activity: List<ActivityLine>,
-    val link: String?, val children: Int, val parent: String?,
+    val link: String?, val children: Int, val parent: String?, val settled: Boolean = false,
 ) {
     val live get() = status in setOf("preparing", "queued", "starting", "running", "waiting")
     val state get() = when {
@@ -78,17 +79,21 @@ internal data class Job(
         status == "preparing" || status == "starting" -> "Startet"
         status == "running" -> "Läuft"
         status == "failed" -> "Fehler"
+        status == "unknown" -> "Status offen"
         status in setOf("cancelled", "interrupted", "rolled_back") -> "Gestoppt"
         status == "found" -> "Treffer"
+        settled -> "Erledigt · abgelegt"
         else -> "Fertig"
     }
 }
 internal data class JobPage(val jobs: List<Job>, val next: Int?, val active: Int)
-internal data class Dispatch(val id: String?, val runId: String?, val text: String, val watching: Boolean)
+internal data class Dispatch(val id: String?, val runId: String?, val text: String, val watching: Boolean,
+    val projectId: String? = null, val autoSettle: Boolean = false)
 internal data class Answer(val sdp: String, val subscription: Boolean) {
     override fun toString() = "Answer(subscription=$subscription)"
 }
-internal data class Selection(val projectId: String, val agent: Agent?, val threadId: String? = null)
+internal data class Selection(val projectId: String, val agent: Agent?, val threadId: String? = null,
+    val autoSettle: String = "off")
 internal fun id() = UUID.randomUUID().toString()
 
 private fun JSONObject.str(key: String) = (opt(key) as? String)?.takeIf(String::isNotBlank)
@@ -100,13 +105,14 @@ private fun job(r: JSONObject) = Job(
     displayProject(r.optString("project", "T3")), r.str("model") ?: "", r.str("runId"), r.str("updatedAt").orEmpty(),
     r.str("text").orEmpty(), r.str("answer").orEmpty(), r.optBoolean("waiting"),
     r.optJSONArray("activity").items { ActivityLine(it.getString("text"), it.optString("time"), it.optString("kind")) },
-    r.str("link"), r.optInt("children"), r.str("parent"),
+    r.str("link"), r.optInt("children"), r.str("parent"), r.optBoolean("settled"),
 )
 
 internal interface TalkApi {
     val address: String
     fun catalog(): Catalog
-    fun createSession(sdp: String, voice: String, direct: Boolean): Answer
+    fun createSession(sdp: String, voice: String, direct: Boolean, speech: Speech): Answer
+    fun voices(language: String, apply: String? = null): VoiceList
     fun threads(query: String = "", project: String? = null, cursor: Int = 0): JobPage
     fun detail(thread: String, run: String? = null, full: Boolean = false): Job
     fun dispatch(session: String, key: String, target: Selection, message: String, context: String, direct: Boolean = false): Dispatch
@@ -134,11 +140,24 @@ internal class Gateway(private val device: DeviceCredentials) : TalkApi {
                     option?.str("default"))
             },
             r.getString("mode"), List(voices.length()) { voices.getString(it) }, r.getString("access"),
+            r.optJSONArray("liveModels")?.let { values -> List(values.length()) { values.getString(it) } }.orEmpty(),
         )
     }
 
-    override fun createSession(sdp: String, voice: String, direct: Boolean): Answer {
-        val r = request(address, "session", device.token, JSONObject().put("sdp", sdp).put("voice", voice).put("direct", direct))
+    override fun voices(language: String, apply: String?): VoiceList {
+        val r = if (apply == null) get("voices", mapOf("language" to language)) else
+            request(address, "voice", device.token, JSONObject().put("language", language)
+                .put("scope", "chatgpt-account").put("voice", apply))
+        return VoiceList(r.getString("scope") == "account", r.getString("selected"),
+            r.getJSONArray("voices").items {
+                SpokenVoice(it.getString("id"), it.getString("name"), it.optString("accent"),
+                    it.str("preview")?.takeIf { url -> previewUrl.matches(url) })
+            })
+    }
+
+    override fun createSession(sdp: String, voice: String, direct: Boolean, speech: Speech): Answer {
+        val r = request(address, "session", device.token, JSONObject().put("sdp", sdp).put("voice", voice)
+            .put("direct", direct).put("speech", speech.forSession()))
         return Answer(r.getString("sdp"), r.getString("mode") == "chatgpt")
     }
 
@@ -155,9 +174,10 @@ internal class Gateway(private val device: DeviceCredentials) : TalkApi {
         val payload = JSONObject().put("sessionId", session).put("requestId", key).put("projectId", target.projectId)
             .put("threadId", target.threadId).put("message", message).put("context", context.takeIf(String::isNotBlank))
             .put("provider", target.agent?.provider).put("model", target.agent?.model)
-            .put("effort", target.agent?.effort).put("direct", direct)
+            .put("effort", target.agent?.effort).put("direct", direct).put("autoSettle", target.autoSettle)
         val r = request(address, "dispatch", device.token, payload)
-        return Dispatch(r.str("threadId"), r.str("runId"), r.getString("text"), r.getBoolean("watching"))
+        return Dispatch(r.str("threadId"), r.str("runId"), r.getString("text"), r.getBoolean("watching"),
+            r.str("projectId"), r.optBoolean("autoSettle"))
     }
 
     override fun interrupt(job: Job) {
@@ -168,6 +188,7 @@ internal class Gateway(private val device: DeviceCredentials) : TalkApi {
     override fun revoke() { request(address, "device", device.token, delete = true) }
 
     companion object {
+        private val previewUrl = Regex("""https://persistent\.oaistatic\.com/voice/previews/[\w.-]+\.m4a""")
         private val client = OkHttpClient.Builder()
             .connectTimeout(9, TimeUnit.SECONDS).readTimeout(35, TimeUnit.SECONDS)
             .callTimeout(40, TimeUnit.SECONDS).followSslRedirects(false).followRedirects(false)

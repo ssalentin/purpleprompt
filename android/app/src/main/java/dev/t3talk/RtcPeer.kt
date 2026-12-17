@@ -25,6 +25,7 @@ internal interface VoicePeer {
     fun answer(sdp: String)
     fun send(text: String)
     fun microphone(enabled: Boolean)
+    fun playout(enabled: Boolean) = Unit
     fun shutdown(closeFrame: String?)
 }
 
@@ -141,6 +142,11 @@ internal class RtcPeer(context: Context, private val listener: VoiceListener) : 
     override fun microphone(enabled: Boolean) = rtc {
         adm?.setMicrophoneMute(!enabled)
         mic?.setEnabled(enabled)
+    }
+
+    override fun playout(enabled: Boolean) = rtc {
+        // Keep the receiver synchronized during brief navigation instructions.
+        adm?.setSpeakerMute(!enabled)
     }
 
     private fun transmit(text: String): Boolean {

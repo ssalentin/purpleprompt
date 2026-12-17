@@ -32,7 +32,10 @@ internal class DemoApi(val subscription: Boolean = true) : TalkApi {
             ActivityLine("Die Tests laufen. Ich prüfe noch den signierten Build.", "2026-03-16T08:43:00Z", "assistant_message")),
         null, 0, null,
     )
-    override fun createSession(sdp: String, voice: String, direct: Boolean) = Answer("sample-answer", subscription)
+    override fun voices(language: String, apply: String?) = VoiceList(subscription, apply ?: "sonna", listOf(
+        SpokenVoice("sonna", "Sonna", "Deutsch", null), SpokenVoice("miko", "Miko", "Deutsch", null),
+    ))
+    override fun createSession(sdp: String, voice: String, direct: Boolean, speech: Speech) = Answer("sample-answer", subscription)
     override fun threads(query: String, project: String?, cursor: Int) =
         JobPage(jobs.filter { it.title.contains(query, ignoreCase = true) }, null, 2)
     override fun detail(thread: String, run: String?, full: Boolean) = result ?: jobs.first { it.id == thread }

@@ -20,7 +20,23 @@ internal class Jobs(private val host: MainActivity) {
         val api = Talk.api ?: return
         val p = open("Aufträge")
         val box = p.column
-        val search = box.add(field("Thread suchen"))
+        val conversation = Talk.conversation
+        var here = conversation != null
+        val filters = box.add(line())
+        val local = filters.add(label(if (Talk.call == null) "Letztes Gespräch" else "Gespräch", 14, light, true), 0, 46, 1f)
+        val global = filters.add(label("Alle Projekte", 14, light, true), 0, 46, 1f, start = 6)
+        filters.visibility = if (conversation == null) View.GONE else View.VISIBLE
+        fun scope() {
+            listOf(local, global).forEach {
+                val selected = if (it === local) here else !here
+                it.gravity = Gravity.CENTER
+                it.isSelected = selected
+                it.isFocusable = true
+                it.setTextColor(if (selected) ink else lilac)
+                it.background = press(if (selected) lilac else quiet)
+            }
+        }
+        val search = box.add(field("Thread suchen"), top = 10)
         search.imeOptions = EditorInfo.IME_ACTION_SEARCH
         val actions = box.add(line(), top = 10)
         actions.add(button("Schreiben", false) { write() }, 0, WRAP, 1f, end = 8)
@@ -34,8 +50,27 @@ internal class Jobs(private val host: MainActivity) {
         var query = ""
         var fetching = false
         var change = 0
+        var revision = -1
         fun load(cursor: Int = 0) {
             val current = ++change
+            if (here && conversation != null) {
+                fetching = false
+                page = 0
+                revision = conversation.revision
+                results.removeAllViews()
+                val items = conversation.entries.filter { it.title.contains(query, true) || it.project.contains(query, true) }
+                if (items.isEmpty()) {
+                    results.add(label(if (query.isBlank()) "Hier erscheinen die Aufträge aus diesem Gespräch. Andere T3-Threads findest du unter „Alle Projekte“."
+                        else "Keine passenden Aufträge.", 15, soft), top = 18)
+                } else {
+                    results.add(label(conversation.summary, 15, lilac, true), top = 16)
+                    section(results, "In Arbeit", items.filter { it.live && !it.needsAttention && it.status != "queued" }, true)
+                    section(results, "Wartet", items.filter { it.needsAttention || it.status == "queued" }, true)
+                    section(results, "Abgeschlossen", items.filter { it.status == "completed" || it.status == "idle" }, true)
+                    section(results, "Weitere", items.filterNot { it.live || it.waiting || it.status == "completed" || it.status == "idle" }, true)
+                }
+                return
+            }
             val q = query
             fetching = true
             val old = results.childCount
@@ -51,9 +86,12 @@ internal class Jobs(private val host: MainActivity) {
                         Talk.jobs = data.jobs
                         Talk.notifyUi()
                     }
-                    val live = data.jobs.filter { it.live }
-                    val rest = data.jobs.filterNot { it.live }
-                    if (live.isNotEmpty()) section(results, "Aktiv", live)
+                    val roots = data.jobs.filter { it.parent == null }
+                    val live = roots.filter { it.live }
+                    val rest = roots.filterNot { it.live }
+                    section(results, "In Arbeit", live.filterNot { it.needsAttention || it.status == "queued" })
+                    section(results, "Wartet", live.filter { it.needsAttention || it.status == "queued" })
+                    section(results, "Unteragenten", data.jobs.filter { it.parent != null })
                     if (rest.isNotEmpty()) section(results, if (q.isBlank()) "Zuletzt" else "Treffer", rest)
                     if (data.jobs.isEmpty()) results.add(label("Keine passenden Aufträge.", 15, soft), top = 22)
                     data.next?.let { next ->
@@ -86,24 +124,31 @@ internal class Jobs(private val host: MainActivity) {
                 }.also { main.postDelayed(it, 425) }
             }
         })
+        local.setOnClickListener { if (!here) { here = true; scope(); load() } }
+        global.setOnClickListener { if (here) { here = false; scope(); results.removeAllViews(); load() } }
+        scope()
         p.show()
         load()
         val refresh = object : Runnable {
             override fun run() {
                 if (!p.isShowing) return
-                if (page == 0 && query.isEmpty() && !fetching) load()
-                main.postDelayed(this, 6000)
+                if (here) {
+                    if (revision != conversation?.revision) load()
+                } else if (page == 0 && query.isEmpty() && !fetching) load()
+                main.postDelayed(this, if (here) 800 else 6000)
             }
         }
-        main.postDelayed(refresh, 6000)
+        main.postDelayed(refresh, if (here) 800 else 6000)
+        p.setOnDismissListener { main.removeCallbacks(refresh); update?.let { main.removeCallbacks(it) } }
     }
 
-    private fun section(body: LinearLayout, title: String, items: List<Job>) = with(host) {
+    private fun section(body: LinearLayout, title: String, items: List<Job>, byRun: Boolean = false) = with(host) {
+        if (items.isEmpty()) return@with
         body.add(label(title, 14, lilac, true), top = 22)
         items.forEach { j ->
             val info = listOf(j.project, j.model, j.state, clock(j.updatedAt), if (j.children > 0) "+" + j.children else "")
                 .filter { it.isNotBlank() }.joinToString(" · ")
-            val entry = row(if (j.live) R.drawable.wave else R.drawable.thread, j.title, info) { detail(j) }
+            val entry = row(if (j.live) R.drawable.wave else R.drawable.thread, j.title, info) { detail(j, byRun) }
             val col = entry.getChildAt(1) as LinearLayout
             (col.getChildAt(0) as TextView).apply {
                 maxLines = 2
@@ -113,7 +158,7 @@ internal class Jobs(private val host: MainActivity) {
         }
     }
 
-    internal fun detail(item: Job): Unit = with(host) {
+    internal fun detail(item: Job, byRun: Boolean = false): Unit = with(host) {
         val api = Talk.api ?: return
         val p = open("Auftrag")
         val box = p.column
@@ -126,7 +171,7 @@ internal class Jobs(private val host: MainActivity) {
         val refresh = object : Runnable {
             override fun run() {
                 if (!p.isShowing) return
-                async({ api.detail(item.id, full = true) }) { result ->
+                async({ api.detail(item.id, item.runId.takeIf { byRun }, full = true) }) { result ->
                     if (!p.isShowing) return@async
                     info.removeAllViews()
                     result.fold({ j ->

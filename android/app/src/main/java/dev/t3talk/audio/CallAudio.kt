@@ -37,9 +37,13 @@ import java.util.concurrent.Executor
  *   6. Built-in phone output: defaults to **speakerphone** (`Lautsprecher`), toggleable
  *      with earpiece (`Hörer`) via [toggleSpeaker] when no external headset is active.
  * - Reports concise German route names via [onRoute] whenever the active route changes.
- * - Handles incoming phone calls and permanent/transient focus loss via [onFocusLost], while
- *   allowing turn-by-turn car navigation (`AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK`) to announce
- *   directions without dropping the call.
+ * - Handles temporary navigation prompts (`AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK` and non-telephony
+ *   `AUDIOFOCUS_LOSS_TRANSIENT`) by preserving the current call route and notifying [onNavigation]
+ *   with `true` on pause and `false` on `AUDIOFOCUS_GAIN`, declaring `CONTENT_TYPE_SPEECH` and
+ *   `setWillPauseWhenDucked(true)` so Android delivers ducking callbacks instead of silently
+ *   auto-ducking speech.
+ * - Handles incoming cellular phone call modes and permanent `AUDIOFOCUS_LOSS` via [onFocusLost]
+ *   without restoring stale routes afterward.
  *
  * ### Required Permissions (`AndroidManifest.xml` & Runtime)
  * - `android.permission.MODIFY_AUDIO_SETTINGS` (normal permission; required for changing
@@ -63,7 +67,7 @@ import java.util.concurrent.Executor
  *
  * ### Threading Contract
  * - [start], [toggleSpeaker], and [stop] must be called on the **main thread**.
- * - [onRoute] and [onFocusLost] are always delivered on the **main thread**.
+ * - [onRoute], [onFocusLost], and [onNavigation] are always delivered on the **main thread**.
  * - No extra background threads are created; all system listeners post to the main [Looper].
  *
  * ### Caveats
@@ -78,11 +82,13 @@ class CallAudio(
     context: Context,
     onRoute: (String) -> Unit,
     onFocusLost: () -> Unit,
+    onNavigation: (Boolean) -> Unit = {},
 ) {
     private val controller = CallAudioController(
         platform = AndroidCallAudioPlatform(context),
         onRoute = onRoute,
         onFocusLost = onFocusLost,
+        onNavigation = onNavigation,
     )
 
     /**
@@ -137,6 +143,7 @@ private class AndroidCallAudioPlatform(
     }
 
     private var focusRequest: AudioFocusRequest? = null
+    private var focusRequestToken: Long = 0L
     private var audioDeviceCallback: AudioDeviceCallback? = null
     private val api31Bridge: Api31AudioBridge? =
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && audioManager != null) {
@@ -178,30 +185,18 @@ private class AndroidCallAudioPlatform(
 
     override fun requestTransientVoiceFocus(onFocusChange: (AudioFocusEvent) -> Unit): Boolean {
         val am = audioManager ?: return false
-        val attributes = AudioAttributes.Builder()
-            .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
-            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-            .build()
-
-        val listener = AudioManager.OnAudioFocusChangeListener { change ->
-            val event = when (change) {
-                AudioManager.AUDIOFOCUS_LOSS -> AudioFocusEvent.LOSS
-                AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> AudioFocusEvent.LOSS_TRANSIENT
-                AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> AudioFocusEvent.LOSS_TRANSIENT_CAN_DUCK
-                AudioManager.AUDIOFOCUS_GAIN -> AudioFocusEvent.GAIN
-                else -> null
-            }
-            if (event != null) {
-                onFocusChange(event)
-            }
+        if (focusRequest != null) {
+            abandonAudioFocus()
         }
 
-        val request = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
-            .setAudioAttributes(attributes)
-            .setAcceptsDelayedFocusGain(false)
-            .setWillPauseWhenDucked(false)
-            .setOnAudioFocusChangeListener(listener, mainHandler)
-            .build()
+        val token = ++focusRequestToken
+        val listener = AudioManager.OnAudioFocusChangeListener { change ->
+            if (token != focusRequestToken) return@OnAudioFocusChangeListener
+            val event = mapAudioFocusChange(change) ?: return@OnAudioFocusChangeListener
+            onFocusChange(event)
+        }
+
+        val request = buildVoiceFocusRequest(listener, mainHandler)
 
         val result = try {
             am.requestAudioFocus(request)
@@ -214,10 +209,12 @@ private class AndroidCallAudioPlatform(
             focusRequest = request
             return true
         }
+        focusRequestToken++
         return false
     }
 
     override fun abandonAudioFocus() {
+        focusRequestToken++
         val am = audioManager ?: run {
             focusRequest = null
             return
@@ -454,4 +451,32 @@ private class AndroidCallAudioPlatform(
     private companion object {
         const val TAG = "T3TalkCallAudio"
     }
+}
+
+internal fun buildVoiceFocusRequest(
+    listener: AudioManager.OnAudioFocusChangeListener,
+    handler: Handler,
+): AudioFocusRequest {
+    val attributes = AudioAttributes.Builder()
+        .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
+        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+        .build()
+
+    return AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
+        .setAudioAttributes(attributes)
+        .setAcceptsDelayedFocusGain(false)
+        .setWillPauseWhenDucked(true)
+        .setOnAudioFocusChangeListener(listener, handler)
+        .build()
+}
+
+internal fun mapAudioFocusChange(change: Int): AudioFocusEvent? = when (change) {
+    AudioManager.AUDIOFOCUS_LOSS -> AudioFocusEvent.LOSS
+    AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> AudioFocusEvent.LOSS_TRANSIENT
+    AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> AudioFocusEvent.LOSS_TRANSIENT_CAN_DUCK
+    AudioManager.AUDIOFOCUS_GAIN,
+    AudioManager.AUDIOFOCUS_GAIN_TRANSIENT,
+    AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK,
+    AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_EXCLUSIVE -> AudioFocusEvent.GAIN
+    else -> null
 }

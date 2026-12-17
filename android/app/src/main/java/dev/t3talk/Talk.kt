@@ -15,6 +15,8 @@ internal object Talk {
     var api: TalkApi? = null
     var catalog: Catalog? = null
     var call: LiveCall? = null
+    var previous: ConversationJobs? = null
+    val conversation get() = call?.jobs ?: previous
     var jobs: List<Job> = emptyList()
     var activeCount = 0
     var error: String? = null
@@ -23,10 +25,31 @@ internal object Talk {
     var projectId = ""
     var agent: Agent? = null
     var voice = "default"
+    var speech = Speech()
+        private set
+    var voiceName: String? = null
+    var autoSettle = "lookups"
+        private set
     var forwardAll = false
         private set
     var changed: (() -> Unit)? = null
     var meter: ((Float) -> Unit)? = null
+    val bars = mutableSetOf<CompactBar>()
+    var foreground = false
+        set(value) { field = value; overlayChanged?.invoke() }
+    var assistantVisible = false
+        set(value) { field = value; overlayChanged?.invoke() }
+    var floatingVisible = false
+    var compact = true
+        private set
+    var floating = true
+        private set
+    var overlayChanged: (() -> Unit)? = null
+    var assistantChanged: (() -> Unit)? = null
+    fun reportLevel(value: Float) {
+        meter?.invoke(value)
+        bars.forEach { it.orbit.amplitude = value }
+    }
     private var refreshing = false
     val current get() = Selection(target?.projectId ?: projectId, agent, target?.id)
     val paired get() = api != null
@@ -36,6 +59,8 @@ internal object Talk {
         initialized = true
         store = DeviceStore(context.applicationContext)
         prefs = context.getSharedPreferences("talk", Context.MODE_PRIVATE)
+        compact = prefs.getBoolean("compact", true)
+        floating = prefs.getBoolean("floating", true)
         val token = epoch
         async({ store.load() }) { result ->
             if (token != epoch) return@async
@@ -45,7 +70,11 @@ internal object Talk {
         }
     }
 
-    fun notifyUi() { changed?.invoke() }
+    fun notifyUi() {
+        changed?.invoke()
+        assistantChanged?.invoke()
+        bars.toList().forEach { it.render() }
+    }
 
     fun pair(data: PairingData) {
         if (pairing || call != null) return
@@ -100,10 +129,14 @@ internal object Talk {
         prefs.edit().clear().apply()
         target = null
         jobs = emptyList()
+        previous = null
         activeCount = 0
         projectId = ""
         agent = null
         voice = "default"
+        speech = Speech()
+        voiceName = null
+        autoSettle = "lookups"
         forwardAll = false
         catalog = null
         lastHeard = ""
@@ -129,6 +162,8 @@ internal object Talk {
                     model.copy(effort = prefs.getString("effort", null)?.takeIf { it in model.levels })
                 }
                 voice = prefs.getString("voice", null)?.takeIf { it in c.voices } ?: c.voices.first()
+                speech = Speech.read(prefs.getString("speech", null), c.liveModels)
+                autoSettle = prefs.getString("autoSettle", null)?.takeIf { it in settleModes } ?: "lookups"
                 forwardAll = c.mode == "chatgpt" && prefs.getBoolean("forwardAll", false)
                 refreshJobs()
             }, {
@@ -153,6 +188,7 @@ internal object Talk {
             refreshing = false
             result.onSuccess {
                 jobs = it.jobs
+                if (call == null) previous?.refresh(it.jobs)
                 activeCount = it.active
                 notifyUi()
             }
@@ -173,6 +209,24 @@ internal object Talk {
         agent = value
         prefs.edit().putString("model", value?.model).putString("provider", value?.provider)
             .putString("effort", value?.effort).apply()
+        notifyUi()
+    }
+    fun layout(small: Boolean = compact, acrossApps: Boolean = floating) {
+        compact = small
+        floating = acrossApps
+        prefs.edit().putBoolean("compact", small).putBoolean("floating", acrossApps).apply()
+        overlayChanged?.invoke()
+        notifyUi()
+    }
+    fun chooseSpeech(value: Speech) {
+        speech = value
+        prefs.edit().putString("speech", value.save()).apply()
+        notifyUi()
+    }
+    fun settle(value: String) {
+        require(value in settleModes)
+        autoSettle = value
+        prefs.edit().putString("autoSettle", value).apply()
         notifyUi()
     }
     fun chooseVoice(value: String) {

@@ -26,25 +26,7 @@ class TalkAssistant : VoiceInteractionService() {
 }
 
 class TalkSessions : VoiceInteractionSessionService() {
-    override fun onNewSession(args: Bundle?): VoiceInteractionSession =
-        object : VoiceInteractionSession(this) {
-            override fun onPrepareShow(args: Bundle?, showFlags: Int) {
-                super.onPrepareShow(args, showFlags)
-                setUiEnabled(false)
-            }
-
-            override fun onShow(args: Bundle?, showFlags: Int) {
-                super.onShow(args, showFlags)
-                val target = Intent(context, MainActivity::class.java).setAction(Intent.ACTION_ASSIST)
-                try {
-                    startAssistantActivity(target)
-                } catch (_: RuntimeException) {
-                    // Older OEM implementations may have no assistant activity stack.
-                    runCatching { context.startActivity(target.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
-                    finish()
-                }
-            }
-        }
+    override fun onNewSession(args: Bundle?): VoiceInteractionSession = AssistantWindow(this)
 }
 
 /**

@@ -1,0 +1,78 @@
+package dev.t3talk
+
+import org.json.JSONObject
+
+internal data class SpokenVoice(val id: String, val name: String, val accent: String, val preview: String?)
+internal data class VoiceList(val account: Boolean, val selected: String, val voices: List<SpokenVoice>)
+
+internal val languages = linkedMapOf(
+    "de" to "Deutsch", "de-AT" to "Deutsch · Österreich", "de-CH" to "Schweizerdeutsch",
+    "auto" to "Automatisch", "en" to "Englisch", "fr" to "Französisch", "es" to "Spanisch",
+    "it" to "Italienisch", "nl" to "Niederländisch", "pt" to "Portugiesisch", "pl" to "Polnisch",
+    "tr" to "Türkisch", "hi" to "Hindi", "ja" to "Japanisch", "ko" to "Koreanisch",
+)
+
+internal val styles = linkedMapOf(
+    "natural" to "Natürlich", "warm" to "Herzlich", "calm" to "Ruhig", "lively" to "Lebhaft", "concise" to "Kurz & direkt",
+)
+internal val speeds = linkedMapOf("slow" to "Langsamer", "normal" to "Normal", "fast" to "Schneller")
+internal val pitches = linkedMapOf("low" to "Tiefer", "normal" to "Natürlich", "high" to "Höher")
+internal val reactions = linkedMapOf("quiet" to "Still zuhören", "natural" to "Natürlich", "lively" to "Gesprächig")
+internal val greetings = linkedMapOf("natural" to "Spontan", "personal" to "Eigener Gruß", "off" to "Ohne Begrüßung")
+internal val settleModes = linkedMapOf("lookups" to "Kurze Auskünfte", "all" to "Alle neuen Aufträge", "off" to "Aus")
+
+internal fun liveName(model: String) = when (model) {
+    "gpt-live-1.1", "gpt-live-1.1-codex" -> "GPT-Live 1.1"
+    "gpt-live-1" -> "GPT-Live 1"
+    else -> model
+}
+
+/** The account voice is not a per-session preference. It has a separate, explicit write path. */
+internal data class Speech(
+    val language: String = "de",
+    val style: String = "natural",
+    val pace: String = "normal",
+    val pitch: String = "normal",
+    val reactions: String = "natural",
+    val interject: Boolean = false,
+    val greeting: String = "natural",
+    val salutation: String = "",
+    val custom: String = "",
+    val model: String? = null,
+) {
+    val languageName get() = languages.getValue(language)
+
+    fun forSession(): JSONObject = JSONObject()
+        .put("language", language).put("style", style).put("pace", pace).put("pitch", pitch)
+        .put("reactions", reactions).put("interject", interject).put("model", model)
+        .put("custom", custom)
+
+    fun save(): String = forSession().put("greeting", greeting).put("salutation", salutation).toString()
+
+    fun welcome(): String? = when (greeting) {
+        "off" -> null
+        "personal" -> "Greet the caller now. Say just these words and then listen: " + JSONObject.quote(salutation)
+        else -> "Greet the caller now with one short, spontaneous and friendly line in " +
+            (if (language == "auto") "Deutsch" else languageName) +
+            ". Vary your wording. Then pause and listen. Give way immediately if the caller starts speaking."
+    }
+
+    companion object {
+        fun read(encoded: String?, models: List<String>): Speech {
+            val obj = runCatching { JSONObject(encoded.orEmpty()) }.getOrNull() ?: JSONObject()
+            fun option(name: String, options: Map<String, String>, fallback: String) =
+                obj.optString(name).takeIf { it in options } ?: fallback
+            val salutation = obj.optString("salutation").take(80).trim()
+            return Speech(
+                language = option("language", languages, "de"), style = option("style", styles, "natural"),
+                pace = option("pace", speeds, "normal"), pitch = option("pitch", pitches, "normal"),
+                reactions = option("reactions", dev.t3talk.reactions, "natural"),
+                interject = obj.optBoolean("interject"),
+                greeting = option("greeting", greetings, "natural")
+                    .takeUnless { it == "personal" && salutation.isBlank() } ?: "natural",
+                salutation = salutation, custom = obj.optString("custom").take(800).trim(),
+                model = obj.optString("model").takeIf { it in models } ?: models.firstOrNull(),
+            )
+        }
+    }
+}

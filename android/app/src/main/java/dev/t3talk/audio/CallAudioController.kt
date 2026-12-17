@@ -66,6 +66,7 @@ internal class CallAudioController(
     private val platform: CallAudioPlatform,
     private val onRoute: (String) -> Unit,
     private val onFocusLost: () -> Unit,
+    private val onNavigation: (Boolean) -> Unit = {},
 ) {
     private enum class ScoState {
         DISCONNECTED,
@@ -81,6 +82,7 @@ internal class CallAudioController(
     private var savedSpeakerphoneOn: Boolean = false
     private var focusSuspended: Boolean = false
     private var focusLostNotified: Boolean = false
+    private var navigationPaused: Boolean = false
 
     private var scoState: ScoState = ScoState.DISCONNECTED
     private var activeTargetDeviceId: Int? = null
@@ -111,6 +113,7 @@ internal class CallAudioController(
         phoneOutput = PhoneOutput.SPEAKER
         focusSuspended = false
         focusLostNotified = false
+        navigationPaused = false
         scoState = ScoState.DISCONNECTED
         activeTargetDeviceId = null
         activeTargetCategory = null
@@ -149,6 +152,10 @@ internal class CallAudioController(
     fun toggleSpeaker() {
         if (!active || focusSuspended) return
         val session = sessionId
+        if (AudioRoutePolicy.isTelephonyAudioMode(platform.getAudioMode(), platform.sdkInt)) {
+            handleInterruption(session)
+            return
+        }
 
         val devices = queryCurrentRouteDevices()
         val next = AudioRoutePolicy.togglePhoneOutput(
@@ -167,14 +174,16 @@ internal class CallAudioController(
     fun stop() {
         if (!active) return
 
+        val wasFocusSuspended = focusSuspended
         active = false
         sessionId++
         focusSuspended = false
         focusLostNotified = false
+        navigationPaused = false
         cancelPendingRunnables()
 
         platform.unregisterPlatformListeners()
-        releaseRoutingClaim(restoreSpeakerphone = true)
+        releaseRoutingClaim(releaseActiveClaim = !wasFocusSuspended, restoreSpeakerphone = true)
         restoreAudioModeIfSafe()
         platform.abandonAudioFocus()
 
@@ -196,23 +205,39 @@ internal class CallAudioController(
         if (!active || session != sessionId) return
 
         when (event) {
-            AudioFocusEvent.LOSS,
-            AudioFocusEvent.LOSS_TRANSIENT -> {
+            AudioFocusEvent.LOSS -> {
                 handleInterruption(session)
             }
+            AudioFocusEvent.LOSS_TRANSIENT,
             AudioFocusEvent.LOSS_TRANSIENT_CAN_DUCK -> {
-                // Allow car turn-by-turn navigation prompts without dropping the voice call.
+                if (focusSuspended) return
+                if (AudioRoutePolicy.isTelephonyAudioMode(platform.getAudioMode(), platform.sdkInt)) {
+                    handleInterruption(session)
+                    return
+                }
+                setNavigationPaused(session, paused = true)
             }
             AudioFocusEvent.GAIN -> {
-                if (focusSuspended && !AudioRoutePolicy.isTelephonyAudioMode(platform.getAudioMode(), platform.sdkInt)) {
-                    focusSuspended = false
-                    focusLostNotified = false
-                    reapplyAttempts = 0
-                    platform.setAudioMode(MODE_IN_COMMUNICATION)
-                    applyRoute(session)
+                if (focusSuspended) return
+                if (AudioRoutePolicy.isTelephonyAudioMode(platform.getAudioMode(), platform.sdkInt)) {
+                    handleInterruption(session)
+                    return
+                }
+                if (navigationPaused) {
+                    if (platform.getAudioMode() != MODE_IN_COMMUNICATION) {
+                        platform.setAudioMode(MODE_IN_COMMUNICATION)
+                    }
+                    setNavigationPaused(session, paused = false)
                 }
             }
         }
+    }
+
+    private fun setNavigationPaused(session: Long, paused: Boolean) {
+        if (!active || session != sessionId || focusSuspended) return
+        if (navigationPaused == paused) return
+        navigationPaused = paused
+        onNavigation(paused)
     }
 
     private fun handleModeChanged(session: Long, mode: Int) {
@@ -224,13 +249,17 @@ internal class CallAudioController(
 
     private fun handleInterruption(session: Long) {
         if (!active || session != sessionId) return
+        if (focusSuspended) return
 
         cancelPendingRunnables()
         focusSuspended = true
+        navigationPaused = false
         pendingBluetoothDeviceId = null
+        activeTargetDeviceId = null
+        activeTargetCategory = null
         // Yield BT/communication claim immediately so an incoming phone call gets clean audio,
         // without clobbering MODE_RINGTONE / MODE_IN_CALL.
-        releaseRoutingClaim(restoreSpeakerphone = false)
+        releaseRoutingClaim(releaseActiveClaim = true, restoreSpeakerphone = false)
 
         if (!focusLostNotified) {
             focusLostNotified = true
@@ -284,6 +313,10 @@ internal class CallAudioController(
 
     private fun applyRoute(session: Long) {
         if (!active || session != sessionId || focusSuspended) return
+        if (AudioRoutePolicy.isTelephonyAudioMode(platform.getAudioMode(), platform.sdkInt)) {
+            handleInterruption(session)
+            return
+        }
         if (platform.usesModernCommunicationApi) {
             applyRouteModern(session)
         } else {
@@ -385,6 +418,10 @@ internal class CallAudioController(
     private fun handleCommunicationDeviceChanged(session: Long, device: RouteDevice?) {
         if (!active || session != sessionId || focusSuspended) return
         if (!platform.usesModernCommunicationApi) return
+        if (AudioRoutePolicy.isTelephonyAudioMode(platform.getAudioMode(), platform.sdkInt)) {
+            handleInterruption(session)
+            return
+        }
 
         val pendingBtId = pendingBluetoothDeviceId
         if (pendingBtId != null) {
@@ -531,6 +568,10 @@ internal class CallAudioController(
 
     private fun handleLegacyScoState(session: Long, event: LegacyScoEvent, isSticky: Boolean) {
         if (!active || session != sessionId || focusSuspended) return
+        if (AudioRoutePolicy.isTelephonyAudioMode(platform.getAudioMode(), platform.sdkInt)) {
+            handleInterruption(session)
+            return
+        }
 
         when (event) {
             LegacyScoEvent.CONNECTED -> {
@@ -579,18 +620,24 @@ internal class CallAudioController(
     }
 
     private fun stopScoLegacy() {
-        val shouldStop = scoState != ScoState.DISCONNECTED || platform.isLegacyBluetoothScoOn()
+        val shouldStop = scoState != ScoState.DISCONNECTED ||
+            (!AudioRoutePolicy.isTelephonyAudioMode(platform.getAudioMode(), platform.sdkInt) &&
+                platform.isLegacyBluetoothScoOn())
         scoState = ScoState.DISCONNECTED
         if (shouldStop) {
             platform.stopLegacyBluetoothSco()
         }
     }
 
-    private fun releaseRoutingClaim(restoreSpeakerphone: Boolean) {
+    private fun releaseRoutingClaim(releaseActiveClaim: Boolean, restoreSpeakerphone: Boolean) {
         if (platform.usesModernCommunicationApi) {
-            platform.clearCommunicationDevice()
+            if (releaseActiveClaim) {
+                platform.clearCommunicationDevice()
+            }
         } else {
-            stopScoLegacy()
+            if (releaseActiveClaim) {
+                stopScoLegacy()
+            }
             if (restoreSpeakerphone && !AudioRoutePolicy.isTelephonyAudioMode(platform.getAudioMode(), platform.sdkInt)) {
                 platform.setLegacySpeakerphoneOn(savedSpeakerphoneOn)
             }

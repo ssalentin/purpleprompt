@@ -55,6 +55,14 @@ class LiveWire(private val subscription: Boolean) {
     private val seenEventIds = LinkedHashSet<String>()
     private val seenDelegationIds = LinkedHashSet<String>()
 
+    /** Speakable context is a hint, not a pre-recorded clip. No fake user turn is injected. */
+    fun greeting(text: String): String = if (subscription) encodeSubscriptionFeedback(null, text, true)
+        else JSONObject().put("type", "session.instructions.append").put("event_id", nextEventId())
+            .put("delegation_id", JSONObject.NULL).put("content", text).toString()
+
+    fun suppressAcknowledgement(id: String): String? =
+        if (subscription) null else encodeApiFeedback(id, "", false)
+
     /**
      * Decodes a raw incoming JSON wire frame into a [LiveEvent], or `null` if the frame
      * is malformed, duplicated, or intentionally ignored.

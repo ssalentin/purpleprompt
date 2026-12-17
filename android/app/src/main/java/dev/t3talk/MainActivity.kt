@@ -33,6 +33,10 @@ class MainActivity : Activity() {
     private lateinit var screen: Home
     private var panel: Panel? = null
     private var pendingStart = false
+    private var pendingMinimize = false
+    private var returnedFromOverlaySettings = false
+    private var compactStart = false
+    private val speech by lazy { VoiceSettings(this) }
     private var resumed = false
     private var asking = false
     private var permissionAction = false
@@ -66,7 +70,13 @@ class MainActivity : Activity() {
                     null
                 }
             }
+            incoming.action == FULL && incoming.component?.className == MainActivity::class.java.name -> {
+                compactStart = false
+                pendingMinimize = false
+                panel?.dismiss()
+            }
             isAssistantIntent(incoming) -> {
+                compactStart = Talk.compact && Talk.floating && overlayAllowed()
                 panel?.dismiss()
                 if (Talk.call == null) pendingStart = true
             }
@@ -82,6 +92,7 @@ class MainActivity : Activity() {
 
     override fun onStart() {
         super.onStart()
+        Talk.foreground = true
         Talk.changed = ::render
         Talk.meter = { screen.orbit.amplitude = it }
         render()
@@ -91,6 +102,15 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         resumed = true
+        if (returnedFromOverlaySettings) {
+            returnedFromOverlaySettings = false
+            if (overlayAllowed()) {
+                Talk.layout(acrossApps = true)
+                if (pendingMinimize && Talk.call != null) moveTaskToBack(true)
+                else overlaySettings()
+            } else toast("Die Karte erscheint nur beim Aufruf als Assistent. Audio läuft im Hintergrund weiter.")
+            pendingMinimize = false
+        }
         render()
         if (Talk.api != null && !Talk.loading && Talk.call == null && (Talk.catalog == null || Talk.error != null)) Talk.refresh()
     }
@@ -98,6 +118,7 @@ class MainActivity : Activity() {
     override fun onPause() { resumed = false; super.onPause() }
 
     override fun onStop() {
+        if (!isChangingConfigurations) Talk.foreground = false
         Talk.changed = null
         Talk.meter = null
         main.removeCallbacks(tick)
@@ -126,6 +147,11 @@ class MainActivity : Activity() {
         pendingPair?.let { data ->
             pendingPair = null
             confirmPair(data)
+            return
+        }
+        if (compactStart && Talk.call != null && overlayAllowed()) {
+            compactStart = false
+            moveTaskToBack(true)
             return
         }
         if (pendingStart && !asking && !getSystemService(KeyguardManager::class.java).isKeyguardLocked) {
@@ -308,10 +334,83 @@ class MainActivity : Activity() {
         p.show()
     }
 
+    private fun minimize() {
+        if (Talk.call == null) return
+        if (overlayAllowed()) {
+            Talk.layout(acrossApps = true)
+            moveTaskToBack(true)
+        } else overlaySettings(minimize = true)
+    }
+
+    private fun overlaySettings(minimize: Boolean = false) {
+        val p = open("Kompaktansicht")
+        val box = p.column
+        val allowed = overlayAllowed()
+        box.add(label("Mit der Seitentaste öffnet sich die kleine Karte direkt über deiner aktuellen App. Ziehe sie an eine freie Stelle. Tippe auf die Karte für Vollbild.", 15, soft))
+        box.add(row(R.drawable.overlay, "Beim Assistentenstart",
+            if (Talk.compact) "Kompakt" else "Vollbild") {
+            Talk.layout(small = !Talk.compact)
+            overlaySettings(minimize)
+        }, top = 14)
+        box.add(row(R.drawable.phone, "Beim Appwechsel anzeigen",
+            if (!allowed) "Android-Freigabe erforderlich" else if (Talk.floating) "An" else "Aus",
+            checked = allowed && Talk.floating) {
+            if (allowed) {
+                Talk.layout(acrossApps = !Talk.floating)
+                overlaySettings(minimize)
+            } else requestOverlay(p, minimize)
+        })
+        box.add(label("Das Gespräch läuft bei einem Appwechsel auch ohne Karte weiter. Über die Benachrichtigung kannst du es öffnen oder beenden.", 14, soft), top = 8)
+        if (!allowed) {
+            box.add(label("Damit die Karte auch nach einem Wechsel sichtbar bleibt, wähle T3 Talk in Android und erlaube „Über anderen Apps einblenden“.", 14, lilac), top = 16)
+            box.add(button("Android-Freigabe öffnen") { requestOverlay(p, minimize) }, top = 18)
+        } else if (Talk.call != null) {
+            box.add(button("Kompakt anzeigen") { p.dismiss(); minimize() }, top = 18)
+        }
+        p.show()
+    }
+
+    private fun requestOverlay(panel: Panel, minimize: Boolean) {
+        panel.dismiss()
+        pendingMinimize = minimize
+        returnedFromOverlaySettings = true
+        val request = Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName"))
+        if (runCatching { startActivity(request) }.isFailure &&
+            runCatching { startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION)) }.isFailure) {
+            returnedFromOverlaySettings = false
+            pendingMinimize = false
+            toast("Öffne in Android die App-Einstellungen für T3 Talk und erlaube das Einblenden.")
+        }
+    }
+
+    private fun autoSettle() {
+        val p = open("Auto-Settle")
+        p.column.add(label("T3 legt erledigte Threads ab. Sie bleiben im Verlauf und lassen sich wieder öffnen.", 15, soft))
+        val explanations = listOf(
+            "Nur neu gestartete, einfache Fragen wie „Was steht heute im Kalender?“",
+            "Alle neuen Sprachaufträge, sobald sie erfolgreich abgeschlossen sind.",
+            "Ich lege meine Threads selbst ab.",
+        )
+        settleModes.entries.forEachIndexed { index, (id, name) ->
+            p.column.add(row(0, name, explanations[index], checked = Talk.autoSettle == id) {
+                Talk.settle(id)
+                settings()
+            }, top = 9)
+        }
+        p.column.add(label("Bestehende Threads, laufende Arbeiten, Fehler und offene Rückfragen bleiben sichtbar.", 14, lilac), top = 18)
+        p.show()
+    }
+
     private fun settings() {
         val p = open("Einstellungen")
         val box = p.column
         val c = Talk.catalog
+        if (c != null) {
+            box.add(row(R.drawable.wave, "Stimme & Gespräch", listOfNotNull(Talk.speech.languageName,
+                Talk.voiceName, styles[Talk.speech.style]).joinToString(" · ")) { speech.show() })
+            box.add(row(R.drawable.overlay, "Kompaktansicht",
+                if (overlayAllowed() && Talk.floating) "Über anderen Apps" else if (Talk.compact) "Beim Assistentenstart" else "Vollbild") { overlaySettings() })
+        }
         box.add(row(R.drawable.phone, "Digitaler Assistent", if (isDefault()) "T3 Talk ist als Standard gewählt" else "T3 Talk als Standard wählen") {
             p.dismiss()
             assistantSettings()
@@ -346,16 +445,7 @@ class MainActivity : Activity() {
                     choice.show()
                 })
             }
-            box.add(row(R.drawable.wave, "GPT-Live", c.source + if (c.voices.size > 1) " · " + Talk.voice else " · Stimme aus Codex",
-                action = if (c.voices.size <= 1) null else ({
-                    val voices = open("Stimme beim nächsten Anruf")
-                    c.voices.forEach { name ->
-                        voices.column.add(row(R.drawable.speaker, name.replaceFirstChar { it.uppercase() }, checked = name == Talk.voice) {
-                            Talk.chooseVoice(name); voices.dismiss()
-                        })
-                    }
-                    voices.show()
-                })))
+            box.add(row(R.drawable.settle, "Auto-Settle", settleModes[Talk.autoSettle]) { autoSettle() })
             box.add(row(R.drawable.key, "T3 Code", if (c.access == "full-access") "Full Access" else c.access))
         }
         box.add(row(R.drawable.link, if (Talk.paired) "Server" else "Server verbinden", Talk.api?.address) { connect() })
@@ -385,6 +475,7 @@ class MainActivity : Activity() {
         private val power: ImageView
         private val left: ImageView
         private val right: ImageView
+        private val shrink = circle(R.drawable.minimize, "Kompakt anzeigen", 23, 48, lilac, Color.TRANSPARENT, ::minimize)
         private val projectButton = line()
         private val listButton = line()
         private val buttons = line()
@@ -419,6 +510,7 @@ class MainActivity : Activity() {
             val top = root.add(line(), WIDE, 48)
             top.add(image(R.drawable.wave, 0xffd3afff.toInt()), 27, 27, end = 9)
             top.add(label("T3 Talk", 23, light, true).apply { letterSpacing = -.025f }, 0, WRAP, 1f)
+            top.add(shrink, 48, 48)
             top.add(circle(R.drawable.gear, "Einstellungen", 24, 48, light, Color.TRANSPARENT, ::settings), 48, 48)
 
             val row = if (horizontal) root.add(line(), WIDE, 0, 1f) else root
@@ -493,6 +585,7 @@ class MainActivity : Activity() {
             val call = Talk.call
             val catalog = Talk.catalog
             val connected = catalog != null
+            shrink.visibility = if (call == null) View.GONE else View.VISIBLE
             val mode = when {
                 call != null && call.muted -> "muted"
                 call != null -> "live"
@@ -559,25 +652,28 @@ class MainActivity : Activity() {
                 else -> "Verbinde dein Handy mit T3 Code"
             }
             orbit.mode = when {
-                call?.muted == true -> Orbit.Mode.MUTED
+                call?.muted == true || call?.navigation == true -> Orbit.Mode.MUTED
                 call != null && !call.listening -> Orbit.Mode.CONNECTING
                 title == "T3 spricht" -> Orbit.Mode.SPEAKING
                 call != null -> Orbit.Mode.LISTENING
                 else -> Orbit.Mode.STILL
             }
-            val count = maxOf(Talk.activeCount, call?.busy ?: 0)
+            val session = Talk.conversation
             val note = call?.hint?.takeIf { it.isNotBlank() } ?: Talk.error
-                ?: Talk.jobs.firstOrNull { it.live }?.let { it.model + " · " + it.title }
+            val scope = if (call != null) "Dieses Gespräch" else "Letztes Gespräch"
             jobs.text = when {
                 !connected && Talk.paired -> "Server erneut verbinden"
                 !connected -> "Handy koppeln"
-                count == 0 -> "Aufträge und Verlauf"
-                count == 1 -> "1 Auftrag läuft"
-                else -> "$count Aufträge laufen"
+                session != null -> session.summary
+                else -> "Aufträge und Verlauf"
             }
-            activity.text = note.orEmpty()
+            activity.text = when {
+                session != null && !note.isNullOrBlank() -> "$scope · $note"
+                session != null -> scope
+                else -> note.orEmpty()
+            }
             activity.setTextColor(if (Talk.error != null) pink else soft)
-            activity.visibility = if (note.isNullOrBlank()) View.GONE else View.VISIBLE
+            activity.visibility = if (activity.text.isNullOrBlank()) View.GONE else View.VISIBLE
             dot.background = rounded(when {
                 Talk.error != null -> pink
                 connected -> green

@@ -119,7 +119,31 @@ def exercise(apk):
     shot("assistant")
     tap("Auflegen")
     wait_state("closed", 2)
-    print("Android assistant and native WebRTC passed:", counters())
+    # Reopen the assistant without restarting the process or touching the launcher.
+    print(shell("cmd", "voiceinteraction", "show"))
+    wait_state("started", 3)
+    wait_state("answered", 3)
+    tap("Vollbild")
+    until("expanded", lambda: locate("Kompakt anzeigen"))
+    shot("expanded")
+    shell("appops", "set", PACKAGE, "SYSTEM_ALERT_WINDOW", "allow")
+    tap("Kompakt anzeigen")
+    until("overlay after minimize", lambda: locate("Vollbild"))
+    shot("overlay")
+    tap("Vollbild")
+    until("return to call", lambda: locate("Kompakt anzeigen"))
+    assert counters()["started"] == 3 and counters()["closed"] == 2, "View switch restarted WebRTC"
+    shell("input", "keyevent", "KEYCODE_HOME")
+    until("cross-app call controls", lambda: locate("Auflegen"))
+    tap("Auflegen")
+    wait_state("closed", 3)
+    print(shell("cmd", "voiceinteraction", "show"))
+    wait_state("started", 4)
+    wait_state("answered", 4)
+    assert counters()["dispatches"] == 4, "Duplicate jobs after assistant reentry"
+    tap("Auflegen")
+    wait_state("closed", 4)
+    print("Android assistant, overlay and native WebRTC passed:", counters())
 
 
 if __name__ == "__main__":

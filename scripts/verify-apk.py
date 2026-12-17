@@ -45,13 +45,13 @@ REQUIRED_PERMISSIONS: dict[str, int | None] = {
     "android.permission.BLUETOOTH": 30,
     "android.permission.BLUETOOTH_CONNECT": None,
     "android.permission.WAKE_LOCK": None,
+    "android.permission.SYSTEM_ALERT_WINDOW": None,  # optional cross-app call panel
 }
 
 FORBIDDEN_PERMISSIONS = {
     "android.permission.CAMERA",
     "android.permission.DISABLE_KEYGUARD",
     "android.permission.READ_EXTERNAL_STORAGE",
-    "android.permission.SYSTEM_ALERT_WINDOW",
     "android.permission.WRITE_EXTERNAL_STORAGE",
 }
 

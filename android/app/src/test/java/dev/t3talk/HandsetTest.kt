@@ -50,6 +50,7 @@ class HandsetTest {
     @After fun reset() {
         Talk.call?.close()
         Talk.call = null
+        Talk.previous = null
         screen?.pause()?.stop()?.destroy()
         Talk.api = null
         Talk.catalog = null
@@ -112,7 +113,14 @@ class HandsetTest {
         advance(42000)
         assertTrue(peer.mic)
         assertNotNull(root.text("Ich höre zu"))
-        assertNotNull(root.text("2 Aufträge laufen"))
+        assertNotNull(root.text("Noch keine Aufträge"))
+        api.jobs.filter { it.id != "two" && it.id != "four" }.forEach { job ->
+            val start = Dispatch(job.id, job.runId, "Gestartet", true, job.projectId)
+            val key = call.jobs.accepted(start, job.title, Selection(job.projectId, null))
+            call.jobs.observed(key, job)
+        }
+        Talk.notifyUi()
+        assertNotNull(root.text("1 läuft · 1 fertig"))
         root.capture("talk")
         call.toggleMute()
         assertFalse(peer.mic)
@@ -124,7 +132,7 @@ class HandsetTest {
         root.capture("projects", dialog)
         dialog.content().press("Automatisch")
         assertEquals("auto", Talk.projectId)
-        root.press("2 Aufträge laufen")
+        root.press("1 läuft · 1 fertig")
         dialog = ShadowDialog.getLatestDialog()
         until { dialog.content().hasText(api.jobs.first().title) }
         root.capture("jobs", dialog)
@@ -137,6 +145,22 @@ class HandsetTest {
         dialog = ShadowDialog.getLatestDialog()
         assertNotNull(dialog.content().text("Digitaler Assistent"))
         root.capture("settings", dialog)
+        dialog.content().press("Stimme & Gespräch")
+        dialog = ShadowDialog.getLatestDialog()
+        until { dialog.content().hasText("Sonna") }
+        root.capture("speech", dialog)
+        dialog.content().press("Beim Zuhören")
+        dialog = ShadowDialog.getLatestDialog()
+        root.capture("reactions", dialog)
+        dialog.content().press("Gesprächig")
+        assertEquals("lively", Talk.speech.reactions)
+        ShadowDialog.getLatestDialog().dismiss()
+        val frame = android.widget.FrameLayout(a)
+        frame.setBackgroundColor(0xffe6e3ec.toInt())
+        val bar = CompactBar(a, { _, _ -> }, {})
+        frame.addView(bar, android.widget.FrameLayout.LayoutParams(a.barWidth(), WRAP,
+            android.view.Gravity.BOTTOM or android.view.Gravity.CENTER_HORIZONTAL).apply { bottomMargin = a.dp(92) })
+        frame.capture("compact")
     }
 
     @Test @Config(qualifiers = "de-rDE-w320dp-h568dp-xhdpi")

@@ -41,6 +41,7 @@ class CallAudioControllerTest {
         var stopScoCount: Int = 0
 
         private var onFocusChangeCb: ((AudioFocusEvent) -> Unit)? = null
+        val capturedFocusCallbacks = mutableListOf<(AudioFocusEvent) -> Unit>()
         private var onDevicesAddedCb: ((List<RouteDevice>) -> Unit)? = null
         private var onDevicesRemovedCb: ((List<RouteDevice>) -> Unit)? = null
         private var onCommDeviceChangedCb: ((RouteDevice?) -> Unit)? = null
@@ -60,6 +61,7 @@ class CallAudioControllerTest {
             if (!focusGranted) return false
             focusActive = true
             onFocusChangeCb = onFocusChange
+            capturedFocusCallbacks.add(onFocusChange)
             return true
         }
 
@@ -388,29 +390,347 @@ class CallAudioControllerTest {
     }
 
     @Test
-    fun transientFocusLossWithoutStopResumesCleanlyOnFocusGain() {
+    fun navigationDuckingPreservesRouteAndNotifiesPauseThenRestore() {
+        val platform = FakePlatform(sdkInt = 35).apply {
+            modernDevices = mutableListOf(earpiece, speaker, carBt)
+            syncConfirmBluetooth = true
+        }
+        val routes = mutableListOf<String>()
+        val navigationEvents = mutableListOf<Boolean>()
+        var focusLostCount = 0
+
+        val controller = CallAudioController(
+            platform = platform,
+            onRoute = { routes.add(it) },
+            onFocusLost = { focusLostCount++ },
+            onNavigation = { navigationEvents.add(it) },
+        )
+
+        controller.start()
+        assertEquals(carBt, platform.activeModernDevice)
+        assertEquals(listOf("Bluetooth (VW Golf)"), routes)
+
+        // Google Maps starts turn-by-turn instruction (can duck) -> pause, keep route & call alive.
+        platform.emitFocus(AudioFocusEvent.LOSS_TRANSIENT_CAN_DUCK)
+        assertEquals(listOf(true), navigationEvents)
+        assertEquals(0, focusLostCount)
+        assertEquals(0, platform.clearCommunicationDeviceCount)
+        assertEquals(carBt, platform.activeModernDevice)
+        assertEquals(CallAudioController.MODE_IN_COMMUNICATION, platform.currentMode)
+        assertTrue(platform.focusActive)
+
+        // Instruction ends -> restore, route preserved without churn.
+        platform.emitFocus(AudioFocusEvent.GAIN)
+        assertEquals(listOf(true, false), navigationEvents)
+        assertEquals(0, focusLostCount)
+        assertEquals(carBt, platform.activeModernDevice)
+        assertEquals(listOf(carBt.id), platform.setCommunicationDeviceCalls)
+        assertEquals(listOf("Bluetooth (VW Golf)"), routes)
+
+        // Second navigation instruction later in the same call works cleanly too.
+        platform.emitFocus(AudioFocusEvent.LOSS_TRANSIENT_CAN_DUCK)
+        platform.emitFocus(AudioFocusEvent.GAIN)
+        assertEquals(listOf(true, false, true, false), navigationEvents)
+
+        controller.stop()
+    }
+
+    @Test
+    fun transientFocusLossWithoutTelephonyPreservesRouteAndRestoresOnGain() {
         val platform = FakePlatform(sdkInt = 35).apply {
             modernDevices = mutableListOf(earpiece, speaker)
         }
+        val navigationEvents = mutableListOf<Boolean>()
         var focusLostCount = 0
-        val controller = CallAudioController(platform, {}, { focusLostCount++ })
+        val controller = CallAudioController(
+            platform = platform,
+            onRoute = {},
+            onFocusLost = { focusLostCount++ },
+            onNavigation = { navigationEvents.add(it) },
+        )
 
         controller.start()
+        assertEquals(speaker, platform.activeModernDevice)
+
+        // Non-telephony LOSS_TRANSIENT (e.g. Google Maps / TTS prompt) pauses without dropping call.
         platform.emitFocus(AudioFocusEvent.LOSS_TRANSIENT)
-        assertEquals(1, focusLostCount)
-        assertEquals(1, platform.clearCommunicationDeviceCount)
+        assertEquals(listOf(true), navigationEvents)
+        assertEquals(0, focusLostCount)
+        assertEquals(0, platform.clearCommunicationDeviceCount)
+        assertEquals(speaker, platform.activeModernDevice)
+        assertEquals(CallAudioController.MODE_IN_COMMUNICATION, platform.currentMode)
 
-        // Duplicate mode notification during same interruption does not double-fire onFocusLost.
-        platform.emitMode(2) // MODE_IN_CALL
-        assertEquals(1, focusLostCount)
-
-        // Phone call finishes, system restores mode to NORMAL and grants focus back.
+        // Even if the prompt app briefly reset audio mode to NORMAL before abandoning focus,
+        // GAIN restores MODE_IN_COMMUNICATION and signals restore=false.
         platform.currentMode = CallAudioController.MODE_NORMAL
         platform.emitFocus(AudioFocusEvent.GAIN)
+        assertEquals(listOf(true, false), navigationEvents)
+        assertEquals(0, focusLostCount)
         assertEquals(CallAudioController.MODE_IN_COMMUNICATION, platform.currentMode)
         assertEquals(speaker, platform.activeModernDevice)
 
         controller.stop()
+    }
+
+    @Test
+    fun navigationEventsAreDeduplicatedAcrossRepeatedLossAndGain() {
+        val platform = FakePlatform(sdkInt = 35).apply {
+            modernDevices = mutableListOf(earpiece, speaker)
+        }
+        val navigationEvents = mutableListOf<Boolean>()
+        val controller = CallAudioController(
+            platform = platform,
+            onRoute = {},
+            onFocusLost = {},
+            onNavigation = { navigationEvents.add(it) },
+        )
+
+        controller.start()
+
+        // Spurious GAIN when not paused does not emit false.
+        platform.emitFocus(AudioFocusEvent.GAIN)
+        assertEquals(emptyList<Boolean>(), navigationEvents)
+
+        // Repeated transient/ducking losses emit pause=true only once.
+        platform.emitFocus(AudioFocusEvent.LOSS_TRANSIENT_CAN_DUCK)
+        platform.emitFocus(AudioFocusEvent.LOSS_TRANSIENT_CAN_DUCK)
+        platform.emitFocus(AudioFocusEvent.LOSS_TRANSIENT)
+        platform.emitFocus(AudioFocusEvent.LOSS_TRANSIENT_CAN_DUCK)
+        assertEquals(listOf(true), navigationEvents)
+
+        // Repeated GAIN emits restore=false only once.
+        platform.emitFocus(AudioFocusEvent.GAIN)
+        platform.emitFocus(AudioFocusEvent.GAIN)
+        assertEquals(listOf(true, false), navigationEvents)
+
+        controller.stop()
+    }
+
+    @Test
+    fun incomingPhoneCallModesInterruptAndNeverRestoreStaleRoutesOnGain() {
+        val platform = FakePlatform(sdkInt = 35).apply {
+            modernDevices = mutableListOf(earpiece, speaker, carBt)
+            syncConfirmBluetooth = true
+        }
+        val navigationEvents = mutableListOf<Boolean>()
+        var focusLostCount = 0
+        val controller = CallAudioController(
+            platform = platform,
+            onRoute = {},
+            onFocusLost = { focusLostCount++ },
+            onNavigation = { navigationEvents.add(it) },
+        )
+
+        controller.start()
+        assertEquals(carBt, platform.activeModernDevice)
+
+        // Active navigation pause when a cellular phone call starts ringing.
+        platform.emitFocus(AudioFocusEvent.LOSS_TRANSIENT_CAN_DUCK)
+        assertEquals(listOf(true), navigationEvents)
+
+        // Incoming cellular call shifts to MODE_RINGTONE -> yields route & invokes onFocusLost(),
+        // without falsely unmuting navigation.
+        platform.emitMode(1) // MODE_RINGTONE
+        assertEquals(1, focusLostCount)
+        assertEquals(1, platform.clearCommunicationDeviceCount)
+        assertNull(platform.activeModernDevice)
+        assertEquals(listOf(true), navigationEvents)
+
+        // Follow-up focus loss and MODE_IN_CALL / MODE_CALL_REDIRECT do not double-fire anything.
+        platform.emitFocus(AudioFocusEvent.LOSS_TRANSIENT)
+        platform.emitMode(2) // MODE_IN_CALL
+        platform.emitMode(5) // MODE_CALL_REDIRECT
+        assertEquals(1, focusLostCount)
+        assertEquals(1, platform.clearCommunicationDeviceCount)
+        assertEquals(listOf(true), navigationEvents)
+
+        // Cellular call finishes and Android grants focus back before stop() -> must NOT restore
+        // stale route or emit stale onNavigation(false).
+        platform.currentMode = CallAudioController.MODE_NORMAL
+        platform.emitFocus(AudioFocusEvent.GAIN)
+        assertEquals(CallAudioController.MODE_NORMAL, platform.currentMode)
+        assertNull(platform.activeModernDevice)
+        assertEquals(listOf(carBt.id), platform.setCommunicationDeviceCalls)
+        assertEquals(listOf(true), navigationEvents)
+
+        controller.stop()
+        assertEquals(1, platform.clearCommunicationDeviceCount)
+    }
+
+    @Test
+    fun permanentFocusLossTriggersOnFocusLostAndNeverRestoresStaleRoutesOnGain() {
+        val platform = FakePlatform(sdkInt = 35).apply {
+            modernDevices = mutableListOf(earpiece, speaker, carBt)
+            syncConfirmBluetooth = true
+        }
+        val navigationEvents = mutableListOf<Boolean>()
+        var focusLostCount = 0
+        val controller = CallAudioController(
+            platform = platform,
+            onRoute = {},
+            onFocusLost = { focusLostCount++ },
+            onNavigation = { navigationEvents.add(it) },
+        )
+
+        controller.start()
+        platform.emitFocus(AudioFocusEvent.LOSS_TRANSIENT_CAN_DUCK)
+        assertEquals(listOf(true), navigationEvents)
+
+        // Permanent AUDIOFOCUS_LOSS drops the call and releases the route.
+        platform.emitFocus(AudioFocusEvent.LOSS)
+        assertEquals(1, focusLostCount)
+        assertEquals(1, platform.clearCommunicationDeviceCount)
+        assertNull(platform.activeModernDevice)
+        assertEquals(listOf(true), navigationEvents)
+
+        // Subsequent focus, hotplug, or toggle events must NOT restore routes or emit navigation.
+        platform.emitFocus(AudioFocusEvent.LOSS_TRANSIENT)
+        platform.emitFocus(AudioFocusEvent.GAIN)
+        platform.emitDevicesAdded(listOf(wiredHeadset))
+        controller.toggleSpeaker()
+        assertNull(platform.activeModernDevice)
+        assertEquals(listOf(carBt.id), platform.setCommunicationDeviceCalls)
+        assertEquals(listOf(true), navigationEvents)
+        assertEquals(1, focusLostCount)
+
+        controller.stop()
+        assertEquals(CallAudioController.MODE_NORMAL, platform.currentMode)
+        assertEquals(1, platform.clearCommunicationDeviceCount)
+        assertEquals(1, platform.focusAbandonCount)
+    }
+
+    @Test
+    fun legacyApi30NavigationPreservesScoWhileIncomingPhoneCallInterruptsWithoutStaleRestore() {
+        val platform = FakePlatform(sdkInt = 30).apply {
+            legacyDevices = mutableListOf(earpiece, speaker, carBt)
+            speakerphoneOn = false
+        }
+        val navigationEvents = mutableListOf<Boolean>()
+        var focusLostCount = 0
+        val controller = CallAudioController(
+            platform = platform,
+            onRoute = {},
+            onFocusLost = { focusLostCount++ },
+            onNavigation = { navigationEvents.add(it) },
+        )
+
+        controller.start()
+        platform.emitLegacySco(LegacyScoEvent.CONNECTED)
+        assertTrue(platform.legacyScoOn)
+
+        // Navigation prompt on legacy API preserves SCO and signals pause/restore.
+        platform.emitFocus(AudioFocusEvent.LOSS_TRANSIENT_CAN_DUCK)
+        assertEquals(listOf(true), navigationEvents)
+        assertTrue(platform.legacyScoOn)
+        assertEquals(0, platform.stopScoCount)
+        assertEquals(0, focusLostCount)
+
+        platform.emitFocus(AudioFocusEvent.GAIN)
+        assertEquals(listOf(true, false), navigationEvents)
+        assertTrue(platform.legacyScoOn)
+        assertEquals(1, platform.startScoCount)
+
+        // Incoming cellular phone call on API 30 (no OnModeChangedListener): mode shifts to
+        // MODE_RINGTONE and LOSS_TRANSIENT arrives -> must call onFocusLost(), NOT onNavigation().
+        platform.currentMode = 1 // MODE_RINGTONE
+        platform.emitFocus(AudioFocusEvent.LOSS_TRANSIENT)
+        assertEquals(1, focusLostCount)
+        assertEquals(listOf(true, false), navigationEvents)
+        assertFalse(platform.legacyScoOn)
+        assertEquals(1, platform.stopScoCount)
+        assertEquals(1, platform.currentMode)
+
+        // Phone call ends -> GAIN must NOT restart SCO or set MODE_IN_COMMUNICATION.
+        platform.currentMode = CallAudioController.MODE_NORMAL
+        platform.emitFocus(AudioFocusEvent.GAIN)
+        assertEquals(CallAudioController.MODE_NORMAL, platform.currentMode)
+        assertFalse(platform.legacyScoOn)
+        assertEquals(1, platform.startScoCount)
+        assertEquals(listOf(true, false), navigationEvents)
+
+        controller.stop()
+        assertEquals(1, platform.stopScoCount)
+    }
+
+    @Test
+    fun staleFocusCallbacksAfterStopAndRestartAreIgnored() {
+        val platform = FakePlatform(sdkInt = 35).apply {
+            modernDevices = mutableListOf(earpiece, speaker)
+        }
+        val navigationEvents = mutableListOf<Boolean>()
+        var focusLostCount = 0
+        val controller = CallAudioController(
+            platform = platform,
+            onRoute = {},
+            onFocusLost = { focusLostCount++ },
+            onNavigation = { navigationEvents.add(it) },
+        )
+
+        controller.start()
+        val session1Callback = platform.capturedFocusCallbacks.last()
+
+        // Pause for navigation, then stop before GAIN arrives.
+        session1Callback(AudioFocusEvent.LOSS_TRANSIENT_CAN_DUCK)
+        assertEquals(listOf(true), navigationEvents)
+        controller.stop()
+        assertEquals(listOf(true), navigationEvents)
+
+        // Stale callbacks from session 1 after stop are ignored.
+        session1Callback(AudioFocusEvent.GAIN)
+        session1Callback(AudioFocusEvent.LOSS_TRANSIENT)
+        session1Callback(AudioFocusEvent.LOSS)
+        assertEquals(listOf(true), navigationEvents)
+        assertEquals(0, focusLostCount)
+        assertEquals(CallAudioController.MODE_NORMAL, platform.currentMode)
+
+        // Start a fresh session 2 -> stale callbacks from session 1 still cannot interfere.
+        controller.start()
+        val session2Callback = platform.capturedFocusCallbacks.last()
+        session1Callback(AudioFocusEvent.LOSS_TRANSIENT_CAN_DUCK)
+        session1Callback(AudioFocusEvent.GAIN)
+        session1Callback(AudioFocusEvent.LOSS)
+        assertEquals(listOf(true), navigationEvents)
+        assertEquals(0, focusLostCount)
+        assertEquals(speaker, platform.activeModernDevice)
+
+        // Session 2 starts unpaused, so spurious GAIN does nothing; real cycle works cleanly.
+        session2Callback(AudioFocusEvent.GAIN)
+        assertEquals(listOf(true), navigationEvents)
+        session2Callback(AudioFocusEvent.LOSS_TRANSIENT_CAN_DUCK)
+        session2Callback(AudioFocusEvent.GAIN)
+        assertEquals(listOf(true, true, false), navigationEvents)
+
+        controller.stop()
+    }
+
+    @Test
+    fun reentrantStopFromOnNavigationPreventsStaleCallbacks() {
+        val platform = FakePlatform(sdkInt = 35).apply {
+            modernDevices = mutableListOf(earpiece, speaker)
+        }
+        val navigationEvents = mutableListOf<Boolean>()
+        lateinit var controller: CallAudioController
+        controller = CallAudioController(
+            platform = platform,
+            onRoute = {},
+            onFocusLost = {},
+            onNavigation = { paused ->
+                navigationEvents.add(paused)
+                if (paused) {
+                    controller.stop()
+                }
+            },
+        )
+
+        controller.start()
+        val focusCb = platform.capturedFocusCallbacks.last()
+        focusCb(AudioFocusEvent.LOSS_TRANSIENT_CAN_DUCK)
+        focusCb(AudioFocusEvent.GAIN)
+
+        assertEquals(listOf(true), navigationEvents)
+        assertFalse(platform.focusActive)
+        assertFalse(platform.listenersRegistered)
+        assertEquals(CallAudioController.MODE_NORMAL, platform.currentMode)
     }
 
     @Test
