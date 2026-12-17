@@ -510,6 +510,8 @@ if __name__ == "__main__":
         if OUT.exists():
             shot("failure")
             (OUT / "device.log").write_text(adb("logcat", "-d", "-t", "1500"))
+            (OUT / "exit-info.txt").write_text(shell("dumpsys", "activity", "exit-info", PACKAGE, check=False)[:120000])
+            (OUT / "crash.log").write_text(adb("logcat", "-b", "crash", "-d"))
             for name in ("role", "voiceinteraction", "activity", "window"):
                 (OUT / (name + ".txt")).write_text(shell("dumpsys", name, check=False)[:180000])
             try:
