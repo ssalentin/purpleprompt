@@ -57,6 +57,7 @@ internal class LiveCall(
     private var latestTurn: String? = null
     private var anonymousReceipt = -1
     private var subscription = false
+    private var awaitingProject = false
     private var questionTarget: Selection? = null
     private var lastDisconnect = 0L
     private var signalCount = 0
@@ -312,7 +313,7 @@ internal class LiveCall(
                 pendingTurns.remove("")?.invoke()
                 val selection = questionTarget ?: Talk.current
                 val conversation = session
-                if (directMode && e.id !in delegatedTurns) later(65) {
+                if (e.id !in delegatedTurns && (directMode || awaitingProject || ProjectSwitch.requested(e.text, Talk.catalog) != null)) later(65) {
                     if (!finishing && e.id !in delegatedTurns && e.text.any(Char::isLetterOrDigit)) {
                         rememberDelegation(e.id)
                         if (latestTurn == e.id) words.takeRequest()
@@ -433,6 +434,7 @@ internal class LiveCall(
     }
 
     fun targetChanged() {
+        awaitingProject = false
         questionTarget = null
         session = id()
         modeChanged()
@@ -441,6 +443,29 @@ internal class LiveCall(
     fun submit(message: String, target: Selection = Talk.current, conversation: String = session,
                delegation: String? = null, direct: Boolean = true) {
         if (ended || finishing) return
+        val catalog = Talk.catalog
+        if (catalog != null && conversation == session) {
+            val name = ProjectSwitch.requested(message, catalog)
+            val followUp = awaitingProject
+            awaitingProject = false
+            if (name != null || followUp) {
+                val matches = ProjectSwitch.matches(name ?: message, catalog)
+                if (name != null || matches.isNotEmpty()) {
+                    val project = matches.singleOrNull()
+                    if (project != null) Talk.chooseProject(project.id)
+                    awaitingProject = project == null
+                    hint = when {
+                        project != null -> "Gewechselt zu ${catalog.project(project.id)}."
+                        matches.isNotEmpty() -> "Mehrere Projekte passen. Bitte wähle das Projekt in der App."
+                        name.isNullOrBlank() -> "Zu welchem Projekt möchtest du wechseln?"
+                        else -> "Projekt nicht gefunden. Wie heißt es in der App?"
+                    }
+                    feedback(delegation, hint, true)
+                    Talk.notifyUi()
+                    return
+                }
+            }
+        }
         if (target.threadId == null && target.threadMode != "side" &&
             (!direct || target.threadMode == "project") && ConversationJobs.asksAboutCall(message)) {
             hint = jobs.summary

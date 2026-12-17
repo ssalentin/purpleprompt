@@ -4,6 +4,8 @@
 
 ## Unreleased
 
+- Switch the active project by voice during a call. The app confirms the selection and keeps the next call’s default unchanged.
+
 - Voice tasks get clearer headings that keep the question, action and time together. The call screen, task list, details and spoken status use the same heading for each task, even when several share a main thread.
 
 ## 0.5.1 · First public release

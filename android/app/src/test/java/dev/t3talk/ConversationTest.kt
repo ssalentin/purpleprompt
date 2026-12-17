@@ -55,6 +55,42 @@ class ConversationTest {
         Talk.catalog = null
     }
 
+    @Test fun spokenSwitchUsesThePickerAndNeverLaunchesATask() {
+        begin(direct = true)
+        val start = Talk.startProject
+        Talk.selectThread(api.jobs.first())
+        turn("Wechsle bitte ins Projekt Web Shop.")
+        delegate()
+        advance(200)
+        assertEquals("shop", Talk.projectId)
+        assertNull(Talk.target)
+        assertEquals(start, Talk.startProject)
+        assertTrue(api.submitted.isEmpty())
+        turn("Prüfe den Build", "next")
+        advance(100)
+        until { api.submitted.isNotEmpty() }
+        assertEquals("shop", api.submitted.single().first.projectId)
+    }
+
+    @Test fun switchFromFreeConversationCanAskForTheName() {
+        begin()
+        Talk.chooseProject("free")
+        turn("Ich möchte in ein anderes Projekt wechseln.")
+        advance(100)
+        assertEquals("free", Talk.projectId)
+        turn("T drei Talk", "next")
+        advance(100)
+        assertEquals("talk", Talk.projectId)
+        turn("Wechsle zum Projekt Unbekannt", "missing")
+        advance(100)
+        assertEquals("talk", Talk.projectId)
+        assertTrue(api.submitted.isEmpty())
+        assertNull(ProjectSwitch.requested("Prüfe den Build im Projekt Webshop", Talk.catalog))
+        assertNull(ProjectSwitch.requested("Geh auf die Webseite", Talk.catalog))
+        assertEquals(2, ProjectSwitch.matches("Webshop", api.catalog().copy(
+            projects = listOf(Project("a", "web-shop"), Project("b", "Web Shop")))).size)
+    }
+
     @Test fun greetsOnceAndYieldsTheFloorToSpeech() {
         begin(s = Speech(greeting = "personal", salutation = "Moin, wie geht’s?"))
         advance(600)

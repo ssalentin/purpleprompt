@@ -189,6 +189,8 @@ Bei einer manuellen Installation baust du für ein Update den Dienst erneut, fü
 
 Beispiel mit „Personal Assistant“ als Standard und aktiver Erkennung. „Was steht heute im Kalender?“ geht an Personal Assistant. „Prüf im Webshop den Build“ wechselt zum Webshop. „Und wie weit ist er?“ bleibt dort. Eine reine T3-Statusabfrage ändert diese Zuordnung nicht.
 
+Auch ohne automatische Erkennung kannst du „Wechsle zum Projekt Webshop“ sagen. Oder sag „Ich möchte das Projekt wechseln“ und nenne auf Nachfrage den Namen aus der App. Die Auswahl im Gespräch wechselt sofort. Den eigentlichen Auftrag sagst du anschließend.
+
 Die Auswahl oben im Gespräch gilt nur bis zum Auflegen. Änderst du im laufenden Gespräch den Standard, greift die Änderung beim nächsten Anruf. Beim Update von 0.2 übernimmt die App die vorherige Projektauswahl als Ausgangswert. **No Project** schaltet die automatische Zuordnung aus.
 
 ### Im Projekt weiterarbeiten
