@@ -89,14 +89,16 @@ def wait_state(key, count=1, timeout=30, save=True):
 ALTERNATES = {"Bereit": "Ready", "Hauptthread fortsetzen": "Continue main thread", "1 fertig": "1 done",
               "Offene Threads": "Open threads", "Alle Projekte": "All projects",
               "Zurück zu " + PROJECT: "Return to " + PROJECT,
+              "Kopplungslink einfügen": "Paste pairing link",
               "Mit diesem Server verbinden": "Pair with this server",
               "GPT-Live verbinden": "Connect GPT-Live", "MCP-Adresse einfügen": "Paste MCP URL",
               "Im Browser anmelden": "Continue in browser"}
 
 
-def locate(label):
+def locate(label, click=False):
     result = shell("am", "instrument", "-w", "-e", "label", label,
-                   "-e", "alternate", ALTERNATES.get(label, label), "dev.t3talk.probe/.WindowProbe")
+                   "-e", "alternate", ALTERNATES.get(label, label),
+                   "-e", "click", str(click).lower(), "dev.t3talk.probe/.WindowProbe")
     match = re.search(r"center=(\d+),(\d+)", result)
     if match:
         return match.groups()
@@ -115,6 +117,11 @@ def single_task():
 def tap(label, timeout=40):
     x, y = until("visible " + label, lambda: locate(label), timeout)
     shell("input", "tap", x, y)
+
+
+def activate(label):
+    # Use the actual accessibility action while SystemUI’s clipboard preview is on top.
+    until("activate " + label, lambda: locate(label, click=True), 40)
 
 
 def shot(name):
@@ -199,7 +206,16 @@ def exercise(apk):
     print(adb("install", "-r", "-g", str(apk)))
     shell("pm", "clear", PACKAGE)
     grant_permissions()
-    pair_phone()
+    # Exercise setup from a cold start using the same fragment link as the release installer.
+    probe = "dev.t3talk.probe"
+    shell("am", "start", "-W", "-n", probe + "/.Setup", "-a", probe + ".COPY_PAIR")
+    start_launcher()
+    activate("GPT-Live verbinden")
+    activate("Kopplungslink einfügen")
+    assert counters()["paired"] == 0, "Opening a link must not silently pair a phone"
+    activate("Mit diesem Server verbinden")
+    wait_state("paired", 1)
+    until("ready", lambda: locate("Bereit"), 40)
     shot("ready")
     single_task()
     # Select a different project from the server default through the actual settings UI.
@@ -353,9 +369,9 @@ def direct_voice(apk):
     shell("settings", "put", "secure", "tts_default_synth", probe)
     shell("am", "start", "-W", "-n", probe + "/.Setup", "-a", probe + ".COPY")
     start_launcher()
-    tap("GPT-Live verbinden")
-    tap("MCP-Adresse einfügen")
-    tap("Im Browser anmelden")
+    activate("GPT-Live verbinden")
+    activate("MCP-Adresse einfügen")
+    activate("Im Browser anmelden")
     wait_state("approved", timeout=50)
     wait_state("directCatalog")
     until("signed in directly with Android speech", lambda: locate("Telescopes"))
@@ -561,7 +577,8 @@ if __name__ == "__main__":
         exercise(args.apk)
         if args.comparison is not None:
             compare_apks(args.comparison, args.apk)
-        direct_voice(args.apk)
+        if os.environ.get("TALK_EXPERIMENTAL_SPEECH") == "true":
+            direct_voice(args.apk)
     except Exception:
         if OUT.exists():
             shot("failure")

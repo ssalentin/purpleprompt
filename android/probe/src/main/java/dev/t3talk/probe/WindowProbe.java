@@ -17,11 +17,13 @@ import android.view.accessibility.AccessibilityWindowInfo;
 public final class WindowProbe extends Instrumentation {
     private String label;
     private String alternate;
+    private boolean click;
 
     @Override public void onCreate(Bundle args) {
         super.onCreate(args);
         label = args.getString("label", "");
         alternate = args.getString("alternate", label);
+        click = "true".equals(args.getString("click"));
         start();
     }
 
@@ -56,7 +58,17 @@ public final class WindowProbe extends Instrumentation {
         if (node.isVisibleToUser() && (matches(node.getText()) || matches(node.getContentDescription()))) {
             Rect bounds = new Rect();
             node.getBoundsInScreen(bounds);
-            if (!bounds.isEmpty()) return bounds;
+            if (!bounds.isEmpty()) {
+                // A temporary SystemUI clipboard chip can cover a visible button.
+                // Ask the named app control to handle the click instead of tapping the chip.
+                if (click) {
+                    AccessibilityNodeInfo control = node;
+                    while (control != null && !control.isClickable()) control = control.getParent();
+                    if (control == null || !control.isEnabled() ||
+                        !control.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return null;
+                }
+                return bounds;
+            }
         }
         for (int i = 0; i < node.getChildCount(); ++i) {
             Rect found = find(node.getChild(i));

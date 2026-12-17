@@ -9,6 +9,7 @@ import { createCall, voiceList, voices } from "./live.js";
 import { liveModels, speechOptions, spokenLanguage } from "./speech.js";
 import { McpClient, McpError } from "./mcp.js";
 import { setupPage } from "./setup.js";
+import { installerPage, pairScriptHash } from "./pair-page.js";
 import { T3, type Command } from "./t3.js";
 
 function json(res: ServerResponse, body: unknown, status = 200) {
@@ -57,6 +58,8 @@ function endpointError(e: unknown) {
 
 export function gateway(config: Config, t3 = new T3(new McpClient(config.mcp), config), live = createCall) {
   const devices = new Devices(config.stateDir);
+  // Public, per-process identifier. The installer uses it to detect a misrouted HTTPS proxy.
+  const instance = randomBytes(16).toString("hex");
   const throttle = new Throttle();
   const starting = new Set<string>();
   const origin = new URL(config.baseUrl).origin;
@@ -94,7 +97,16 @@ export function gateway(config: Config, t3 = new T3(new McpClient(config.mcp), c
     const url = new URL(req.url || "/", "http://localhost");
     const route = req.method + " " + url.pathname;
     const handset = config.handsetClaim && req.headers["x-talk-handset"] === config.handsetProof;
-    if (route === "GET /healthz") return json(res, { ok: true });
+    if (route === "GET /healthz") {
+      res.setHeader("X-T3-Talk-Instance", instance);
+      return json(res, { ok: true });
+    }
+    if (!handset && (route === "GET /" || route === "GET /setup")) {
+      res.setHeader("Content-Security-Policy", res.getHeader("Content-Security-Policy") +
+        "; script-src '" + pairScriptHash + "'; object-src 'none'");
+      res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", Vary: "Accept-Language" });
+      return res.end(installerPage(config.baseUrl, !!config.apk, /^de\b/i.test(req.headers["accept-language"] ?? "")));
+    }
     if (route === "GET /" || route === "GET /setup" || route === "POST /setup") {
       let code: string | undefined;
       if (handset && req.method === "GET") res.setHeader("Referrer-Policy", "same-origin");

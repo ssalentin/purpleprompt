@@ -145,7 +145,7 @@ function httpRequest(
   });
 }
 
-function assertSecurityHeaders(headers: http.IncomingHttpHeaders) {
+function assertSecurityHeaders(headers: http.IncomingHttpHeaders, html?: string) {
   assert.equal(headers["cache-control"], "no-store");
   assert.equal(headers["referrer-policy"], "no-referrer");
   assert.equal(headers["x-content-type-options"], "nosniff");
@@ -154,7 +154,12 @@ function assertSecurityHeaders(headers: http.IncomingHttpHeaders) {
   assert.match(csp, /frame-ancestors 'none'/);
   assert.match(csp, /form-action 'self'/);
   assert.match(csp, /base-uri 'none'/);
-  assert.doesNotMatch(csp, /script-src/);
+  if (html !== undefined) {
+    const scripts = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)];
+    assert.equal(scripts.length, 1);
+    const digest = createHash("sha256").update(scripts[0][1]).digest("base64");
+    assert.deepEqual(csp.split(";").map(d => d.trim()).filter(d => d.startsWith("script-src")), ["script-src 'sha256-" + digest + "'"]);
+  } else assert.doesNotMatch(csp, /script-src/);
 }
 
 interface TransportCall {
@@ -368,6 +373,13 @@ describe("gateway health, security headers, and unknown routes", () => {
     assert.equal(res.status, 200);
     assertSecurityHeaders(res.headers);
     assert.deepEqual(res.json(), { ok: true });
+    const instance = res.headers["x-t3-talk-instance"];
+    assert.match(String(instance), /^[0-9a-f]{32}$/);
+    const same = await httpRequest(gw.listenUrl, "GET", "/healthz");
+    assert.equal(same.headers["x-t3-talk-instance"], instance);
+    const other = await startGateway();
+    const different = await httpRequest(other.listenUrl, "GET", "/healthz");
+    assert.notEqual(different.headers["x-t3-talk-instance"], instance);
   });
 
   it("returns 401 for unauthenticated unknown routes and 404 when authenticated", async () => {
@@ -403,7 +415,7 @@ describe("pairing links, setup page, handset trust, and origin gate", () => {
       headers: { "X-Talk-Handset": "verified", "Sec-Fetch-Site": "none" },
     });
     assert.equal(before.status, 200);
-    assertSecurityHeaders(before.headers);
+    assertSecurityHeaders(before.headers, before.text);
     assert.match(String(before.headers["content-type"]), /^text\/html\b/i);
     assert.doesNotMatch(before.text, /action="\.\/setup"/);
     assert.doesNotMatch(before.text, /href="\.\/t3talk\.apk"/);

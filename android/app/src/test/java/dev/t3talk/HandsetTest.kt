@@ -505,6 +505,7 @@ class HandsetTest {
         val picker = ShadowDialog.getLatestDialog()
         until { picker.content().hasText(titles[0]) }
         assertTrue(picker.content().elements().filterIsInstance<TextView>().any { it.text.contains("Main thread") })
+        assertFalse(picker.content().elements().filterIsInstance<TextView>().any { it.text.contains("Läuft") })
         root.capture("open-threads-en", picker)
         picker.content().press(titles[1])
         assertEquals("two", Talk.current.threadId)

@@ -33,7 +33,10 @@ public final class Setup extends Activity {
         super.onCreate(state);
         Uri request = getIntent().getData();
         if (request == null) {
-            if ("dev.t3talk.probe.COPY".equals(getIntent().getAction())) {
+            if ("dev.t3talk.probe.COPY_PAIR".equals(getIntent().getAction())) {
+                getSystemService(ClipboardManager.class).setPrimaryClip(
+                    ClipData.newPlainText("Local test pairing", BASE + "/#pair=emu_only_1234567890"));
+            } else if ("dev.t3talk.probe.COPY".equals(getIntent().getAction())) {
                 getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("Local test MCP", BASE + "/mcp"));
             }
             finish();

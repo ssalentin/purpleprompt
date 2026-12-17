@@ -2,6 +2,11 @@ name: Verify T3 Talk
 on:
   workflow_dispatch:
     inputs:
+      experimental_speech:
+        description: Also exercise the debug-only Android speech experiment after GPT-Live
+        required: false
+        default: false
+        type: boolean
       comparison:
         description: Optional 40-hex commit SHA from this repository for emulator A/B timing comparison
         required: false
@@ -55,6 +60,7 @@ jobs:
           node --version
           npm ci --ignore-scripts
           npm test
+          node --test ../deploy/setup.test.mjs
       - name: Build, lint and run Android tests
         working-directory: android
         run: |
@@ -98,6 +104,7 @@ jobs:
           test -n "$current_cert" && test "$current_cert" = "$comparison_cert"
       - name: Verify the installed APK on Android 15
         env:
+          TALK_EXPERIMENTAL_SPEECH: ${{ inputs.experimental_speech }}
           COMPARISON_SHA: ${{ inputs.comparison }}
           CURRENT_SHA: ${{ github.sha }}
         run: |

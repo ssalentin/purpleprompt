@@ -30,6 +30,7 @@ internal fun Context.callLabel(label: String): String {
         "Rückfrage an dich", "Rückfrage" -> "Needs your input"
         "Freigabe nötig" -> "Needs approval"
         "Gestoppt" -> "Stopped"
+        "Läuft" -> "Running"
         "Fertig" -> "Done"
         "Erledigt · abgelegt" -> "Done · settled"
         "Wartet" -> "Waiting"
