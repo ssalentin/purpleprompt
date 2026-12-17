@@ -45,6 +45,8 @@ until timeout 8 adb shell getprop sys.boot_completed 2>/dev/null | grep -q 1; do
 done
 adb shell input keyevent KEYCODE_WAKEUP
 adb shell wm dismiss-keyguard
+adb shell wm size 720x1600
+adb shell wm density 280
 adb shell settings put global window_animation_scale 0
 adb shell settings put global transition_animation_scale 0
 adb shell settings put global animator_duration_scale 0

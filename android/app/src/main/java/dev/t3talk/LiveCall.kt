@@ -43,7 +43,16 @@ internal class LiveCall(
         private set
     var muted = false
         private set
-    var route = "Lautsprecher"
+    var route = ""
+        set(value) {
+            if (value == field) return
+            field = value
+            applySpeakerBoost()
+        }
+    val boosted get() = Talk.boost.gain(route) > 1.0
+    fun applySpeakerBoost() {
+        if (!ended) peer.gain(Talk.boost.gain(route))
+    }
     var hint = ""
         private set
     val busy get() = dispatching + watches.size
@@ -162,7 +171,6 @@ internal class LiveCall(
                 lastSpeech = SystemClock.elapsedRealtime()
                 finishedTurns[e.id] = e.text
                 if (finishedTurns.size > 12) finishedTurns.remove(finishedTurns.keys.first())
-                Talk.lastHeard = e.text
                 if (hangUp(e.text)) { end(null); return }
                 val selection = questionTarget ?: Talk.current
                 val conversation = session
@@ -198,7 +206,6 @@ internal class LiveCall(
                         return
                     }
                     if (hangUp(request)) { end(null); return }
-                    Talk.lastHeard = request
                     questionTarget = null
                     submit(request, target.copy(autoSettle = Talk.autoSettle), conversation, e.id, directMode)
                 }

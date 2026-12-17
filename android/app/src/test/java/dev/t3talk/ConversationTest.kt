@@ -210,6 +210,8 @@ class ConversationTest {
         call.submit("Wie viele Aufträge laufen gerade?",direct = false)
         assertTrue(api.submitted.isEmpty())
         assertFalse(ConversationJobs.asksAboutCall("Wie viele Threads laufen gerade in T3?"))
+        assertFalse(ConversationJobs.asksAboutCall("Wie viele Threads laufen gerade?"))
+        assertTrue(ConversationJobs.asksAboutCall("Wie viele Threads laufen in diesem Gespräch?"))
     }
 
     @Test fun preferencesSurviveRelaunchAndUnsupportedModelsResetToTheServerDefault() {

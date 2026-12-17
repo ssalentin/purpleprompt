@@ -20,8 +20,7 @@ import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.view.Window
-import android.view.WindowManager
-import android.widget.EditText
+import android.content.ClipboardManager
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -97,21 +96,11 @@ internal fun Context.button(message: String, positive: Boolean = true, action: (
         setOnClickListener { action() }
     }
 
-internal fun Context.field(hintText: String, lines: Int = 1) = EditText(this).apply {
-    hint = hintText
-    setHintTextColor(soft)
-    setTextColor(light)
-    setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
-    background = rounded(0xff110f19.toInt(), 16, 0x22ffffff)
-    pad(16, 16)
-    if (lines == 1) setSingleLine(true) else {
-        minLines = lines
-        maxLines = lines * 3
-        gravity = Gravity.TOP
-    }
-    importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
-    isSaveEnabled = false
-}
+// Read only plain text, only on an explicit paste tap. Never resolve a clipboard URI.
+internal fun Context.pastedText(): String = runCatching {
+    getSystemService(ClipboardManager::class.java).primaryClip?.getItemAt(0)?.text?.toString()?.trim()
+}.getOrNull().orEmpty()
+
 internal fun <T : View> LinearLayout.add(v: T, w: Int = WIDE, h: Int = WRAP, weight: Float = 0f,
                                       top: Int = 0, start: Int = 0, end: Int = 0): T {
     val c = context
@@ -180,7 +169,6 @@ internal class Panel(val host: Activity, title: String) : Dialog(host, android.R
             setGravity(Gravity.BOTTOM)
             setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
             setDimAmount(.58f)
-            setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) setDecorFitsSystemWindows(true)
         }
         setCanceledOnTouchOutside(true)

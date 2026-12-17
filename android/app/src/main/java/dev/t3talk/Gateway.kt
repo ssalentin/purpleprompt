@@ -88,7 +88,7 @@ internal data class Job(
 }
 internal data class JobPage(val jobs: List<Job>, val next: Int?, val active: Int)
 internal data class Dispatch(val id: String?, val runId: String?, val text: String, val watching: Boolean,
-    val projectId: String? = null, val autoSettle: Boolean = false)
+    val projectId: String? = null, val autoSettle: Boolean = false, val source: String? = null)
 internal data class Answer(val sdp: String, val subscription: Boolean) {
     override fun toString() = "Answer(subscription=$subscription)"
 }
@@ -177,7 +177,7 @@ internal class Gateway(private val device: DeviceCredentials) : TalkApi {
             .put("effort", target.agent?.effort).put("direct", direct).put("autoSettle", target.autoSettle)
         val r = request(address, "dispatch", device.token, payload)
         return Dispatch(r.str("threadId"), r.str("runId"), r.getString("text"), r.getBoolean("watching"),
-            r.str("projectId"), r.optBoolean("autoSettle"))
+            r.str("projectId"), r.optBoolean("autoSettle"), r.str("source"))
     }
 
     override fun interrupt(job: Job) {

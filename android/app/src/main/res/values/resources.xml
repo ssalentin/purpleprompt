@@ -3,7 +3,6 @@
     <string name="pair_phone">Handy koppeln</string>
     <string name="retry">Erneut versuchen</string>
     <string name="saving">Wird gespeichert …</string>
-    <string name="sending">Sende …</string>
     <string name="paste_complete_link">Bitte den vollständigen Link vom T3 Talk Server einfügen.</string>
     <color name="ink">#100E18</color>
     <style name="Theme.Talk" parent="android:style/Theme.Material.NoActionBar">

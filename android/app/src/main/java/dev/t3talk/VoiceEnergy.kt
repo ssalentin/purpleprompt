@@ -9,6 +9,8 @@ internal class VoiceEnergy {
     private var sum = 0.0
     private var samples = 0
     private var noise = .0025
+    @Volatile var testRms = 0.0
+        private set
 
     fun push(pcm16: ByteArray, now: Long): Float? {
         // Playout and capture use native signed 16-bit PCM on Android.
@@ -20,6 +22,7 @@ internal class VoiceEnergy {
         if (samples == 0 || last >= 0L && now - last < 27L) return null
         last = now
         val rms = sqrt(sum / samples)
+        if (BuildConfig.TEST_TONE) testRms = rms
         sum = 0.0
         samples = 0
         // Track the quiet floor slowly. Reserve headroom for syllables over constant road noise.

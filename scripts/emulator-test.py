@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Exercise the installed app on a disposable Android emulator with the local synthetic peer."""
 import json
+import math
+import statistics
 import os
 import re
 import shlex
@@ -75,6 +77,46 @@ def shot(name):
     (OUT / (name + ".png")).write_bytes(adb("exec-out", "screencap", "-p", binary=True))
 
 
+def assistant_key():
+    # Exercise Android's normal input policy. The shell's "voiceinteraction show" command
+    # requires a privileged permission missing on current Google APIs images.
+    if "--duration" in shell("input", "help", check=False):
+        shell("input", "keyevent", "--duration", "1250", "KEYCODE_POWER")
+        print("Long-pressed the power key", flush=True)
+    else:
+        shell("input", "keyevent", "KEYCODE_ASSIST")
+        print("Invoked dedicated assistant key", flush=True)
+
+
+def measure():
+    # The synthetic peer sends a continuous, fixed-amplitude 440 Hz tone.
+    samples = []
+    for _ in range(12):
+        result = shell("dumpsys", "activity", "service", PACKAGE + "/dev.t3talk.CallService", "tone")
+        found = re.search(r"testRms=([0-9.Ee+-]+)", result)
+        if found and float(found[1]) > 0.001:
+            samples.append(float(found[1]))
+        time.sleep(.09)
+        if len(samples) >= 7:
+            break
+    if not samples:
+        raise RuntimeError("Could not measure the emulator test tone. Build with -PtalkUiProbe.")
+    return statistics.median(samples)
+
+
+def test_gain():
+    reference = measure()
+    for db in (6, 3, 0):
+        tap("Einstellungen")
+        tap("Audio-Boost")
+        tap(f"+{db} dB" if db else "Aus")
+        tap("Schließen")
+        gain = 20 * math.log10(measure() / reference)
+        print(f"Native receive gain for +{db} dB measured {gain:.2f} dB", flush=True)
+        assert abs(db - gain) < 1.15, "Receive gain out of range"
+    assert counters()["started"] == 1, "Audio preference caused a second WebRTC call"
+
+
 def exercise(apk):
     if not re.fullmatch(r"emulator-\d+", SERIAL) or shell("getprop", "ro.kernel.qemu") != "1":
         raise RuntimeError("Requires an emulator, never a physical or network device")
@@ -102,6 +144,16 @@ def exercise(apk):
     wait_state("answered")
     assert counters()["dispatches"] == 1, "Duplicate T3 dispatch"
     shot("listening")
+    gain_failure = None
+    try:
+        test_gain()
+    except Exception as error:
+        # Keep independent role and overlay coverage even when an audio assertion fails.
+        gain_failure = error
+        print("Audio verification failed:", error, flush=True)
+        shot("gain-error")
+        if locate("Schließen"):
+            shell("input", "keyevent", "KEYCODE_BACK")
     tap("Stummschalten")
     wait_state("muted")
     tap("Mikrofon einschalten")
@@ -113,9 +165,10 @@ def exercise(apk):
     shell("cmd", "role", "add-role-holder", "--user", "0", ROLE, PACKAGE)
     until("assistant selected",
           lambda: "dev.t3talk.TalkAssistant" in shell("settings", "get", "secure", "voice_interaction_service"))
+    shell("settings", "put", "global", "power_button_long_press", "5")
     shell("input", "keyevent", "KEYCODE_HOME")
     time.sleep(2)
-    print(shell("cmd", "voiceinteraction", "show"))
+    assistant_key()
     wait_state("started", 2)
     wait_state("answered", 2)
     assert counters()["dispatches"] == 2, "Unexpected dispatch after assistant launch"
@@ -125,7 +178,7 @@ def exercise(apk):
     tap("Auflegen")
     wait_state("closed", 2)
     # Reopen the assistant without restarting the process or touching the launcher.
-    print(shell("cmd", "voiceinteraction", "show"))
+    assistant_key()
     wait_state("started", 3)
     wait_state("answered", 3)
     tap("Vollbild")
@@ -144,12 +197,14 @@ def exercise(apk):
     until("cross-app call controls", lambda: locate("Auflegen"))
     tap("Auflegen")
     wait_state("closed", 3)
-    print(shell("cmd", "voiceinteraction", "show"))
+    assistant_key()
     wait_state("started", 4)
     wait_state("answered", 4)
     assert counters()["dispatches"] == 4, "Duplicate jobs after assistant reentry"
     tap("Auflegen")
     wait_state("closed", 4)
+    if gain_failure:
+        raise gain_failure
     print("Android assistant, overlay and native WebRTC passed:", counters())
 
 
@@ -160,7 +215,7 @@ if __name__ == "__main__":
         if OUT.exists():
             shot("failure")
             (OUT / "device.log").write_text(adb("logcat", "-d", "-t", "1500"))
-            for name in ("role", "voiceinteraction", "activity"):
+            for name in ("role", "voiceinteraction", "activity", "window"):
                 (OUT / (name + ".txt")).write_text(shell("dumpsys", name, check=False)[:180000])
             try:
                 print(counters())

@@ -1144,6 +1144,8 @@ describe("gateway API routes with fake T3 transport and fake live", () => {
       threads: Array<{ id: string; project: string; children: number }>;
       nextCursor: number | null;
       activeCount: number;
+      subagentCount: number;
+      waitingCount: number;
     }>();
     assert.deepEqual(
       listBody.threads.map((t) => t.id),
@@ -1152,7 +1154,9 @@ describe("gateway API routes with fake T3 transport and fake live", () => {
     assert.equal(listBody.threads[0].project, "T3 Talk");
     assert.equal(listBody.threads[0].children, 1);
     assert.equal(listBody.threads[1].children, 1);
-    assert.equal(listBody.activeCount, 2);
+    assert.equal(listBody.activeCount, 1);
+    assert.equal(listBody.subagentCount, 1);
+    assert.equal(listBody.waitingCount, 0);
     assert.equal(listBody.nextCursor, 40);
 
     const searchRes = await httpRequest(gw.listenUrl, "GET", "/v1/threads?q=migration&project=proj-talk", { headers });

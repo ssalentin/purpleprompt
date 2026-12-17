@@ -18,7 +18,6 @@ import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
 import android.view.WindowInsets
-import android.view.inputmethod.EditorInfo
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -152,7 +151,7 @@ class MainActivity : Activity() {
         override fun run() {
             if (isDestroyed) return
             val now = SystemClock.elapsedRealtime()
-            if (pendingStart) render() else screen.render()
+            if (pendingStart) render() else if (Talk.call != null) screen.renderStatus()
             if (Talk.paired && Talk.catalog != null && now - refreshed > if (Talk.call == null) 21000 else 8000) {
                 refreshed = now
                 Talk.refreshJobs()
@@ -258,24 +257,17 @@ class MainActivity : Activity() {
             box.add(label("Öffne die private Einrichtungsseite mit aktivem Tailscale. Tippe auf „Kopplungslink erstellen“ und kehre hierher zurück.", 15, soft))
             box.add(button("Einrichtungsseite öffnen", action = ::openSetup), top = 17)
         }
-        box.add(label("Kopplungslink einfügen", 16, light, true), top = 18)
-        val field = box.add(field("https://…/#pair=…"), top = 12)
-        field.inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+        if (BuildConfig.DEFAULT_SERVER.isBlank()) {
+            box.add(label("Öffne den Kopplungslink auf diesem Handy oder kopiere ihn aus dem Terminal deines Servers.", 15, soft))
+        }
         val error = box.add(label("", 14, pink), top = 8)
         error.visibility = View.GONE
-        fun parse() {
-            val data = runCatching { PairingInput.parse(field.text.toString()) }
-            data.fold({
-                field.text.clear()
-                confirmPair(it)
-            }, {
+        box.add(button("Kopplungslink einfügen", BuildConfig.DEFAULT_SERVER.isBlank()) {
+            runCatching { PairingInput.parse(pastedText()) }.fold(::confirmPair) {
                 error.visibility = View.VISIBLE
                 error.setText(R.string.paste_complete_link)
-            })
-        }
-        field.imeOptions = EditorInfo.IME_ACTION_DONE
-        field.setOnEditorActionListener { _, _, _ -> parse(); true }
-        box.add(button("Verbinden", BuildConfig.DEFAULT_SERVER.isBlank(), ::parse), top = 14)
+            }
+        }, top = 14)
         p.show()
     }
 
@@ -425,6 +417,20 @@ class MainActivity : Activity() {
         p.show()
     }
 
+    private fun audioBoost() {
+        val p = open("Audio-Boost")
+        val box = p.column
+        box.add(label("Verstärkt nur die Stimme von T3 Talk am Handylautsprecher. Die Änderung ist sofort hörbar.", 16, light))
+        SpeakerBoost.entries.forEach { level ->
+            box.add(row(R.drawable.speaker, level.title, level.detail, checked = level == Talk.boost) {
+                Talk.chooseBoost(level)
+                settings()
+            }, top = 8)
+        }
+        box.add(label("Am Hörer, mit Kopfhörern und über Bluetooth bleibt die Lautstärke normal. Klingt die Stimme verzerrt, wähle eine niedrigere Stufe.", 14, soft), top = 16)
+        p.show()
+    }
+
     private fun settings() {
         val p = open("Einstellungen")
         val box = p.column
@@ -432,6 +438,13 @@ class MainActivity : Activity() {
         if (c != null) {
             box.add(row(R.drawable.wave, "Stimme & Gespräch", listOfNotNull(Talk.speech.languageName,
                 Talk.voiceName, styles[Talk.speech.style]).joinToString(" · ")) { speech.show() })
+            val boost = Talk.boost
+            val boostState = when {
+                boost == SpeakerBoost.OFF -> "Aus"
+                Talk.call?.boosted == true -> boost.title + " · Aktiv"
+                else -> boost.title + " · Handylautsprecher"
+            }
+            box.add(row(R.drawable.speaker, "Audio-Boost", boostState) { audioBoost() })
             box.add(row(R.drawable.overlay, "Kompaktansicht",
                 if (overlayAllowed() && Talk.floating) "Über anderen Apps" else if (Talk.compact) "Beim Assistentenstart" else "Vollbild") { overlaySettings() })
         }
@@ -587,9 +600,9 @@ class MainActivity : Activity() {
             buttons.gravity = Gravity.CENTER
             val mainSize = if (compact) 66 else 78
             val sideSize = if (compact) 50 else 58
-            left = buttons.add(circle(R.drawable.text_input, "T3 schreiben", 24, sideSize) {
+            left = buttons.add(circle(R.drawable.wave, "Stimme und Gespräch", 24, sideSize) {
                 if (Talk.call != null) CallService.action(this@MainActivity, CallService.MUTE)
-                else if (Talk.catalog != null) feed.write() else connect()
+                else if (Talk.catalog != null) speech.show() else connect()
             }, sideSize, sideSize)
             power = buttons.add(circle(R.drawable.mic, "Gespräch starten", 32, mainSize, ink, lilac) {
                 if (Talk.call != null) CallService.action(this@MainActivity, CallService.END)
@@ -605,8 +618,45 @@ class MainActivity : Activity() {
             setContentView(back)
         }
 
+        // A ticking clock should never rebind the project, jobs and control row.
+        fun renderStatus() {
+            val call = Talk.call
+            val catalog = Talk.catalog
+            val connected = catalog != null
+            val seconds = if (call != null && call.began != 0L) (SystemClock.elapsedRealtime() - call.began) / 1000 else 0L
+            val duration = String.format(Locale.ROOT, "%02d:%02d", seconds / 60, seconds % 60)
+            val title = when {
+                call != null -> call.status
+                Talk.pairing -> "Kopple Gerät …"
+                Talk.loading && !connected -> "Verbinde …"
+                connected -> "Bereit"
+                Talk.paired -> "Verbindung prüfen"
+                else -> "Willkommen"
+            }
+            if (status.text != title) status.text = title
+            val subtitle = when {
+                call != null && call.began != 0L -> (if (call.directMode) "Direkt an T3" else "GPT-Live") + "  ·  $duration" +
+                    if (call.boosted) "  ·  " + Talk.boost.title else ""
+                call != null -> "GPT-Live  ·  " + catalog?.source
+                connected -> "Tippe auf das Mikrofon"
+                Talk.loading || Talk.pairing -> "T3 Talk"
+                Talk.paired -> "Tippe für einen neuen Versuch"
+                else -> "Verbinde dein Handy mit T3 Code"
+            }
+            if (sub.text != subtitle) sub.text = subtitle
+            orbit.mode = when {
+                call?.muted == true || call?.navigation == true -> Orbit.Mode.MUTED
+                call != null && !call.listening -> Orbit.Mode.CONNECTING
+                title == "T3 spricht" -> Orbit.Mode.SPEAKING
+                call != null -> Orbit.Mode.LISTENING
+                else -> Orbit.Mode.STILL
+            }
+        }
+
         fun render() {
             val call = Talk.call
+            val stream = if (call == null) android.media.AudioManager.USE_DEFAULT_STREAM_TYPE else android.media.AudioManager.STREAM_VOICE_CALL
+            if (volumeControlStream != stream) volumeControlStream = stream
             val catalog = Talk.catalog
             val connected = catalog != null
             shrink.visibility = if (call == null) View.GONE else View.VISIBLE
@@ -638,9 +688,9 @@ class MainActivity : Activity() {
                 power.background = press(if (call != null) 0xffff7587.toInt() else lilac, 99)
                 power.setColorFilter(if (call != null) 0xff310914.toInt() else 0xff30184b.toInt())
                 power.contentDescription = if (call != null) "Auflegen" else if (connected) "Gespräch starten" else "Server verbinden"
-                left.setImageResource(if (call == null) R.drawable.text_input else if (call.muted) R.drawable.mic else R.drawable.mic_off)
+                left.setImageResource(if (call == null) R.drawable.wave else if (call.muted) R.drawable.mic else R.drawable.mic_off)
                 left.background = press(if (call?.muted == true) 0xff78405e.toInt() else quiet, 99)
-                left.contentDescription = if (call == null) "T3 schreiben" else if (call.muted) "Mikrofon einschalten" else "Stummschalten"
+                left.contentDescription = if (call == null) "Stimme und Gespräch" else if (call.muted) "Mikrofon einschalten" else "Stummschalten"
                 left.visibility = if (connected) View.VISIBLE else View.INVISIBLE
                 right.visibility = left.visibility
                 orbit.isClickable = connected && call == null
@@ -655,33 +705,10 @@ class MainActivity : Activity() {
                 call.route == "Lautsprecher" -> R.drawable.speaker
                 else -> R.drawable.headset
             })
-            right.contentDescription = if (call == null) "Modell wählen" else "Audioausgabe · " + call.route
-            val seconds = if (call != null && call.began != 0L) (SystemClock.elapsedRealtime() - call.began) / 1000 else 0L
-            val duration = String.format(Locale.ROOT, "%02d:%02d", seconds / 60, seconds % 60)
-            val title = when {
-                call != null -> call.status
-                Talk.pairing -> "Kopple Gerät …"
-                Talk.loading && !connected -> "Verbinde …"
-                connected -> "Bereit"
-                Talk.paired -> "Verbindung prüfen"
-                else -> "Willkommen"
-            }
-            if (status.text != title) status.text = title
-            sub.text = when {
-                call != null && call.began != 0L -> (if (call.directMode) "Direkt an T3" else "GPT-Live") + "  ·  $duration"
-                call != null -> "GPT-Live  ·  " + catalog?.source
-                connected -> "Tippe auf das Mikrofon"
-                Talk.loading || Talk.pairing -> "T3 Talk"
-                Talk.paired -> "Tippe für einen neuen Versuch"
-                else -> "Verbinde dein Handy mit T3 Code"
-            }
-            orbit.mode = when {
-                call?.muted == true || call?.navigation == true -> Orbit.Mode.MUTED
-                call != null && !call.listening -> Orbit.Mode.CONNECTING
-                title == "T3 spricht" -> Orbit.Mode.SPEAKING
-                call != null -> Orbit.Mode.LISTENING
-                else -> Orbit.Mode.STILL
-            }
+            right.contentDescription = if (call == null) "Modell wählen" else
+                "Audioausgabe · " + call.route + (if (call.boosted) " · " + Talk.boost.title else "")
+            right.setColorFilter(if (call?.boosted == true) lilac else light)
+            renderStatus()
             val session = Talk.conversation
             val note = call?.hint?.takeIf { it.isNotBlank() } ?: Talk.error
             val scope = if (call != null) "Dieses Gespräch" else "Letztes Gespräch"

@@ -80,8 +80,13 @@ internal class ConversationJobs {
             " (?:laufen|laufen noch|sind (?:schon )?(?:fertig|abgeschlossen|erledigt|aktiv|offen)|hast du|bearbeitest du)" +
             "|woran arbeitest du|was läuft|was laeuft|was hast du (?:schon )?(?:erledigt|abgeschlossen))" +
             "(?: (?:hier|noch|jetzt|aktuell|gerade|parallel|heute|in diesem gespräch|für mich|denn|bitte))*")
-        fun asksAboutCall(text: String): Boolean =
-            question.matches(text.lowercase().replace(Regex("[^\\p{L}]+"), " ").trim())
+        fun asksAboutCall(text: String): Boolean {
+            val words = text.lowercase().replace(Regex("[^\\p{L}\\p{N}]+"), " ").trim()
+            // A thread is a T3 object. A run belongs to this conversation only when scoped.
+            if (Regex("\\bthreads?\\b").containsMatchIn(words) &&
+                !Regex("\\b(hier|in diesem gespräch)\\b").containsMatchIn(words)) return false
+            return question.matches(words)
+        }
     }
 }
 

@@ -25,6 +25,7 @@ internal interface VoicePeer {
     fun send(text: String)
     fun microphone(enabled: Boolean)
     fun playout(enabled: Boolean) = Unit
+    fun gain(multiplier: Double) = Unit
     fun shutdown(closeFrame: String?)
 }
 
@@ -47,8 +48,12 @@ internal class RtcPeer(context: Context, private val listener: VoiceListener) : 
     private var adm: JavaAudioDeviceModule? = null
     private var source: AudioSource? = null
     private var mic: AudioTrack? = null
+    // Owned and disposed by PeerConnection. Do not retain tracks from onTrack callbacks.
+    private var incoming: AudioTrack? = null
+    private var receiveGain = 1.0
     private val capture = VoiceEnergy()
     private val output = VoiceEnergy()
+    val testToneRms get() = output.testRms
 
     private fun ui(action: VoiceListener.() -> Unit) {
         main.post { if (!closed) listener.action() }
@@ -127,7 +132,19 @@ internal class RtcPeer(context: Context, private val listener: VoiceListener) : 
     private fun audioError() = ui { failed("Mikrofon oder Audioausgabe ist gerade nicht verfügbar.") }
 
     override fun answer(sdp: String) = rtc {
-        pc?.setRemoteDescription(Signals(), SessionDescription(SessionDescription.Type.ANSWER, sdp))
+        pc?.setRemoteDescription(object : Signals() {
+            override fun onSetSuccess() = rtc {
+                // In Unified Plan, read receivers only after SDP has been applied. Calling
+                // getReceivers() again would dispose the wrappers returned by the first call.
+                incoming = pc?.receivers?.firstNotNullOfOrNull { it.track() as? AudioTrack }
+                incoming?.setVolume(receiveGain)
+            }
+        }, SessionDescription(SessionDescription.Type.ANSWER, sdp))
+    }
+
+    override fun gain(multiplier: Double) = rtc {
+        receiveGain = multiplier
+        incoming?.setVolume(receiveGain)
     }
 
     override fun microphone(enabled: Boolean) = rtc {
@@ -171,6 +188,7 @@ internal class RtcPeer(context: Context, private val listener: VoiceListener) : 
             runCatching { channel?.unregisterObserver() }
             runCatching { channel?.close() }
             runCatching { channel?.dispose() }
+            incoming = null
             runCatching { pc?.dispose() }
             runCatching { mic?.dispose() }
             runCatching { source?.dispose() }

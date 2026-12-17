@@ -1,4 +1,4 @@
-import { metadataAnswer, metadataQuery } from "./metadata.js";
+import { collectThreads, isChild, metadataAnswer, metadataQuery, runningCounts, waits } from "./metadata.js";
 import { createHash } from "node:crypto";
 import { type Config } from "./config.js";
 import { invalid, PublicError, value } from "./errors.js";
@@ -57,7 +57,8 @@ function summary(t: ThreadRecord, projects: Project[]) {
   return {
     id: t.threadId, title: label(t), status: t.status, runId: t.activeRunId || t.latestRunId || null,
     model: t.model, projectId: t.projectId, project: projects.find(p => p.id === t.projectId)?.title || "T3",
-    updatedAt: t.updatedAt, link: t.link, parent: t.parentThreadId, children: t.pendingBackgroundTasks?.length || 0,
+    updatedAt: t.updatedAt, link: t.link, parent: isChild(t) ? t.parentThreadId : null, children: t.pendingBackgroundTasks?.length || 0,
+    ...(t.pendingRequestCount || t.blockedOnThreadWait ? { waiting: true } : {}),
     ...(typeof t.settled === "boolean" ? { settled: t.settled } : {}),
   };
 }
@@ -69,7 +70,7 @@ function speakable(s: string) {
 function speechState(t: Thread) {
   const name = label(t);
   if (t.pendingRequestCount) return name + " hat eine Rückfrage";
-  if (t.status === "waiting") return name + " wartet";
+  if (waits(t)) return name + " wartet";
   if (isLive(t.status)) return name + " läuft";
   if (["completed", "idle"].includes(t.status)) return name + " ist fertig";
   return name + " ist beendet (" + t.status + ")";
@@ -132,6 +133,9 @@ export class T3 {
       query, ...(projectId ? {projectId} : {}), limit: 40,
     }, signal);
   }
+  private active(scope: Record<string, unknown>, signal?: AbortSignal) {
+    return collectThreads(cursor => this.list({ ...scope, statuses: liveStatuses, includeSubagents: true, limit: 100, cursor }, signal), true);
+  }
   async threads(query = "", projectId = "", cursor = 0, signal?: AbortSignal) {
     const { projects } = await this.catalog();
     const scope = projectId && projectId !== "auto" ? { allProjects: false, projectId } : {};
@@ -141,10 +145,11 @@ export class T3 {
     }
     const [page, running] = await Promise.all([
       this.list({ cursor, ...scope }, signal),
-      cursor === 0 ? this.list({ statuses: liveStatuses, ...scope, includeSubagents: true }, signal) : null,
+      cursor === 0 ? this.active(scope, signal) : null,
     ]);
     const all = new Map([...(running?.threads || []), ...page.threads].map(t => [t.threadId, t]));
-    return { threads: [...all.values()].map(t => summary(t, projects)), nextCursor: page.nextCursor, activeCount: running?.total };
+    return { threads: [...all.values()].map(t => summary(t, projects)), nextCursor: page.nextCursor,
+      ...(running ? runningCounts(running.threads) : {}) };
   }
 
   private read(threadId: string, view = "activity", limit = 16, maxCharsPerItem = 1200, signal?: AbortSignal) {
@@ -267,8 +272,8 @@ export class T3 {
         }
         message = command.message;
       } else if (wantsStatus(message)) {
-        const all = await this.list({ statuses: liveStatuses, includeSubagents: true });
-        const items = all.threads.filter(t => !named || t.projectId === named.id);
+        const all = await this.active(named ? {projectId: named.id, allProjects: false} : {});
+        const items = all.threads.filter(t => !isChild(t));
         const candidate = matchThread(message, items);
         const specific = threadId || candidate?.threadId ||
           (/\b(das|damit|er|sie|letzten|diesem|stand|status|auftrag)\b/.test(normalize(message)) ? follow?.threadId : undefined);
@@ -276,8 +281,9 @@ export class T3 {
           const detail = await this.detail(specific);
           return immediate(detail.title + ". " + detail.text);
         }
+        const counts = runningCounts(all.threads);
         return immediate(!items.length ? "Aktuell laufen keine passenden T3-Aufträge." :
-          (named ? items.length : all.total ?? items.length) + " aktiv. " +
+          counts.activeCount + " aktiv, " + counts.waitingCount + " wartend. " +
           items.map(t => t.model + ": " + speechState(t)).join(". ").slice(0, 1300));
       } else if (wantsStop(message)) {
         const id = threadId || follow?.threadId;

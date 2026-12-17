@@ -99,7 +99,8 @@ internal class CompactBar(
         val status = call?.status ?: if (Talk.error != null) "Verbindung prüfen" else "Verbinde …"
         if (state.text != status) state.text = status
         val elapsed = call?.began?.takeIf { it > 0L }?.let { (SystemClock.elapsedRealtime() - it) / 1000 }
-        subtitle.text = if (elapsed == null) "T3 Talk" else String.format(Locale.ROOT, "T3 Talk  ·  %02d:%02d", elapsed / 60, elapsed % 60)
+        val clock = if (elapsed == null) "T3 Talk" else String.format(Locale.ROOT, "T3 Talk  ·  %02d:%02d", elapsed / 60, elapsed % 60)
+        if (subtitle.text != clock) subtitle.text = clock
         val project = Talk.target?.title ?: Talk.catalog?.project(Talk.projectId) ?: "GPT-Live"
         val info = when {
             call == null -> Talk.error ?: project

@@ -2,7 +2,6 @@ package dev.t3talk
 
 import android.media.AudioAttributes
 import android.media.MediaPlayer
-import android.text.InputFilter
 import android.widget.ImageView
 import android.widget.TextView
 
@@ -62,8 +61,8 @@ internal class VoiceSettings(private val host: MainActivity) {
         box.add(row(R.drawable.speaker, "Stimmlage", pitches[s.pitch]) {
             select("Stimmlage", pitches, s.pitch) { s.copy(pitch = it) }
         })
-        box.add(row(R.drawable.text_input, "Eigene Wünsche", s.custom.take(95).ifEmpty { "Dialekt, Ausdruck und persönliche Vorlieben" }) {
-            edit("Eigene Wünsche", "Sprich wie ein guter Freund. Mach ruhig kleine Denkpausen und duze mich.",
+        box.add(row(R.drawable.chat, "Eigene Wünsche", s.custom.take(95).ifEmpty { "Dialekt, Ausdruck und persönliche Vorlieben" }) {
+            personalize("Eigene Wünsche", "Zum Beispiel „Duze mich und antworte in kurzen Sätzen.“",
                 s.custom, 800) { s.copy(custom = it) }
         })
         box.add(label("Deine Wünsche gelten ab dem nächsten Gespräch. GPT-Live setzt Tempo, Stimmlage und Reaktionen nach Gehör um. Das Ergebnis kann variieren.", 14, soft), top = 12)
@@ -106,7 +105,7 @@ internal class VoiceSettings(private val host: MainActivity) {
             }
             p.column.add(row(0, name, sub, checked = s.greeting == id) {
                 if (id == "personal") {
-                    edit("Eigener Gruß", "Hey, was liegt an?", s.salutation, 80) {
+                    personalize("Eigener Gruß", "Zum Beispiel „Hey, was liegt an?“", s.salutation, 80) {
                         s.copy(salutation = it, greeting = if (it.isBlank()) "natural" else "personal")
                     }
                 } else {
@@ -118,16 +117,31 @@ internal class VoiceSettings(private val host: MainActivity) {
         p.show()
     }
 
-    private fun edit(title: String, hint: String, value: String, max: Int, save: (String) -> Speech): Unit = with(host) {
+    private fun personalize(title: String, hint: String, value: String, max: Int, save: (String) -> Speech): Unit = with(host) {
         val p = open(title)
-        val input = p.column.add(field(hint, if (max == 80) 2 else 4))
-        input.filters = arrayOf(InputFilter.LengthFilter(max))
-        input.setText(value)
-        input.setSelection(input.length())
-        p.column.add(button("Übernehmen") {
-            Talk.chooseSpeech(save(input.text.toString().trim()))
+        val example = p.column.add(label(value.ifEmpty { hint }, 17, light))
+        p.column.add(label("Du kannst einen Satz aus der Zwischenablage übernehmen. Maximal $max Zeichen.", 14, soft), top = 12)
+        var pending = value
+        val apply = button("Übernehmen") {
+            Talk.chooseSpeech(save(pending))
             show()
+        }
+        apply.visibility = if (pending.isBlank()) android.view.View.GONE else android.view.View.VISIBLE
+        p.column.add(button("Aus Zwischenablage einfügen", false) {
+            val text = pastedText()
+            if (text.isEmpty() || text.length > max) {
+                toast("Bitte kopiere einen Satz mit bis zu $max Zeichen.")
+            } else {
+                pending = text
+                example.text = text
+                apply.visibility = android.view.View.VISIBLE
+            }
         }, top = 18)
+        p.column.add(apply, top = 12)
+        if (value.isNotEmpty()) p.column.add(button("Zurücksetzen", false) {
+            Talk.chooseSpeech(save(""))
+            show()
+        }, top = 10)
         p.show()
     }
 

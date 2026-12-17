@@ -43,6 +43,8 @@ describe("Direct T3 metadata does not launch a worker", () => {
     for (const q of [
       "Wie viele Threads laufen jetzt gerade in T3?", "Sag mir mal, wie viele Threads sind gerade aktiv in T 3 Code?",
       "Guck mal bitte nach, wie viele Threads aktuell in T3 laufen.", "Wie viele T3 Threads laufen noch?",
+      "Wie viele Triads laufen jetzt gerade in T3 Code?", "Wie viele Threads laufen in Tier drei?",
+      "Schaue bitte kurz in den iCode nach, wie viele von meinen Threads sind im Moment aktiv",
       "Wie viele Threads laufen in Tee drei?", "Wie viele Aufträge laufen gerade?", "How many threads are running in T3?",
     ]) {
       const result = await ask(q);
@@ -68,6 +70,8 @@ describe("Direct T3 metadata does not launch a worker", () => {
       "Wie viele Threads hat der Prozessor?", "Wie viele Threads laufen im Python-Prozess?",
       "Wie viele Threads laufen in T3 und schreibe sie in die Readme.",
       "Wie viele Threads laufen in T3? Starte danach einen Build.", "Erstelle drei neue Threads.",
+      "Welche Projekte sind bei iCode angelegt?", "Wie viele Tage laufen noch bis zum Festival?",
+      "Wie viele Triads laufen gerade in T3 und schreibe sie in die Readme.",
       "Welche Projekte nutzen React?", "Was läuft gerade im Kino?", "Wie viele Aufträge sind heute bei unserem Shop eingegangen?",
     ]) assert.equal(metadataQuery(q,projects),undefined,q);
     assert.equal(wantsStatus("Was läuft gerade im Kino?"),false);

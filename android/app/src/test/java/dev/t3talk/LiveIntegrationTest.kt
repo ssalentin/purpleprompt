@@ -23,10 +23,23 @@ class LiveIntegrationTest {
 
     @Test fun realSpokenRoundTrip() {
         assumeTrue(System.getenv("TALK_LIVE_TEST") == "1")
+        val metadata = System.getenv("TALK_TEST_METADATA") == "1"
         val expected = env("TALK_EXPECT")
         val url = env("TALK_URL")
         require(url.startsWith("https://") || url.startsWith("http://127.0.0.1:"))
-        val api = Gateway(DeviceCredentials(url, File(env("TALK_TOKEN_FILE")).readText().trim()))
+        val gateway = Gateway(DeviceCredentials(url, File(env("TALK_TOKEN_FILE")).readText().trim()))
+        val receipts = java.util.concurrent.CopyOnWriteArrayList<Dispatch>()
+        val api = object : TalkApi by gateway {
+            override fun dispatch(session: String, key: String, target: Selection, message: String, context: String, direct: Boolean): Dispatch {
+                if (metadata) {
+                    // This test must never dispatch a misheard instruction to an agent.
+                    println("Status test, synthetic question " + message.take(100))
+                    check(Regex("(?i)wie viele (?:threads|threats|triads|treads|threds|treds) laufen " +
+                        "(?:jetzt )?gerade in (?:t ?3|tee drei|t drei)(?:[ -]?code)?[?.! ]*").matches(message.trim()))
+                }
+                return gateway.dispatch(session, key, target, message, context, direct).also(receipts::add)
+            }
+        }
         val catalog = api.catalog()
         val target = catalog.projects.single { it.title == env("TALK_TEST_PROJECT") }
         val model = System.getenv("TALK_TEST_MODEL")?.let { name -> catalog.models.single { it.model == name } }
@@ -89,7 +102,7 @@ class LiveIntegrationTest {
         var progress = -1
         try {
             call.start()
-            while (elapsed() < 150000 && !finished) {
+            while (elapsed() < (if (metadata) 40000 else 150000) && !finished) {
                 val event = events.poll(35, TimeUnit.MILLISECONDS)
                 val now = elapsed()
                 advance((now - last).coerceAtLeast(1))
@@ -121,6 +134,7 @@ class LiveIntegrationTest {
                     progress = call.busy
                     println("Voice test, " + elapsed() + " ms, active work " + progress)
                 }
+                if (metadata && deliveries > 0) require(receipts.singleOrNull()?.source == "mcp") { "Expected a direct MCP answer" }
                 if (deliveries > 0 && spoken.contains(expected, ignoreCase = true) && audible - sentAt >= 20) {
                     complete = true
                     break
@@ -143,6 +157,15 @@ class LiveIntegrationTest {
             Talk.agent = null
         }
         assertTrue("Missing close receipt", closed)
+        if (metadata) {
+            val result = receipts.single()
+            assertEquals("mcp", result.source)
+            assertFalse(result.watching)
+            assertNull(result.id)
+            assertEquals(0, call.jobs.size)
+            println("Voice test, direct MCP reply, no thread, audible frames " + (audible - sentAt))
+            return
+        }
         assertEquals("Only the accepted T3 job belongs in the call", 1, call.jobs.size)
         if (autoSettle == "lookups" || autoSettle == "all") {
             val job = call.jobs.entries.single()

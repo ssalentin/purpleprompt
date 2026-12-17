@@ -24,6 +24,7 @@ internal class DemoApi(val subscription: Boolean = true) : TalkApi {
             Project("infra", "Infrastruktur"), Project("docs", "Dokumentation")),
         "personal", listOf(Agent("codex", "gpt", "GPT-6.3 Astra"), Agent("gemini", "neon", "Gemini Neon")),
         if (subscription) "chatgpt" else "api", listOf(if (subscription) "default" else "marin"), "full-access",
+        if (subscription) listOf("gpt-live-1.1-codex") else listOf("gpt-live-1.1", "gpt-live-1"),
     )
     private fun job(id: String, title: String, project: String, model: String, status: String) = Job(
         id, title, status, if (project == "Webshop") "shop" else if (project == "T3 Talk") "talk" else "personal",
@@ -54,6 +55,8 @@ internal class DemoPeer : VoicePeer {
     val outbound = mutableListOf<JSONObject>()
     var mic = false
     var playing = true
+    var gain = 1.0
+    override fun gain(multiplier: Double) { gain = multiplier }
     override fun playout(enabled: Boolean) { playing = enabled }
     var closed: String? = null
     override fun connect() { listener.offer("sample-offer") }

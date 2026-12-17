@@ -11,7 +11,7 @@ const done = /\b(?:fertig\w*|erledigt\w*|abgeschlossen\w*|beendet\w*|completed|d
 const waiting = /\b(?:wart\w*|rueckfragen?|freigaben?|pending|waiting|queued|warteschlange)\b/;
 const child = /\b(?:unteragenten?|sub ?agents?|subagenten?)\b/;
 const threads = /\b(?:threads?|threats?|treads?|freds?|chats?|laeufe|auftraege|aufgaben|jobs?|agenten?|tasks?|agents?)\b/;
-const t3 = /\b(?:t|tee) ?(?:3|drei|three)(?: ?code)?\b/g;
+const t3 = /\b(?:t|tee|ti|tier) ?(?:3|drei|three)(?: ?(?:code|kode))?\b/g;
 const count = /\b(?:wie ?viel(?:e|en)?|anzahl|zaehle|how many|number of|count)\b/;
 const introduction = /^(?:(?:und|du|okay|ok|also|gut|bitte|mal|kurz|hey|hallo|noch|eben|mir|einmal|denn|kannst du|koenntest du|wuerdest du|magst du|sag|sage|sagen|zeig|zeige|zeigen|nenn|nenne|nennen|gib|gibst du|guck|schau|schaue|sieh|nach|pruef|pruefe|verrate|please|can you|tell me|show me) )*/;
 const request = /^(?:wie ?viel\w*|welche\w*|wie steht es um|wie ist (?:der )?status|wie sieht es|was|wer|sind|laufen|warten|hat|hast du|gibt es|liste|alle|eine liste|die anzahl|anzahl|zaehle|status|uebersicht|einen? ueberblick|eine uebersicht|list|how many|what|which|are|count|number of)\b/;
@@ -21,9 +21,16 @@ const extraAction = /\b(?:und dann|und (?:bitte|starte|oeffne|stoppe|beende|lege
 export function metadataQuery(text: string, projects: Project[], hints: Record<string, string[]> = {}): Query | undefined {
   if (text.length > 360 || /\?(?:\s+)\p{L}/u.test(text)) return;
   const source = normalize(text);
-  const explicit = source.replace(t3, "t3");
+  // Keep the original text for dispatch. Repair speech homophones only when the other
+  // half of a T3 status question is unambiguous. Never reinterpret an unrelated noun.
+  let explicit = source.replace(t3, "t3");
+  if (/\bt3\b/.test(explicit)) explicit = explicit.replace(/\b(?:triads?|trets?|treds?|threds?|threats?|freads?|frets?|thrads?)\b/g, "threads");
+  else if (/\bthreads?\b/.test(explicit) && (active.test(explicit) || waiting.test(explicit) || done.test(explicit))) {
+    explicit = explicit.replace(/\b(?:in|bei|auf) (?:dem |den )?i ?code\b/, "in t3");
+  }
   const inT3 = /\bt3\b/.test(explicit);
   const clean = explicit.replace(introduction, "").replace(/^(?:in |bei |auf )?t3 (?:bitte )?/, "")
+    .replace(/^(?:nach |einmal )?(?:ob |denn )?(?=wie |welche |was )/, "")
     .replace(/^(liste .+) auf$/, "$1");
   if (!clean || extraAction.test(clean) || /\b(?:prozessor|cpu|prozess|linux|python|java|kubernetes|docker|discord|instagram|reddit|slack|twitter|email|gmail|social media|entwickeln|bauen|erstellung|verarbeiten|empfehlen)\b/.test(clean)) return;
   if (!request.test(clean) && !(/^(?:aktive|laufende|wartende|offene|abgeschlossene) (?:t3 )?threads?$/.test(clean))) return;
@@ -59,11 +66,35 @@ export function metadataQuery(text: string, projects: Project[], hints: Record<s
   return { topic: "threads", filter, count: total, project, children: withChildren };
 }
 
-function isChild(t: Thread) {
+export function isChild(t: Thread) {
   return t.relationshipToParent === "subagent" || (!!t.parentThreadId && !t.relationshipToParent);
 }
-function waits(t: Thread) {
-  return t.status === "waiting" || t.status === "queued" || t.pendingRequestCount || t.blockedOnThreadWait;
+export function waits(t: Thread) {
+  return t.status === "waiting" || t.status === "queued" || !!t.pendingRequestCount || !!t.blockedOnThreadWait;
+}
+
+/** A listing may move as runs start and finish. Count each thread once across cursor pages. */
+export async function collectThreads(request: (cursor: number) => Promise<Page>, exhaust: boolean) {
+  let page = await request(0);
+  const total = page.total;
+  const rows = new Map(page.threads.map(t => [t.threadId, t]));
+  let cursor = 0;
+  while (exhaust && page.nextCursor != null && page.nextCursor > cursor) {
+    cursor = page.nextCursor;
+    page = await request(cursor);
+    for (const t of page.threads) rows.set(t.threadId, t);
+  }
+  return { threads: [...rows.values()], total };
+}
+
+export function runningCounts(threads: Thread[]) {
+  const ordinary = threads.filter(t => !isChild(t));
+  const pending = ordinary.filter(waits);
+  return {
+    activeCount: ordinary.length - pending.length,
+    waitingCount: pending.length,
+    subagentCount: threads.filter(t => isChild(t) && !waits(t)).length,
+  };
 }
 function names(rows: Thread[]) {
   return rows.length ? " " + rows.slice(0, 5).map(t => (t.title || "Thread").slice(0, 95) +
@@ -85,16 +116,7 @@ export async function metadataAnswer(query: Query, projects: Project[], models: 
     filter === "done" ? {statuses: ["completed"]} : filter === "failed" ? {statuses: ["failed"]} :
     filter === "open" || filter === "settled" ? {settled: filter === "settled"} : {};
   const request = (cursor: number) => list({...scope, ...options, cursor, includeSubagents: live || children, limit: 100});
-  let page = await request(0);
-  const total = page.total;
-  const rows = new Map(page.threads.map(t => [t.threadId, t]));
-  let cursor = 0;
-  while ((live || children) && page.nextCursor != null && page.nextCursor > cursor) {
-    cursor = page.nextCursor;
-    page = await request(cursor);
-    for (const t of page.threads) rows.set(t.threadId, t);
-  }
-  const all = [...rows.values()];
+  const {threads: all, total} = await collectThreads(request, live || children);
   const subs = all.filter(isChild);
   const selected = children ? subs : all.filter(t => !isChild(t));
   const noun = children ? "Unteragent" : "Hauptthread";

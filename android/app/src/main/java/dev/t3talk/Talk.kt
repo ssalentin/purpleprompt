@@ -8,7 +8,7 @@ import dev.t3talk.security.PairingData
 internal object Talk {
     private lateinit var store: DeviceStore
     private lateinit var prefs: android.content.SharedPreferences
-    private var initialized = false
+    private var application: Context? = null
     private var epoch = 0
     private var startTicket: Any? = null
     val starting get() = startTicket != null
@@ -24,7 +24,6 @@ internal object Talk {
     var activeCount = 0
     var error: String? = null
     var target: Job? = null
-    var lastHeard = ""
     var projectId = ""
     var agent: Agent? = null
     var voice = "default"
@@ -43,6 +42,8 @@ internal object Talk {
     var assistantVisible = false
         set(value) { field = value; overlayChanged?.invoke() }
     var floatingVisible = false
+    var boost = SpeakerBoost.OFF
+        private set
     var compact = true
         private set
     var floating = true
@@ -83,13 +84,16 @@ internal object Talk {
     fun serviceStarted() { startTicket = null }
 
     fun initialize(context: Context) {
-        if (initialized) return
-        initialized = true
-        store = DeviceStore(context.applicationContext)
-        prefs = context.getSharedPreferences("talk", Context.MODE_PRIVATE)
+        val app = context.applicationContext
+        if (application === app) return
+        application = app
+        loading = true
+        store = DeviceStore(app)
+        prefs = app.getSharedPreferences("talk", Context.MODE_PRIVATE)
+        boost = SpeakerBoost.fromDb(prefs.getInt("speakerBoost", 0))
         compact = prefs.getBoolean("compact", true)
         floating = prefs.getBoolean("floating", true)
-        val token = epoch
+        val token = ++epoch
         async({ store.load() }) { result ->
             if (token != epoch) return@async
             loading = false
@@ -154,7 +158,9 @@ internal object Talk {
     }
 
     private fun resetCatalog() {
-        prefs.edit().clear().apply()
+        // Device audio and display choices are independent of the paired T3 server.
+        prefs.edit().clear().putInt("speakerBoost", boost.db).putBoolean("compact", compact)
+            .putBoolean("floating", floating).apply()
         target = null
         jobs = emptyList()
         previous = null
@@ -167,7 +173,6 @@ internal object Talk {
         autoSettle = "lookups"
         forwardAll = false
         catalog = null
-        lastHeard = ""
         refreshing = false
     }
 
@@ -244,6 +249,12 @@ internal object Talk {
         floating = acrossApps
         prefs.edit().putBoolean("compact", small).putBoolean("floating", acrossApps).apply()
         overlayChanged?.invoke()
+        notifyUi()
+    }
+    fun chooseBoost(value: SpeakerBoost) {
+        boost = value
+        prefs.edit().putInt("speakerBoost", value.db).apply()
+        call?.applySpeakerBoost()
         notifyUi()
     }
     fun chooseSpeech(value: Speech) {

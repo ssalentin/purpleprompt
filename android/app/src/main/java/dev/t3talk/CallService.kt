@@ -32,6 +32,13 @@ class CallService : Service() {
 
     override fun onBind(intent: Intent?): IBinder? = null
 
+    // A CI-only probe can measure the synthetic playout level without writing PCM or logcat.
+    private var probe: RtcPeer? = null
+    override fun dump(fd: java.io.FileDescriptor, writer: java.io.PrintWriter, args: Array<out String>) {
+        if (BuildConfig.TEST_TONE) writer.println("testRms=" + probe?.testToneRms)
+        else super.dump(fd, writer, args)
+    }
+
     override fun onCreate() {
         super.onCreate()
         val manager = getSystemService(NotificationManager::class.java)
@@ -75,7 +82,9 @@ class CallService : Service() {
                 startForeground(NOTICE, notification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE or
                     ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
             } else startForeground(NOTICE, notification())
-            val session = LiveCall(gateway, Talk.voice, { RtcPeer(applicationContext, it) }, {
+            val session = LiveCall(gateway, Talk.voice, { listener ->
+                RtcPeer(applicationContext, listener).also { if (BuildConfig.TEST_TONE) probe = it }
+            }, {
                 update()
                 // A short, distinct cue avoids waiting for a visual state change in the car.
                 runCatching {
@@ -89,7 +98,6 @@ class CallService : Service() {
             overlay = runCatching { FloatingCall(this) }.getOrNull()
             overlay?.sync()
             Talk.error = null
-            Talk.lastHeard = ""
             Talk.notifyUi()
             audio = CallAudio(this, { route ->
                 session.route = route
@@ -149,12 +157,12 @@ class CallService : Service() {
         overlay = null
         Talk.call?.let { Talk.previous = it.jobs.takeIf { jobs -> jobs.size > 0 }; it.close() }
         Talk.call = null
+        probe = null
         audio?.stop()
         audio = null
         if (wake?.isHeld == true) wake?.release()
         wake = null
         Talk.error = message
-        Talk.lastHeard = ""
         Talk.notifyUi()
         Talk.refreshJobs()
         stopForeground(STOP_FOREGROUND_REMOVE)

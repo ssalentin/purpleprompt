@@ -51,6 +51,8 @@ class HandsetTest {
         Talk.call?.close()
         Talk.call = null
         Talk.previous = null
+        if (screen != null) Talk.chooseBoost(SpeakerBoost.OFF)
+        Talk.serviceStarted()
         screen?.pause()?.stop()?.destroy()
         Talk.api = null
         Talk.catalog = null
@@ -95,6 +97,107 @@ class HandsetTest {
         assertEquals(CallService::class.java.name, intent.component?.className)
         screen!!.newIntent(assist)
         assertNull(shadowOf(app).nextStartedService)
+    }
+
+    @Test fun oneStartPerInvocationIncludingRapidReentryAndRotation() {
+        val a = start()
+        withCatalog(api)
+        shadowOf(app).grantPermissions(Manifest.permission.RECORD_AUDIO, Manifest.permission.POST_NOTIFICATIONS)
+        val assist = Intent(app, MainActivity::class.java).setAction(Intent.ACTION_ASSIST)
+        repeat(3) { screen!!.newIntent(assist) }
+        assertEquals(CallService.START, shadowOf(app).nextStartedService.action)
+        assertNull(shadowOf(app).nextStartedService)
+        Talk.serviceStarted()
+        val peer = DemoPeer()
+        val live = peer.newCall(api)
+        Talk.call = live
+        live.start()
+        until { live.listening }
+        screen!!.newIntent(assist)
+        assertSame(live, Talk.call)
+        assertNull(shadowOf(app).nextStartedService)
+        live.close()
+        Talk.call = null
+        // No debounce window that would lose a genuine new side key press.
+        screen!!.newIntent(assist)
+        assertEquals(CallService.START, shadowOf(app).nextStartedService.action)
+        assertNull(shadowOf(app).nextStartedService)
+        val saved = android.os.Bundle()
+        screen!!.saveInstanceState(saved)
+        assertFalse(saved.getBoolean("pendingStart"))
+        assertTrue(Talk.starting)
+        advance(5100)
+        assertTrue(Talk.blockedStart)
+        assertFalse(Talk.starting)
+        Talk.start(a)
+        assertEquals(CallService.START, shadowOf(app).nextStartedService.action)
+        assertFalse(Talk.blockedStart)
+    }
+
+    @Test fun speakerBoostChangesOnlyReceivedSpeechAndOnlyOnTheSpeaker() {
+        val a = start()
+        withCatalog(api)
+        val root = a.content()
+        val peer = DemoPeer()
+        val live = peer.newCall(api)
+        Talk.call = live
+        live.start()
+        until { live.listening }
+        assertEquals(android.media.AudioManager.STREAM_VOICE_CALL, a.volumeControlStream)
+        live.route = "Lautsprecher"
+        assertEquals(1.0, peer.gain, 0.00001)
+        root.elements().first { it.contentDescription == "Einstellungen" }.performClick()
+        ShadowDialog.getLatestDialog().content().press("Audio-Boost")
+        root.capture("boost", ShadowDialog.getLatestDialog())
+        ShadowDialog.getLatestDialog().content().press("+6 dB")
+        assertTrue(live.boosted)
+        assertEquals(1.995262, peer.gain, 0.00001)
+        assertEquals(6, a.getSharedPreferences("talk", 0).getInt("speakerBoost", -1))
+        assertTrue(peer.mic)
+        for (route in listOf("Hörer", "Kopfhörer", "Bluetooth (Auto)", "USB-Headset", "Hörgerät", "")) {
+            live.route = route
+            assertEquals(1.0, peer.gain, 0.0)
+            assertFalse(live.boosted)
+            live.route = "Lautsprecher"
+            assertEquals(1.995262, peer.gain, 0.00001)
+        }
+        live.navigation(true)
+        Talk.chooseBoost(SpeakerBoost.MEDIUM)
+        assertFalse(peer.playing)
+        live.navigation(false)
+        assertEquals(1.412538, peer.gain, 0.00001)
+        Talk.chooseBoost(SpeakerBoost.OFF)
+        assertEquals(1.0, peer.gain, 0.0)
+        assertSame(live, Talk.call)
+        assertTrue(peer.mic && peer.playing)
+        assertEquals(SpeakerBoost.OFF, SpeakerBoost.fromDb(50))
+        live.close()
+        Talk.call = null
+        Talk.notifyUi()
+        assertEquals(android.media.AudioManager.USE_DEFAULT_STREAM_TYPE, a.volumeControlStream)
+    }
+
+    @Test fun shortcutsAndJobsAreVoiceOnly() {
+        val root = start().content()
+        withCatalog(api)
+        fun checkVoiceOnly(view: View) {
+            assertFalse(view.elements().any { it is android.widget.EditText })
+            assertFalse(view.hasText("Schreiben"))
+            assertFalse(view.hasText("In diesem Thread schreiben"))
+        }
+        checkVoiceOnly(root)
+        root.elements().single { it.contentDescription == "Stimme und Gespräch" }.performClick()
+        val voice = ShadowDialog.getLatestDialog()
+        checkVoiceOnly(voice.content())
+        voice.dismiss()
+        root.press("Aufträge und Verlauf")
+        val jobs = ShadowDialog.getLatestDialog()
+        until { jobs.content().hasText(api.jobs.first().title) }
+        checkVoiceOnly(jobs.content())
+        jobs.content().press(api.jobs.first().title)
+        val details = ShadowDialog.getLatestDialog()
+        until { details.content().hasText("Hier weitersprechen") }
+        checkVoiceOnly(details.content())
     }
 
     @Test fun portraitHomeAndActivity() {

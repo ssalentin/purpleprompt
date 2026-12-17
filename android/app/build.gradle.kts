@@ -11,6 +11,7 @@ android {
         applicationId = "dev.t3talk"
         minSdk = 26
         targetSdk = 36
+        buildConfigField("boolean", "TEST_TONE", "false")
         versionCode = 2
         versionName = "0.2.0"
         val gateway = providers.gradleProperty("talkServer").orNull.orEmpty().trimEnd('/')
@@ -20,6 +21,8 @@ android {
     buildFeatures { buildConfig = true }
     buildTypes {
         debug {
+            // Optional instrumentation only in the emulator build. No call telemetry in shipped APKs.
+            buildConfigField("boolean", "TEST_TONE", providers.gradleProperty("talkUiProbe").isPresent.toString())
             applicationIdSuffix = ".debug"
             versionNameSuffix = "-dev"
         }
