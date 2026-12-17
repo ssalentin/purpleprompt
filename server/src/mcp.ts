@@ -40,6 +40,7 @@ export const CORE_T3_TOOLS = [
   "t3_thread_launch",
   "t3_thread_send",
   "t3_thread_interrupt",
+  "t3_thread_organize",
 ] as const;
 
 export type CoreT3ToolName = (typeof CORE_T3_TOOLS)[number];

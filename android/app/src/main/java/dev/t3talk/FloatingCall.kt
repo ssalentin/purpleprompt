@@ -90,9 +90,7 @@ internal class FloatingCall(private val app: CallService) {
                 runCatching { wm.updateViewLayout(view, layout) }.onFailure { remove() }
             }
         }, {
-            val open = Intent(app, MainActivity::class.java).setAction(FULL)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-            runCatching { app.startActivity(open) }.onFailure {
+            if (!bringTalkToFront(app)) {
                 Toast.makeText(app, "Vollbild über die Benachrichtigung öffnen.", Toast.LENGTH_LONG).show()
             }
         })

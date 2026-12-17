@@ -53,6 +53,8 @@ internal class DemoPeer : VoicePeer {
     lateinit var listener: VoiceListener
     val outbound = mutableListOf<JSONObject>()
     var mic = false
+    var playing = true
+    override fun playout(enabled: Boolean) { playing = enabled }
     var closed: String? = null
     override fun connect() { listener.offer("sample-offer") }
     override fun answer(sdp: String) {

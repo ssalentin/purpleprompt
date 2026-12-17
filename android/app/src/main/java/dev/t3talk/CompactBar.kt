@@ -17,6 +17,7 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /** The system assistant surface and the optional cross-app window use the very same controls. */
+@android.annotation.SuppressLint("ViewConstructor") // Created only in code with window callbacks.
 internal class CompactBar(
     context: Context,
     private val move: (Int, Int) -> Unit,

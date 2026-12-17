@@ -48,7 +48,14 @@ class CallService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
-            START -> if (Talk.call == null && !closing) begin()
+            START -> {
+                Talk.serviceStarted()
+                if (Talk.call == null) {
+                    // Android may reuse the service for a new start before the pending stop finishes.
+                    closing = false
+                    begin()
+                }
+            }
             END -> finishCall(null)
             MUTE -> { Talk.call?.toggleMute(); update() }
             ROUTE -> audio?.toggleSpeaker()
@@ -98,8 +105,10 @@ class CallService : Service() {
             renew.run()
             session.start()
         } catch (_: SecurityException) {
+            Talk.blockedStart = true
             finishCall("Android hat den Mikrofonstart blockiert. Starte das Gespräch bei geöffneter App.")
         } catch (_: RuntimeException) {
+            Talk.blockedStart = Talk.call == null
             finishCall("Der Anruf konnte nicht gestartet werden. Bitte erneut versuchen.")
         }
     }

@@ -183,7 +183,7 @@ internal class VoiceSettings(private val host: MainActivity) {
         accept = p.column.add(button("Im ChatGPT-Konto übernehmen") {
             if (Talk.api !== api || !accept.isEnabled) return@button
             accept.isEnabled = false
-            accept.text = "Wird gespeichert …"
+            accept.setText(R.string.saving)
             async({ api.voices(language, voice.id) }) { result ->
                 if (Talk.api !== api) return@async
                 result.fold({
@@ -191,7 +191,7 @@ internal class VoiceSettings(private val host: MainActivity) {
                     if (p.isShowing) show()
                 }, {
                     if (p.isShowing) {
-                        accept.text = "Erneut versuchen"
+                        accept.setText(R.string.retry)
                         accept.isEnabled = true
                         toast(it.display())
                     }

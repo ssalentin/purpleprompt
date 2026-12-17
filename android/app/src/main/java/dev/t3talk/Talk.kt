@@ -10,6 +10,9 @@ internal object Talk {
     private lateinit var prefs: android.content.SharedPreferences
     private var initialized = false
     private var epoch = 0
+    private var startTicket: Any? = null
+    val starting get() = startTicket != null
+    var blockedStart = false
     var loading = true
     var pairing = false
     var api: TalkApi? = null
@@ -33,7 +36,7 @@ internal object Talk {
     var forwardAll = false
         private set
     var changed: (() -> Unit)? = null
-    var meter: ((Float) -> Unit)? = null
+    var meter: ((Float, Boolean) -> Unit)? = null
     val bars = mutableSetOf<CompactBar>()
     var foreground = false
         set(value) { field = value; overlayChanged?.invoke() }
@@ -46,13 +49,38 @@ internal object Talk {
         private set
     var overlayChanged: (() -> Unit)? = null
     var assistantChanged: (() -> Unit)? = null
-    fun reportLevel(value: Float) {
-        meter?.invoke(value)
-        bars.forEach { it.orbit.amplitude = value }
+    fun reportLevel(value: Float, remote: Boolean = false) {
+        meter?.invoke(value, remote)
+        bars.forEach { it.orbit.level(value, remote) }
     }
     private var refreshing = false
     val current get() = Selection(target?.projectId ?: projectId, agent, target?.id)
     val paired get() = api != null
+
+    /** Coalesce duplicate Android callbacks, but allow a new invocation as soon as the last call ends. */
+    fun start(context: Context) {
+        if (call != null || starting) return
+        val ticket = Any()
+        startTicket = ticket
+        blockedStart = false
+        error = null
+        try {
+            CallService.action(context, CallService.START)
+        } catch (failure: RuntimeException) {
+            startTicket = null
+            throw failure
+        }
+        main.postDelayed({
+            if (startTicket === ticket) {
+                startTicket = null
+                blockedStart = true
+                error = "Android hat den Mikrofonstart nicht bestätigt. Bitte noch einmal starten."
+                notifyUi()
+            }
+        }, 5000)
+    }
+
+    fun serviceStarted() { startTicket = null }
 
     fun initialize(context: Context) {
         if (initialized) return

@@ -1,3 +1,4 @@
+import { metadataAnswer, metadataQuery } from "./metadata.js";
 import { createHash } from "node:crypto";
 import { type Config } from "./config.js";
 import { invalid, PublicError, value } from "./errors.js";
@@ -6,22 +7,29 @@ import {
   type Choice, type Model, type Project, type Target, type Thread, continuation, explicitNew, isLive, liveStatuses,
   matchThread, namedThreadCommand, normalize, projectFromSpeech, selectThread, wantsProjectList, wantsStatus, wantsStop,
 } from "./routing.js";
+import { AutoSettler, shouldAutoSettle, type AutoSettleMode } from "./settle.js";
+export { AutoSettler, shouldAutoSettle, type AutoSettleMode } from "./settle.js";
 
 export interface T3Transport {
   call<T>(name: string, args: Record<string, unknown>, signal?: AbortSignal): Promise<T>;
 }
+type ThreadRecord = Thread & { settled?: boolean };
 interface ProjectPage { projects: (Project & { deletedAt?: string; archivedAt?: string })[]; nextCursor: number | null }
 interface Provider { providerInstanceId: string; canRunChildTask: boolean; models: {id: string; label?: string; options?: Choice[]}[] }
 interface Item { type: string; text?: string; title?: string; status: string; runId?: string; updatedAt?: string; position: number }
 interface Snapshot {
-  thread: Thread; items: Item[];
+  thread: ThreadRecord; items: Item[];
   recentRuns: {runId: string; executedModel?: string; model: string; status: string}[];
 }
 export type Command = {
   requestId: string; sessionId: string; projectId: string; message: string; threadId?: string;
   model?: string; provider?: string; effort?: string; context?: string; newThread?: boolean; direct?: boolean;
+  autoSettle?: AutoSettleMode;
 };
-type Outcome = { threadId?: string; runId?: string | null; projectId?: string; text: string; watching: boolean };
+export type Outcome = {
+  threadId?: string; runId?: string | null; projectId?: string; text: string; watching: boolean;
+  autoSettle?: boolean; source?: "mcp";
+};
 type CallFocus = Target & { updated: number };
 
 const actionNames: Record<string, string> = {
@@ -45,11 +53,12 @@ function activityName(i: Item) {
 function label(t: Thread) {
   return t.title?.trim() || "T3 Code";
 }
-function summary(t: Thread, projects: Project[]) {
+function summary(t: ThreadRecord, projects: Project[]) {
   return {
     id: t.threadId, title: label(t), status: t.status, runId: t.activeRunId || t.latestRunId || null,
     model: t.model, projectId: t.projectId, project: projects.find(p => p.id === t.projectId)?.title || "T3",
     updatedAt: t.updatedAt, link: t.link, parent: t.parentThreadId, children: t.pendingBackgroundTasks?.length || 0,
+    ...(typeof t.settled === "boolean" ? { settled: t.settled } : {}),
   };
 }
 function speakable(s: string) {
@@ -73,8 +82,11 @@ export class T3 {
   private receipts = new Map<string, { at: number; response: Promise<Outcome> }>();
   private routing = new Map<string, Promise<Outcome>>();
   private questions = new Questions();
+  private settler: AutoSettler;
 
-  constructor(private transport: T3Transport, private config: Config) {}
+  constructor(private transport: T3Transport, private config: Config, settler?: AutoSettler) {
+    this.settler = settler ?? new AutoSettler(transport);
+  }
 
   async catalog() {
     if (this.cached && this.cached.expires > Date.now()) return this.cached;
@@ -112,11 +124,11 @@ export class T3 {
   }
 
   private async list(params: Record<string, unknown>, signal?: AbortSignal) {
-    return this.transport.call<{ threads: Thread[]; nextCursor: number | null; total: number }>(
+    return this.transport.call<{ threads: ThreadRecord[]; nextCursor: number | null; total: number }>(
       "t3_thread_list", { limit: 40, allProjects: true, ...params }, signal);
   }
   private async search(query: string, projectId?: string, signal?: AbortSignal) {
-    return this.transport.call<{ matches: Thread[] }>("t3_thread_search", {
+    return this.transport.call<{ matches: ThreadRecord[] }>("t3_thread_search", {
       query, ...(projectId ? {projectId} : {}), limit: 40,
     }, signal);
   }
@@ -181,6 +193,7 @@ export class T3 {
   }
 
   async interrupt(threadId: string, requestId: string, runId?: string) {
+    this.settler.cancel(threadId);
     return this.transport.call<{status: string}>("t3_thread_interrupt", {
       threadId, ...(runId ? {runId} : {}), clientRequestId: requestId, stop: true,
     });
@@ -217,6 +230,15 @@ export class T3 {
     if (!activeProject) invalid("Bitte das Projekt erneut auswählen.");
     const remember = (t: Target) => this.focus.set(key, { ...t, updated: Date.now() });
     const immediate = (text: string): Outcome => ({ text, watching: false });
+    // A standalone question about T3 is a read, even when every turn is forwarded.
+    // Preserve explicit new-thread requests, and literal dictation into a selected thread.
+    if (!cmd.newThread && !explicitNew(message) && !(cmd.threadId && cmd.direct)) {
+      const query = metadataQuery(message, projects, this.config.projectHints);
+      if (query) {
+        const text = await metadataAnswer(query, projects, models, args => this.list(args));
+        return { ...immediate(text), source: "mcp" };
+      }
+    }
     const forcedNew = cmd.newThread === true || (!cmd.direct && explicitNew(message));
     const follow = !forcedNew && last && (auto && !named || last.projectId === activeProject.id) ? last : undefined;
     let threadId = !forcedNew && cmd.threadId ? value(cmd.threadId, 512) : undefined;
@@ -271,6 +293,7 @@ export class T3 {
     }
 
     if (threadId) {
+      this.settler.cancel(threadId);
       const { thread } = await this.read(threadId, "messages", 1, 160);
       if (thread.pendingRequestCount) {
         const pending = await this.pending(threadId);
@@ -307,7 +330,9 @@ export class T3 {
         ...(effort ? {options: {[effort.id]: cmd.effort}} : {}) } } : {}) };
     const started = await this.transport.call<{ threadId: string; runId: string | null }>("t3_thread_launch", args);
     remember({threadId: started.threadId, projectId: activeProject.id});
+    const autoSettle = !!cmd.autoSettle && shouldAutoSettle(message, cmd.autoSettle) &&
+      this.settler.watch(started.threadId, started.runId, cmd.autoSettle);
     return { threadId: started.threadId, runId: started.runId, projectId: activeProject.id,
-      watching: true, text: "Gestartet in " + activeProject.title + "." };
+      watching: true, ...(autoSettle ? { autoSettle: true } : {}), text: "Gestartet in " + activeProject.title + "." };
   }
 }

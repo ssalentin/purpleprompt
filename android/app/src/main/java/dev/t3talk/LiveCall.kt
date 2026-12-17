@@ -95,8 +95,20 @@ internal class LiveCall(
 
     override fun level(value: Float) {
         if (listening && !ended) {
-            if (value > .17f) inputFrames++
+            if (value > .43f) inputFrames++
             Talk.reportLevel(value)
+        }
+    }
+
+    override fun playback(value: Float) {
+        if (ended || !callReady || navigation || disconnected) return
+        Talk.reportLevel(value, true)
+        if (value > .097f) {
+            val now = SystemClock.elapsedRealtime()
+            val wasSpeaking = now < speakingUntil
+            startedSpeaking = true
+            speakingUntil = maxOf(speakingUntil, now + 450)
+            if (!wasSpeaking) Talk.notifyUi()
         }
     }
 

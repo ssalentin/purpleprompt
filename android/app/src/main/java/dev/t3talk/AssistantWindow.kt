@@ -1,6 +1,7 @@
 package dev.t3talk
 
 import android.Manifest
+import android.app.ActivityManager
 import android.app.KeyguardManager
 import android.content.Context
 import android.content.Intent
@@ -71,7 +72,7 @@ internal class AssistantWindow(context: Context) : VoiceInteractionSession(conte
     override fun onShow(args: Bundle?, showFlags: Int) {
         super.onShow(args, showFlags)
         opening = false
-        requested = false
+        requested = Talk.starting
         connected = false
         shown = true
         Talk.assistantChanged = listener
@@ -82,6 +83,10 @@ internal class AssistantWindow(context: Context) : VoiceInteractionSession(conte
 
     private fun advance() {
         if (!shown || opening) return
+        if (connected && Talk.call == null) {
+            finish()
+            return
+        }
         if (context.getSystemService(KeyguardManager::class.java).isKeyguardLocked) {
             open(requestStart = true)
             return
@@ -101,14 +106,13 @@ internal class AssistantWindow(context: Context) : VoiceInteractionSession(conte
                     if (Talk.floatingVisible) hide() else Talk.assistantVisible = true
                 }
             }
-            connected -> hide()
             !requested -> {
                 requested = true
                 Talk.error = null
-                runCatching { CallService.action(context, CallService.START) }
+                runCatching { Talk.start(context) }
                     .onFailure { open(requestStart = true) }
             }
-            Talk.error != null -> open(requestStart = false)
+            Talk.error != null -> open(requestStart = Talk.blockedStart)
         }
     }
 
@@ -116,11 +120,12 @@ internal class AssistantWindow(context: Context) : VoiceInteractionSession(conte
         if (!shown || opening) return
         opening = true
         val intent = Intent(context, MainActivity::class.java).setAction(if (requestStart) Intent.ACTION_ASSIST else FULL)
-        // The OEM assistant stack is allowed to launch the visible permission and setup UI.
-        try {
-            startAssistantActivity(intent)
-        } catch (_: RuntimeException) {
-            runCatching { context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+        // startAssistantActivity creates a second task in the system assistant layer.
+        // Reuse the launcher task, even when the assistant arrived over another application.
+        if (!bringTalkToFront(context, intent)) {
+            opening = false
+            Talk.error = "Bitte öffne T3 Talk über das App-Symbol."
+            Talk.notifyUi()
         }
         hide()
     }
@@ -135,4 +140,18 @@ internal class AssistantWindow(context: Context) : VoiceInteractionSession(conte
 
     override fun onHide() { detach(); super.onHide() }
     override fun onDestroy() { detach(); card = null; super.onDestroy() }
+}
+
+internal fun bringTalkToFront(context: Context, target: Intent = Intent(context, MainActivity::class.java).setAction(FULL)): Boolean {
+    target.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+    val existing = runCatching {
+        context.getSystemService(ActivityManager::class.java).appTasks.firstOrNull { task ->
+            val base = task.taskInfo.baseIntent.component
+            base?.packageName == context.packageName && base.className in setOf(
+                MainActivity::class.java.name, "dev.t3talk.Launcher", MainActivity.AssistantComponent,
+            )
+        }
+    }.getOrNull()
+    if (existing != null && runCatching { existing.startActivity(context, target, null) }.isSuccess) return true
+    return runCatching { context.startActivity(target.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.isSuccess
 }

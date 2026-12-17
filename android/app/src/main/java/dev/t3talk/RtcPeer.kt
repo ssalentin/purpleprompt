@@ -18,7 +18,6 @@ import org.webrtc.SessionDescription
 import org.webrtc.audio.JavaAudioDeviceModule
 import java.nio.ByteBuffer
 import java.util.concurrent.Executors
-import kotlin.math.sqrt
 
 internal interface VoicePeer {
     fun connect()
@@ -34,6 +33,7 @@ internal interface VoiceListener {
     fun event(payload: String)
     fun network(connected: Boolean)
     fun level(value: Float)
+    fun playback(value: Float)
     fun failed(message: String)
 }
 
@@ -47,7 +47,8 @@ internal class RtcPeer(context: Context, private val listener: VoiceListener) : 
     private var adm: JavaAudioDeviceModule? = null
     private var source: AudioSource? = null
     private var mic: AudioTrack? = null
-    private var lastMeter = 0L
+    private val capture = VoiceEnergy()
+    private val output = VoiceEnergy()
 
     private fun ui(action: VoiceListener.() -> Unit) {
         main.post { if (!closed) listener.action() }
@@ -90,7 +91,12 @@ internal class RtcPeer(context: Context, private val listener: VoiceListener) : 
                 override fun onWebRtcAudioTrackStartError(errorCode: JavaAudioDeviceModule.AudioTrackStartErrorCode, errorMessage: String) = audioError()
                 override fun onWebRtcAudioTrackError(errorMessage: String) = audioError()
             })
-            .setSamplesReadyCallback { samples -> meter(samples.data) }
+            .setSamplesReadyCallback { samples ->
+                capture.push(samples.data, SystemClock.elapsedRealtime())?.let { value -> ui { level(value) } }
+            }
+            .setPlaybackSamplesReadyCallback { samples ->
+                output.push(samples.data, SystemClock.elapsedRealtime())?.let { value -> ui { playback(value) } }
+            }
             .createAudioDeviceModule()
         adm = module
         module.setMicrophoneMute(true)
@@ -119,21 +125,6 @@ internal class RtcPeer(context: Context, private val listener: VoiceListener) : 
     }
 
     private fun audioError() = ui { failed("Mikrofon oder Audioausgabe ist gerade nicht verfügbar.") }
-
-    private fun meter(data: ByteArray) {
-        val now = SystemClock.elapsedRealtime()
-        if (now - lastMeter < 60 || data.size < 2) return
-        lastMeter = now
-        var energy = 0.0
-        var count = 0
-        for (i in 0 until data.size - 1 step 8) {
-            val sample = ((data[i].toInt() and 255) or (data[i+1].toInt() shl 8)) / 32768.0
-            energy += sample * sample
-            count++
-        }
-        val rms = (sqrt(energy / count) * 7).coerceIn(0.0, 1.0).toFloat()
-        ui { level(rms) }
-    }
 
     override fun answer(sdp: String) = rtc {
         pc?.setRemoteDescription(Signals(), SessionDescription(SessionDescription.Type.ANSWER, sdp))

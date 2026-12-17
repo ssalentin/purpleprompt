@@ -3,6 +3,7 @@ export interface Choice { id: string; values: string[]; default?: string }
 export interface Model { provider: string; model: string; label: string; options?: Choice[] }
 export interface Thread {
   threadId: string; projectId: string; title: string; model: string; status: string;
+  relationshipToParent?: "fork" | "subagent" | null; blockedOnThreadWait?: boolean;
   activeRunId?: string | null; latestRunId?: string | null; link?: string | null;
   pendingRequestCount?: number; updatedAt?: string; createdAt?: string; parentThreadId?: string | null;
   pendingBackgroundTasks?: Array<{ description?: string; childThreadId?: string }>;
@@ -75,6 +76,8 @@ export function matchThread(text: string, threads: Thread[]) {
 
 export function wantsStatus(text: string) {
   const clean = normalize(text);
+  // A generic question about film, entertainment or the local machine is not a T3 status request.
+  if (/\b(?:kino|fernsehen|radio|netflix|tv|spotify|prozesse|linux|computer|cpu|docker|kalender)\b/.test(clean)) return false;
   // A multi-part request belongs to the project agent. Never swallow a second action.
   if (/\b(?:und (?:dann|bitte|mach|pruef|sende|starte|erstelle|finde|suche|erledige|schick|lass|aendere|beende|bau)|danach|anschliessend|ausserdem|zusaetzlich)\w*\b/.test(clean)) return false;
   if (/^wie (?:ist|steht) (?:der stand|der status|es um) (?:von |mit |bei |in |der |dem |des )/.test(clean) &&

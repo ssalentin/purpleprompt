@@ -164,6 +164,17 @@ rl.on("line", (line) => {
     return;
   }
 
+  if (m.id === 3 && m.method === "account/voiceSettings/read") {
+    send({ id: 3, result: { selected: "sonna", accountSecret: "private-profile", voices: [
+      { voice: "sonna", name: "Sonna", accent: "German", previewUrl: "https://persistent.oaistatic.com/voice/previews/sonna.de.demo.m4a" },
+      { voice: "miko", name: "Miko", accent: "German", previewUrl: "https://untrusted.invalid/voice" },
+    ] } });
+    return;
+  }
+  if (m.id === 4 && m.method === "account/voiceSettings/write") {
+    send({ id: 4, result: {} });
+    return;
+  }
   if (m.id === 3 && m.method === "thread/start") {
     if (cfg.behavior === "rpc_error_generic") {
       send({ id: 3, error: { code: -32000, message: "Internal codex error Bearer sk-codex-secret-999" } });
@@ -635,7 +646,7 @@ describe("fake Codex RPC (mode: chatgpt)", () => {
     assert.equal(msgs[0].id, 1);
     assert.equal(msgs[0].method, "initialize");
     assert.deepEqual(msgs[0].params, {
-      clientInfo: { name: "t3talk", version: "0.1.0" },
+      clientInfo: { name: "t3talk", version: "0.2.0" },
       capabilities: { experimentalApi: true },
     });
     assert.deepEqual(msgs[1], { method: "initialized" });
@@ -658,6 +669,8 @@ describe("fake Codex RPC (mode: chatgpt)", () => {
       version: "v3",
       transport: { type: "webrtc", sdp: VALID_OFFER_SDP },
       prompt: liveInstructions,
+      initialItems: [{ role: "developer", text: liveInstructions.split("\nDelegation policy:")[0] }],
+      delegationAckFiller: true,
       includeStartupContext: false,
       model: "gpt-live-1.1-codex",
       outputModality: "audio",
@@ -794,5 +807,72 @@ describe("fake Codex RPC (mode: chatgpt)", () => {
     const loginErr = await httpPostJson(baseUrl2, "/v1/session", { sdp: VALID_OFFER_SDP, voice: "default" }, auth2);
     assert.equal(loginErr.status, 503);
     assert.equal(loginErr.json().error, "chatgpt_login");
+  });
+});
+
+describe("Phone speech settings and ChatGPT voice scope", () => {
+  async function paired() {
+    const fake = await createFakeCodex({behavior: "ok"});
+    const dir = await makeTempDir();
+    const config = loadConfig({
+      TALK_STATE: dir, TALK_URL: "https://talk.example.test", TALK_VOICE: "chatgpt", CODEX_BIN: fake.codexPath,
+    });
+    const server = gateway(config, new T3(minimalTransport(), config));
+    activeServers.push(server);
+    await new Promise<void>(ready => server.listen(0, "127.0.0.1", ready));
+    const base = "http://127.0.0.1:" + (server.address() as AddressInfo).port;
+    const devices = new Devices(dir);
+    const auth = {Authorization: "Bearer " + devices.exchange(devices.issue("admin"), "Test phone", false).token};
+    const messages = async (name: string) => (await fake.readLog())
+      .flatMap(e => e.data?.method === name ? [e.data.params as Record<string, unknown>] : []);
+    return { base, auth, messages };
+  }
+
+  it("only sends supported session preferences, with separate control of backchannels and interruptions", async () => {
+    const {base, auth, messages} = await paired();
+    const invite = {sdp: VALID_OFFER_SDP, voice: "default"};
+    for (const speech of [
+      null, [], {language: "constructor"}, {language: "abc"}, {pace: 7}, {style: false}, {pitch: "17"},
+      {model: "gpt-live-1"}, {interject: "yes"}, {reactions: "__proto__"}, {custom: "b".repeat(801)},
+    ]) {
+      assert.equal((await httpPostJson(base, "/v1/session", {...invite, speech}, auth)).status, 400);
+    }
+    const speech = {language: "fr", style: "warm", pace: "fast", pitch: "low", reactions: "quiet",
+      interject: true, model: "gpt-live-1.1-codex", custom: "Use short questions."};
+    assert.equal((await httpPostJson(base, "/v1/session", {...invite, speech, direct: true}, auth)).status, 201);
+    const starts = await messages("thread/realtime/start");
+    assert.equal(starts.length, 1);
+    const start = starts[0];
+    assert.equal(start.delegationAckFiller, false);
+    assert.equal(start.includeStartupContext, false);
+    for (const part of ["French", "warm", "briskly", "lower", "Stay silent", "briefly interject",
+      "Use short questions.", "Direktmodus"]) assert.ok(String(start.prompt).includes(part), part);
+    assert.equal((await messages("account/voiceSettings/write")).length, 0);
+  });
+
+  it("fetches localized previews without credentials and requires a separate account selection", async () => {
+    const {base, auth, messages} = await paired();
+    const path = "/v1/voices?language=de-AT";
+    assert.equal((await fetch(base + path)).status, 401);
+    const list = await fetch(base + path, {headers: auth});
+    assert.equal(list.status, 200);
+    assert.deepEqual(await list.json(), {
+      scope: "account", selected: "sonna", voices: [
+        {id: "sonna", name: "Sonna", accent: "Deutsch", preview: "https://persistent.oaistatic.com/voice/previews/sonna.de.demo.m4a"},
+        {id: "miko", name: "Miko", accent: "Deutsch"},
+      ],
+    });
+    assert.deepEqual(await messages("account/voiceSettings/read"), [{spokenLanguage: "de"}]);
+    const apply = (voice: string, scope?: string) => httpPostJson(base, "/v1/voice", {voice, scope, language: "de"}, auth);
+    assert.equal((await apply("miko")).status, 400);
+    assert.equal((await apply("miko", "session")).status, 400);
+    assert.equal((await apply("unknown", "chatgpt-account")).status, 400);
+    assert.equal((await apply("sonna", "chatgpt-account")).status, 200);
+    assert.equal((await messages("account/voiceSettings/write")).length, 0);
+    const change = await apply("miko", "chatgpt-account");
+    assert.equal(change.status, 200);
+    assert.equal(change.json().selected, "miko");
+    assert.deepEqual(await messages("account/voiceSettings/write"), [{voice: "miko"}]);
+    assert.deepEqual(await messages("thread/start"), []);
   });
 });

@@ -26,8 +26,8 @@ internal class Orbit(context: Context) : View(context) {
             field = value
             invalidate()
         }
-    var amplitude = 0f
-        set(value) { field = value.coerceIn(0f, 1f) }
+    private val motion = OrbitMotion()
+    fun level(value: Float, remote: Boolean) { motion.level(value, remote) }
 
     private val lines = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
@@ -43,8 +43,6 @@ internal class Orbit(context: Context) : View(context) {
     private val phases = Array(6) { k -> FloatArray(144) { j -> (PI * 2 * k * j / 144).toFloat() } }
     private val s = Array(6) { k -> FloatArray(144) { j -> sin(phases[k][j]) } }
     private val c = Array(6) { k -> FloatArray(144) { j -> cos(phases[k][j]) } }
-    private var time = 0f
-    private var level = 0f
     private var last = 0L
 
     override fun onDraw(canvas: Canvas) {
@@ -53,35 +51,28 @@ internal class Orbit(context: Context) : View(context) {
         val dt = if (last == 0L) 0f else min(now - last, 65L) * .001f
         last = now
         val animate = ValueAnimator.areAnimatorsEnabled() && isShown && windowVisibility == VISIBLE
-        level += (amplitude - level) * .32f
-        amplitude *= .82f
-        val intensity = when (mode) {
-            Mode.STILL -> .82f
-            Mode.MUTED -> .38f
-            Mode.CONNECTING -> .6f + .3f * sin(time * 2.5f)
-            else -> 1f
-        }
-        val speed = when (mode) {
-            Mode.MUTED -> 0f
-            Mode.STILL -> .13f
-            Mode.CONNECTING -> 1.4f
-            Mode.LISTENING -> .56f + level * 1.6f
-            Mode.SPEAKING -> 1.1f
-        }
-        if (animate) time = (time + dt * speed) % (PI.toFloat() * 20f)
-        val energy = if (mode == Mode.LISTENING) level else if (mode == Mode.SPEAKING)
-            .32f + .18f * sin(time * 6f) + .1f * sin(time * 14f) else 0f
-        val scale = min(width / 252f, height / 244f) * (1f + .025f * sin(time * 2f) + energy * .10f)
+        motion.step(mode, dt, animate)
+        val time = motion.phase
+        val energy = motion.energy
+        val attack = motion.accent
+        val intensity = motion.brightness
+        val voice = motion.colorMix
+        val tiny = width < context.dp(100)
+        val scale = min(width / 252f, height / 244f) *
+            (1f + .022f * sin(time * 2f) + energy * .124f + .075f * attack)
+        val curves = if (tiny) 25 else 60
+        val stride = if (tiny) 2 else 1
+        lines.strokeWidth = (if (tiny) 1.65f else .86f) + energy * .28f
         canvas.save()
         canvas.translate(width / 2f, height / 2f)
         canvas.scale(scale, scale)
-        glow.alpha = (215 * intensity).toInt()
+        glow.alpha = ((187 + 52 * energy + 14 * voice) * intensity).toInt()
         canvas.drawCircle(0f, 0f, 127f, glow)
-        for (i in 0 until 60) {
-            val f = i / 59f
-            val a = f * 3.1f + time
+        for (i in 0 until curves) {
+            val f = i.toFloat() / (curves - 1)
+            val a = f * (3.1f + .6f * motion.mic) + time + attack * .53f
             val b = f * 3.6f - time * .8f
-            val d = f * 2.7f + time * .7f
+            val d = f * 2.7f + time * .7f + .9f * voice + .4f * motion.voice
             val x = f * 5 + time * .9f
             val y = f * 4 - time
             val ca = cos(a); val sa = sin(a)
@@ -89,12 +80,15 @@ internal class Orbit(context: Context) : View(context) {
             val cd = cos(d); val sd = sin(d)
             val cx = cos(x); val sx = sin(x)
             val cy = cos(y); val sy = sin(y)
-            val stretchX = .94f + .08f * sy
-            val stretchY = .88f + .11f * cx
+            val stretchX = .94f + .08f * sy - .025f * energy
+            val stretchY = .88f + .11f * cx + .045f * motion.mic
+            val lift = 12f + 4.7f * energy + 2.5f * attack
+            val ripple = 4f + 3.7f * motion.mic + 2.6f * motion.voice
+            val sway = 8f + 2.4f * voice - 2f * motion.mic
             path.rewind()
-            for (j in 0 until 144) {
-                val r = 77f + (12 + 6 * energy) * (s[3][j] * ca + c[3][j] * sa) +
-                    8 * (c[2][j] * cb + s[2][j] * sb) + 4 * (c[5][j] * cd - s[5][j] * sd)
+            for (j in 0 until 144 step stride) {
+                val r = 77f + lift * (s[3][j] * ca + c[3][j] * sa) +
+                    sway * (c[2][j] * cb + s[2][j] * sb) + ripple * (c[5][j] * cd - s[5][j] * sd)
                 val px = c[1][j] * r * stretchX + 10 * (sx * c[2][j] + cx * s[2][j])
                 val py = s[1][j] * r * stretchY + 10 * (sy * c[3][j] + cy * s[3][j])
                 if (j == 0) path.moveTo(px, py) else path.lineTo(px, py)
@@ -104,7 +98,11 @@ internal class Orbit(context: Context) : View(context) {
             canvas.drawPath(path, lines)
         }
         canvas.restore()
-        if (animate && speed > 0) postInvalidateDelayed(if (mode == Mode.STILL) 65L else 30L)
+        if (animate && motion.moving) {
+            if (mode == Mode.STILL) postInvalidateDelayed(48)
+            else if (tiny) postInvalidateDelayed(19)
+            else postInvalidateOnAnimation()
+        }
     }
 
     override fun onWindowVisibilityChanged(visibility: Int) {

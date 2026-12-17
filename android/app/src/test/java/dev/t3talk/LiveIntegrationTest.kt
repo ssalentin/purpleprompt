@@ -30,6 +30,12 @@ class LiveIntegrationTest {
         val catalog = api.catalog()
         val target = catalog.projects.single { it.title == env("TALK_TEST_PROJECT") }
         val model = System.getenv("TALK_TEST_MODEL")?.let { name -> catalog.models.single { it.model == name } }
+        val autoSettle = System.getenv("TALK_TEST_SETTLE")
+        if (autoSettle != null) {
+            Talk.initialize(org.robolectric.RuntimeEnvironment.getApplication())
+            until { !Talk.loading }
+            Talk.settle(autoSettle)
+        }
         Talk.catalog = catalog
         Talk.projectId = target.id
         Talk.agent = model
@@ -64,7 +70,7 @@ class LiveIntegrationTest {
             override fun answer(sdp: String) = post("answer", sdp)
             override fun send(text: String) {
                 val frame = JSONObject(text)
-                if (frame.optString("channel") == "speakable" || frame.optString("type") == "session.commentary.append") {
+                if (frame.optString("type") == "delegation.context.append" && frame.optString("channel") == "speakable" || frame.optString("type") == "session.commentary.append") {
                     deliveries++
                     if (text.contains(expected, ignoreCase = true)) {
                         sentAt = audible
@@ -137,6 +143,18 @@ class LiveIntegrationTest {
             Talk.agent = null
         }
         assertTrue("Missing close receipt", closed)
+        assertEquals("Only the accepted T3 job belongs in the call", 1, call.jobs.size)
+        if (autoSettle == "lookups" || autoSettle == "all") {
+            val job = call.jobs.entries.single()
+            val until = System.nanoTime() + TimeUnit.SECONDS.toNanos(16)
+            var seen = false
+            while (!seen && System.nanoTime() < until) {
+                seen = api.detail(job.id, job.runId).settled
+                if (!seen) Thread.sleep(800)
+            }
+            assertTrue("Auto-Settle did not reach T3 after hangup", seen)
+            println("Settled exactly one new voice thread")
+        }
         println("Voice test passed, audible frames after T3 result " + (audible - sentAt) + ", closed " + closed)
     }
 }

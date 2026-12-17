@@ -5,7 +5,8 @@ import { pipeline } from "node:stream/promises";
 import { type Config } from "./config.js";
 import { Devices } from "./devices.js";
 import { invalid, PublicError, value } from "./errors.js";
-import { createCall, voices } from "./live.js";
+import { createCall, voiceList, voices } from "./live.js";
+import { liveModels, speechOptions, spokenLanguage } from "./speech.js";
 import { McpClient, McpError } from "./mcp.js";
 import { setupPage } from "./setup.js";
 import { T3, type Command } from "./t3.js";
@@ -127,7 +128,18 @@ export function gateway(config: Config, t3 = new T3(new McpClient(config.mcp), c
     if (route === "GET /v1/bootstrap") {
       const { projects, models, defaultProject } = await t3.catalog();
       return json(res, { projects, models, defaultProjectId: defaultProject.id,
-        mode: config.live.mode, voices: voices[config.live.mode], access: config.mcp.access, version: 1 });
+        mode: config.live.mode, liveModels: liveModels[config.live.mode], voices: voices[config.live.mode], access: config.mcp.access, version: 1 });
+    }
+    if (route === "GET /v1/voices") {
+      throttle.check("voices:" + device.id, 30);
+      const language = spokenLanguage(url.searchParams.get("language") ?? undefined);
+      return json(res, await voiceList(config.live, language, abort.signal));
+    }
+    if (route === "POST /v1/voice") {
+      throttle.check("select:" + device.id, 12);
+      const data = await body(req);
+      if (data.scope !== "chatgpt-account" || config.live.mode !== "chatgpt") invalid("Keine Kontoauswahl.");
+      return json(res, await voiceList(config.live, spokenLanguage(data.language), abort.signal, value(data.voice, 64)));
     }
     if (route === "POST /v1/session") {
       throttle.check("call:" + device.id, 12);
@@ -136,7 +148,8 @@ export function gateway(config: Config, t3 = new T3(new McpClient(config.mcp), c
       if (starting.has(device.id)) throw new PublicError(409, "connecting", "Anruf wird bereits verbunden.");
       starting.add(device.id);
       try {
-        const voice = data.direct === true ? { ...config.live, direct: true } : config.live;
+        const voice = { ...config.live, speech: speechOptions(data.speech, config.live.mode),
+          ...(data.direct === true ? { direct: true } : {}) };
         return json(res, await live(voice, data.sdp, value(data.voice, 64), abort.signal), 201);
       } finally { starting.delete(device.id); }
     }
@@ -154,6 +167,10 @@ export function gateway(config: Config, t3 = new T3(new McpClient(config.mcp), c
       const cmd: Command = { sessionId: value(data.sessionId, 128), requestId: value(data.requestId, 128),
         message: value(data.message, 24000), projectId: value(data.projectId, 512),
         newThread: data.newThread === true, direct: data.direct === true };
+      if (data.autoSettle !== undefined) {
+        if (data.autoSettle !== "off" && data.autoSettle !== "lookups" && data.autoSettle !== "all") invalid();
+        cmd.autoSettle = data.autoSettle;
+      }
       if (data.threadId) cmd.threadId = value(data.threadId, 512);
       if (data.model) { cmd.model = value(data.model); cmd.provider = value(data.provider); }
       if (data.effort) cmd.effort = value(data.effort, 64);

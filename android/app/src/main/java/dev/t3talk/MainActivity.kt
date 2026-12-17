@@ -41,7 +41,8 @@ class MainActivity : Activity() {
     private var asking = false
     private var permissionAction = false
     private var pendingPair: PairingData? = null
-    private var lastStart = -2000L
+    private var retriedCatalog = false
+    private val updateUi: () -> Unit = ::render
     private var refreshed = 0L
     private val feed by lazy { Jobs(this) }
 
@@ -50,7 +51,24 @@ class MainActivity : Activity() {
         Talk.initialize(this)
         screen = Home()
         if (state == null) consume(intent)
+        else {
+            pendingStart = state.getBoolean("pendingStart")
+            permissionAction = state.getBoolean("permissionAction")
+            asking = permissionAction
+            pendingMinimize = state.getBoolean("pendingMinimize")
+            returnedFromOverlaySettings = state.getBoolean("overlaySettings")
+            compactStart = state.getBoolean("compactStart")
+        }
         setIntent(Intent())
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        outState.putBoolean("pendingStart", pendingStart)
+        outState.putBoolean("permissionAction", permissionAction)
+        outState.putBoolean("pendingMinimize", pendingMinimize)
+        outState.putBoolean("overlaySettings", returnedFromOverlaySettings)
+        outState.putBoolean("compactStart", compactStart)
+        super.onSaveInstanceState(outState)
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -76,6 +94,7 @@ class MainActivity : Activity() {
                 panel?.dismiss()
             }
             isAssistantIntent(incoming) -> {
+                retriedCatalog = false
                 compactStart = Talk.compact && Talk.floating && overlayAllowed()
                 panel?.dismiss()
                 if (Talk.call == null) pendingStart = true
@@ -93,8 +112,8 @@ class MainActivity : Activity() {
     override fun onStart() {
         super.onStart()
         Talk.foreground = true
-        Talk.changed = ::render
-        Talk.meter = { screen.orbit.amplitude = it }
+        Talk.changed = updateUi
+        Talk.meter = screen.orbit::level
         render()
         main.post(tick)
     }
@@ -112,15 +131,17 @@ class MainActivity : Activity() {
             pendingMinimize = false
         }
         render()
-        if (Talk.api != null && !Talk.loading && Talk.call == null && (Talk.catalog == null || Talk.error != null)) Talk.refresh()
+        if (Talk.api != null && !Talk.loading && !Talk.starting && Talk.call == null && Talk.catalog == null) Talk.refresh()
     }
 
     override fun onPause() { resumed = false; super.onPause() }
 
     override fun onStop() {
-        if (!isChangingConfigurations) Talk.foreground = false
-        Talk.changed = null
-        Talk.meter = null
+        if (Talk.changed === updateUi) {
+            if (!isChangingConfigurations) Talk.foreground = false
+            Talk.changed = null
+            Talk.meter = null
+        }
         main.removeCallbacks(tick)
         super.onStop()
     }
@@ -131,7 +152,7 @@ class MainActivity : Activity() {
         override fun run() {
             if (isDestroyed) return
             val now = SystemClock.elapsedRealtime()
-            screen.render()
+            if (pendingStart) render() else screen.render()
             if (Talk.paired && Talk.catalog != null && now - refreshed > if (Talk.call == null) 21000 else 8000) {
                 refreshed = now
                 Talk.refreshJobs()
@@ -155,6 +176,11 @@ class MainActivity : Activity() {
             return
         }
         if (pendingStart && !asking && !getSystemService(KeyguardManager::class.java).isKeyguardLocked) {
+            if (Talk.paired && Talk.catalog == null && !retriedCatalog) {
+                retriedCatalog = true
+                Talk.refresh()
+                return
+            }
             pendingStart = false
             if (!Talk.paired) connect()
             else if (Talk.call == null && Talk.catalog != null) startConversation()
@@ -170,8 +196,7 @@ class MainActivity : Activity() {
         if (!Talk.paired) { connect(); return }
         if (Talk.catalog == null) { pendingStart = true; Talk.refresh(); return }
         if (Talk.call != null || asking || !resumed) return
-        val now = SystemClock.elapsedRealtime()
-        if (now - lastStart < 800L) return
+        if (Talk.starting) return
         val permissions = mutableListOf<String>()
         val firstAsk = !getSharedPreferences("onboarding", MODE_PRIVATE).getBoolean("asked", false)
         if (!granted(Manifest.permission.RECORD_AUDIO)) permissions += Manifest.permission.RECORD_AUDIO
@@ -184,8 +209,7 @@ class MainActivity : Activity() {
             requestPermissions(permissions.toTypedArray(), REQ_AUDIO)
             return
         }
-        lastStart = now
-        runCatching { CallService.action(this, CallService.START) }.onFailure {
+        runCatching { Talk.start(this) }.onFailure {
             Talk.error = "Android hat den Start verhindert. Bitte die App erneut öffnen."
             screen.render()
         }

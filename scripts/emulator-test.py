@@ -8,7 +8,6 @@ import subprocess
 import sys
 import time
 import urllib.request
-import xml.etree.ElementTree as ET
 from pathlib import Path
 
 PACKAGE = "dev.t3talk.debug"
@@ -50,17 +49,21 @@ def wait_state(key, count=1, timeout=30):
 
 
 def locate(label):
-    dump = adb("exec-out", "uiautomator", "dump", "/dev/tty", check=False)
-    if "<hierarchy" not in dump:
-        return
-    tree = ET.fromstring(dump[dump.index("<hierarchy"):dump.index("</hierarchy>") + len("</hierarchy>")])
-    for n in tree.iter("node"):
-        if n.get("package") != PACKAGE:
-            continue
-        if label in [n.get("text"), n.get("content-desc")]:
-            x1, y1, x2, y2 = map(int, re.findall(r"\d+", n.get("bounds")))
-            if x1 < x2 and y1 < y2:
-                return str((x1 + x2) // 2), str((y1 + y2) // 2)
+    result = shell("am", "instrument", "-w", "-e", "label", label,
+                   "dev.t3talk.probe/.WindowProbe")
+    match = re.search(r"center=(\d+),(\d+)", result)
+    if match:
+        return match.groups()
+    if "center=absent" not in result:
+        raise RuntimeError("UI probe failed: " + result[:500])
+
+
+def single_task():
+    dump = shell("dumpsys", "activity", "activities")
+    instances = set(re.findall(r"ActivityRecord\{(\w+) [^}\n]*?dev\.t3talk\.debug/[^ }]*?(?:MainActivity|Launcher|Assistant) t(\d+)", dump))
+    (OUT / "tasks.txt").write_text(dump[:240000])
+    assert len(instances) == 1, f"Expected exactly one Talk activity: {instances}"
+    print("PASS one activity in one Android task", flush=True)
 
 
 def tap(label):
@@ -80,6 +83,7 @@ def exercise(apk):
     OUT.mkdir(parents=True, exist_ok=True)
     adb("logcat", "-c")
     adb("reverse", "tcp:19131", "tcp:19131")
+    print(adb("install", "-r", "android/probe/build/outputs/apk/debug/probe-debug.apk"))
     print(adb("install", "-r", "-g", str(apk)))
     shell("pm", "clear", PACKAGE)
     for permission in ["RECORD_AUDIO", "POST_NOTIFICATIONS", "BLUETOOTH_CONNECT"]:
@@ -91,6 +95,7 @@ def exercise(apk):
     wait_state("paired")
     until("ready", lambda: locate("Bereit"))
     shot("ready")
+    single_task()
     tap("Gespräch starten")
     wait_state("started")
     wait_state("receivedAudio", 5)
@@ -126,12 +131,14 @@ def exercise(apk):
     tap("Vollbild")
     until("expanded", lambda: locate("Kompakt anzeigen"))
     shot("expanded")
+    single_task()
     shell("appops", "set", PACKAGE, "SYSTEM_ALERT_WINDOW", "allow")
     tap("Kompakt anzeigen")
     until("overlay after minimize", lambda: locate("Vollbild"))
     shot("overlay")
     tap("Vollbild")
     until("return to call", lambda: locate("Kompakt anzeigen"))
+    single_task()
     assert counters()["started"] == 3 and counters()["closed"] == 2, "View switch restarted WebRTC"
     shell("input", "keyevent", "KEYCODE_HOME")
     until("cross-app call controls", lambda: locate("Auflegen"))

@@ -37,7 +37,7 @@ jobs:
           if ! test -s "$ANDROID_HOME/platforms/android-36/android.jar" || ! test -x "$ANDROID_HOME/build-tools/36.0.0/aapt2"; then
             "$sdkbin/sdkmanager" --install 'platforms;android-36' 'build-tools;36.0.0' 'build-tools;35.0.0' >/dev/null
           fi
-          ./gradlew --no-daemon --console=plain testDebugUnitTest lintDebug assembleDebug
+          ./gradlew --no-daemon --console=plain -PtalkUiProbe :app:testDebugUnitTest :app:lintDebug :app:assembleDebug :probe:assembleDebug
           export AAPT2="$ANDROID_HOME/build-tools/36.0.0/aapt2" APKSIGNER="$ANDROID_HOME/build-tools/36.0.0/apksigner"
           python ../scripts/verify-apk.py app/build/outputs/apk/debug/app-debug.apk
       - name: Verify the installed APK on Android 15

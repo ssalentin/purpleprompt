@@ -14,3 +14,6 @@ dependencyResolutionManagement {
 }
 rootProject.name = "T3Talk"
 include(":app")
+
+// The disposable-emulator helper is excluded from all normal builds.
+if (providers.gradleProperty("talkUiProbe").isPresent) include(":probe")
