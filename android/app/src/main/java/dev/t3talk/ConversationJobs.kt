@@ -21,8 +21,9 @@ internal class ConversationJobs {
         val job = Job(thread, result.title ?: title.takeIf { it.isNotBlank() && it.length <= 60 } ?: "Sprachauftrag", "starting", project, Talk.catalog?.project(project) ?: project,
             target.agent?.display.orEmpty(), result.runId, "", result.text, "", false, emptyList(), null, 0, null,
             subject = result.subject)
+        // A brief confirmation or steering message belongs to the existing task.
         byRun[key] = old?.copy(status = "running", waiting = false, blocked = false,
-            subject = result.subject ?: old.subject) ?: job
+            subject = old.subject ?: result.subject) ?: job
         revision++
         return key
     }
@@ -98,7 +99,7 @@ internal class ConversationJobs {
     }
 
     fun spoken(): String = "In diesem Gespräch: " + summary + ". " + entries.take(5)
-        .joinToString(". ") { it.title.take(85) + " – " + it.state }
+        .joinToString(". ") { it.taskTitle.take(85) + " – " + it.state }
 
     companion object {
         private val question = Regex("(?:(?:und|bitte|sag mir|zeig mir|hey|okay|ok|kannst du mir sagen) )*" +

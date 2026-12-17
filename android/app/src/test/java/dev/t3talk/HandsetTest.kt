@@ -257,6 +257,43 @@ class HandsetTest {
         checkVoiceOnly(details.content())
     }
 
+    @Test fun mainRunShowsTheSameQuestionOnTheCallCardInTheListAndAfterDetailRefresh() {
+        val root = start().content()
+        withCatalog(api)
+        val call = DemoPeer().newCall(api)
+        Talk.call = call
+        call.start()
+        until { call.listening }
+        val job = api.jobs[2].copy(title = "T3 Talk · Personal Assistant", status = "running",
+            activity = listOf(ActivityLine("", "", "assistant_message", status = "running")))
+        val question = dev.t3talk.direct.taskSubject("Was gibt's denn morgen sonst zum Frühstück?", job.project)
+        assertEquals("Was gibt’s morgen zum Frühstück?", question)
+        val start = Dispatch(job.id, job.runId, "Gestartet", true, job.projectId,
+            main = true, title = job.title, subject = question)
+        val done = job.copy(runId = "previous", status = "completed")
+        val prior = call.jobs.accepted(start.copy(runId = done.runId, subject = "Termine für heute"),
+            done.title, Selection(job.projectId, null))
+        call.jobs.observed(prior, done)
+        val key = call.jobs.accepted(start, job.title, Selection(job.projectId, null))
+        call.jobs.observed(key, job)
+        api.result = job
+        Talk.notifyUi()
+        advance(250)
+        assertTrue(root.hasText(question))
+        root.capture("task-title")
+        val layout = root.text(question).layout
+        assertTrue(layout.lineCount in 1..2)
+        assertEquals(0, layout.getEllipsisCount(layout.lineCount - 1))
+        root.press("1 läuft · 1 fertig")
+        val list = ShadowDialog.getLatestDialog().content()
+        assertTrue(list.hasText("Termine für heute"))
+        list.press(question)
+        val details = ShadowDialog.getLatestDialog().content()
+        until { details.hasText("Hier weitersprechen") }
+        assertTrue(details.hasText(question))
+        assertFalse(details.hasText(job.title))
+    }
+
     @Test fun pickAnyOpenThreadWithoutChangingTheProjectOrStartingTheMicrophone() {
         val root = start().content()
         api.mainThreads["personal"] = "three"

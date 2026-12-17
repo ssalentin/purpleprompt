@@ -35,6 +35,8 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
     testOptions.unitTests.isIncludeAndroidResources = true
+    // Both dispatch paths run the same spoken-title examples. Test data stays out of the APK.
+    sourceSets.getByName("test").resources.srcDir("../../server/test/fixtures")
     packaging.jniLibs.useLegacyPackaging = true
 }
 kotlin {

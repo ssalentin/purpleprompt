@@ -45,10 +45,24 @@ class WorkStatusTest {
         val accepted = Dispatch(run.id, run.runId, "Start", true, run.projectId, main = true,
             title = "T3 Talk · Kalender", subject = "Termine für morgen")
         val one = jobs.accepted(accepted, run.title, Selection("talk", null))
+        val follow = accepted.copy(runId = null, subject = "Rückfrage")
+        assertEquals(one, jobs.accepted(follow, run.title, Selection("talk", null)))
         jobs.observed(one, run.copy(status = "completed"))
         jobs.accepted(accepted.copy(runId = "second", subject = "Wettervorhersage"), run.title, Selection("talk", null))
         jobs.refreshTitles(listOf(run.copy(title = "Neuer Titel")))
         assertEquals(listOf("Wettervorhersage", "Termine für morgen"), jobs.entries.map { WorkStatus.of(it, null).title })
         assertEquals("1 läuft · 1 fertig", jobs.summary)
+        assertTrue(jobs.spoken().contains("Termine für morgen"))
+        assertTrue(jobs.spoken().contains("Wettervorhersage"))
+        assertFalse(jobs.spoken().contains("Neuer Titel"))
+    }
+
+    @Test fun sideRunPicksUpTheNativeTitleOnceItArrives() {
+        val jobs = ConversationJobs()
+        val receipt = Dispatch(run.id, run.runId, "Start", true, run.projectId, title = "Frühstück")
+        jobs.accepted(receipt, run.title, Selection(run.projectId, null))
+        jobs.refreshTitles(listOf(run.copy(title = "Frühstück für Sonntag planen")))
+        assertEquals("Frühstück für Sonntag planen", jobs.entries.single().taskTitle)
+        assertTrue(jobs.spoken().contains("Frühstück für Sonntag planen"))
     }
 }

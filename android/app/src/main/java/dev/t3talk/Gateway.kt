@@ -99,6 +99,9 @@ internal data class Job(
     val blocked: Boolean = false, val history: Boolean = false, val question: String? = null,
     val answerId: String? = null, val answerNext: Int? = null, val subject: String? = null, val revision: String? = null,
 ) {
+    // The main thread has one stable title across many different voice requests.
+    val taskTitle get() = subject?.takeIf { it.isNotBlank() } ?: title.removePrefix("T3 Talk · ").ifBlank { project }
+
     // All views and counters use the same mutually exclusive category for a run.
     val phase get() = when {
         status == "failed" -> JobPhase.FAILED

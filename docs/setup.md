@@ -218,7 +218,9 @@ Der Sprachdienst merkt sich die Kennungen offener Prüfungen bis zu 24 Stunden, 
 
 ### Titel und T3-Einstellungen
 
-Der Hauptthread heißt dauerhaft „T3 Talk · Projektname“. Bei separaten Aufträgen fordert T3 Talk die automatische Titelvergabe über `t3_thread_launch` mit `generateTitle: true` an. Bis der Titel vorliegt, siehst du eine kurze Themenbezeichnung. Eine Änderung an T3 ist dafür nicht nötig. Für eine bestimmte Sprache kannst du in T3 Code 0.1.15 unter **Settings → Threads → Thread title instructions** optional „Schreibe den Titel in der Sprache der Anfrage. Verwende drei bis acht Wörter. Nenne Thema und Aufgabe ohne Anrede und Füllwörter.“ eintragen. Das kann auch andere Threads betreffen. T3 Talk ändert diese Einstellung nicht.
+Ein neuer Hauptthread heißt „T3 Talk · Projektname“. Im Gespräch bekommt jeder Auftrag darin eine eigene kurze Überschrift, etwa „Was gibt’s morgen zum Frühstück?“ oder „Fehler beim Login korrigieren“. So kannst du mehrere Aufträge im selben Thread unterscheiden. Der Dienst oder beim Direktzugang die App bildet die Überschrift aus der aktuellen Anfrage. Dafür ist kein weiterer Modellaufruf nötig.
+
+Bei separaten Aufträgen fordert T3 Talk die automatische Titelvergabe über `t3_thread_launch` mit `generateTitle: true` an. Bis der Titel vorliegt, siehst du die kurze Überschrift. Für eine bestimmte Sprache kannst du in T3 Code 0.1.15 unter **Settings → Threads → Thread title instructions** optional „Schreibe den Titel in der Sprache der Anfrage. Verwende drei bis acht Wörter. Nenne Thema und Aufgabe ohne Anrede und Füllwörter.“ eintragen. Das kann auch andere Threads betreffen. T3 Talk ändert diese Einstellung nicht.
 
 ### Stimme und Audio
 

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, it } from "node:test";
@@ -33,6 +33,11 @@ describe("mainTitle", () => {
 });
 
 describe("taskTitle", () => {
+  it("uses the same spoken subjects as Android direct, including noisy questions and redactions", () => {
+    const data = readFileSync(new URL("../../test/fixtures/task-titles.json", import.meta.url), "utf8");
+    for (const [speech, title] of JSON.parse(data)) assert.equal(taskTitle(speech, PERSONAL), title, speech);
+  });
+
   it("builds friendly German fallback titles without leading filler words", () => {
     assert.equal(taskTitle("Gut, was habe ich morgen für Termine?", PERSONAL), "Termine für morgen");
     assert.equal(taskTitle("Was steht heute im Kalender?", PERSONAL), "Termine für heute");
@@ -86,6 +91,12 @@ describe("taskTitle", () => {
     assert.equal(urlOnly, "Sprachauftrag · Personal Assistant");
 
     assert.equal(taskTitle("   ", { id: "empty", title: "   " }), "Sprachauftrag");
+    const longProject = { id: "long", title: "🚀".repeat(90) };
+    const fallback = taskTitle("", longProject);
+    assert.ok(Array.from(fallback).length <= 60);
+    assert.ok(fallback.endsWith("🚀"));
+    assert.equal(taskTitle("Die Datenbankkonfiguration vom Kundendienstmitarbeiter zusammenfassen", PERSONAL),
+      "Datenbankkonfiguration zusammenfassen");
   });
 });
 
@@ -137,6 +148,26 @@ describe("T3 dispatch title generation and verbatim forwarding", () => {
     });
     return { calls, t3: new T3(transport, config, settler) };
   }
+
+  it("keeps a separate subject for each voice request on the same main and lets T3 retitle side tasks", async () => {
+    const { calls, t3 } = setup();
+    const base = { sessionId: "call", projectId: PERSONAL.id, threadMode: "project" as const, direct: true };
+    const message = "Sonst gibt's denn morgen sonst was beim Frühstück zu essen?";
+    const first = await t3.dispatch("phone", { ...base, requestId: "one", message });
+    const next = await t3.dispatch("phone", { ...base, requestId: "two", message: "Was steht heute im Kalender?" });
+    assert.equal(first.subject, "Was gibt’s morgen zum Frühstück?");
+    assert.equal(next.subject, "Termine für heute");
+    assert.equal(next.threadId, first.threadId);
+    assert.equal(first.title, mainTitle(PERSONAL));
+    assert.equal(next.title, first.title);
+    const side = await t3.dispatch("phone", { ...base, requestId: "side", threadMode: "side", message });
+    assert.equal(side.subject, undefined);
+    assert.equal(side.title, first.subject);
+    const launches = calls.filter(c => c.name === "t3_thread_launch").map(c => c.args);
+    assert.deepEqual(launches.map(c => [c.generateTitle, c.title, c.message]), [
+      [false, first.title, message], [true, first.subject, message],
+    ]);
+  });
 
   it("uses generateTitle=false and stable mainTitle for main vs generateTitle=true and friendly fallback for side, keeping messages verbatim", async () => {
     const { calls, t3 } = setup();

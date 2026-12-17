@@ -4,10 +4,10 @@ const labels: Record<string, string> = {
   "personal assistant": "Personal Assistant", "t3talk": "T3 Talk", "no project": "No Project",
 };
 
-function projectLabel(project: Project) {
+function projectLabel(project: Project, limit = 68) {
   const clean = project.title.replace(/\s+/g, " ").trim();
   const label = labels[normalize(clean)] || clean;
-  return Array.from(label).slice(0, 68).join("").trim();
+  return Array.from(label).slice(0, limit).join("").trim();
 }
 
 // A main thread spans many topics and calls. Its stable label must not drift with the first question.
@@ -15,27 +15,127 @@ export function mainTitle(project: Project) {
   return "T3 Talk · " + projectLabel(project);
 }
 
-const filler = new Set((
-  "a an the me you can could would please quickly check look up tell show what is there my for in on of at and " +
-  "ah aeh aehm also einfach ich bitte du uns von die der diese dieser diesen das dem den des dann doch dir " +
-  "ein eine einem einen einer einmal erst es etwas fuer gerne gleich gut hallo hast habe hey hier ich im in " +
-  "ja jetzt kann kannst koenntest kurz lass mach mache mal mein meine meinen mir mich mhm nach na ne nee " +
-  "noch nun nur ob oder okay ok parallel separat mal nebenbei raus sag sage schau schaue schon sehr sein " +
-  "so und vor was welche welcher welchen wie wir soll wird zu zum zur ist sind hat da dazu auch dass dann bei " +
-  "eigenen neuen neue thread projekt team auf aus mit pruefe pruef zeige zeig guck gib dies gerade grad bitte"
-).split(/\s+/));
+const days = new Map(["heute", "morgen", "übermorgen", "diese Woche", "nächste Woche", "Montag", "Dienstag", "Mittwoch",
+  "Donnerstag", "Freitag", "Samstag", "Sonntag", "Wochenende"].map(day => [normalize(day), day]));
+const periods = new Map(["früh", "Vormittag", "Mittag", "Nachmittag", "Abend", "Nacht"].map(s => [normalize(s), s]));
+const datePattern = new RegExp("\\b(" + [...days.keys()].join("|") + ")(?: (" + [...periods.keys()].join("|") + "))?\\b");
 
-/** T3 generates the actual title asynchronously. Keep a useful, private fallback while it works
- * and on installations that have no working title provider. Never put a transcript excerpt,
- * a pasted URL, a long identifier, or the user's conversation context in the fallback. */
+function requestedDay(clean: string) {
+  // "Guten Morgen" is a greeting. "Heute Morgen" refers to today.
+  const text = clean.replace(/\b(?:guten|am|jeden) morgen\b/g, " ");
+  const [, date, period] = datePattern.exec(text) ?? [];
+  const day = (days.get(date) ?? "") + (period ? " " + periods.get(period) : "");
+  return {
+    time: !day ? "" : day === "Wochenende" ? " fürs Wochenende" : " für " + day,
+    when: !day ? "" : (/^[A-Z]/.test(day) ? " am " : " ") + day,
+  };
+}
+
+function mealTitle(clean: string, { when, time }: ReturnType<typeof requestedDay>) {
+  const meal = /\b(fruehstueck|fruehstuecken)\b/.test(clean) ? "Frühstück"
+    : /\b(mittagessen|zu mittag)\b/.test(clean) ? "Mittagessen"
+    : /\b(abendessen|abendbrot|zu abend)\b/.test(clean) ? "Abendessen" : "";
+  if (!meal) {
+    if (/\bwas essen wir\b/.test(clean) || /\bwas gibts?\b/.test(clean) && /\bzu essen\b/.test(clean))
+      return "Was gibt’s" + when + " zu essen?";
+    return;
+  }
+  if (/\b(wann|wie spaet|wie viel uhr)\b/.test(clean) && /\b(gibt|gibts|ist|fruehstuecken)\b/.test(clean))
+    return "Wann gibt’s" + when + " " + meal + "?";
+  if (/\bwo\b/.test(clean) && /\b(gibt|gibts|fruehstuecken)\b/.test(clean))
+    return "Wo gibt’s" + when + " " + meal + "?";
+  if (/\b(einkaufen|besorgen)\b/.test(clean)) return "Einkauf fürs " + meal + when;
+  if (/\b(ideen?|vorschlaege|vorschlagen|alternativen?|empfiehlst)\b/.test(clean) ||
+      /\b(kann ich|koennen wir|koennten?|soll(?:te)?n?)\b/.test(clean) &&
+      /\b(essen|kochen|machen|fruehstuecken)\b/.test(clean))
+    return "Ideen fürs " + meal + when;
+  if (/\b(was gibt|was gibts|was essen wir|was wir essen|zu essen|was fruehstuecken wir)\b/.test(clean))
+    return "Was gibt’s" + when + " zum " + meal + "?";
+  if (/\bplan(?:e|en)?\b/.test(clean)) return meal + time + " planen";
+}
+
+// Match complete verb forms so e.g. "Checkout" and "Suchfunktion" remain subjects.
+const actions: [RegExp, string][] = [
+  [/^(?:installier(?:e|en)?|einrichten|richte?)$/, "einrichten"],
+  [/^(?:reparier|fix|beheb|korrigier)(?:e|en)?$/, "korrigieren"],
+  [/^(?:(?:erstell|schreib|bau)(?:e|en)?|anlegen|entwirf)$/, "erstellen"],
+  [/^(?:(?:recherchier|such|find)(?:e|en)?|raussuchen)$/, "recherchieren"],
+  [/^(?:(?:ueber)?pruef|check|kontrollier)(?:e|en)?$/, "prüfen"],
+  [/^verbesser(?:e|n)?$/, "verbessern"],
+  [/^(?:aender(?:e|n)?|anpassen)$/, "anpassen"],
+  [/^verschieb(?:e|en)?$/, "verschieben"],
+  [/^plan(?:e|en)?$/, "planen"],
+  [/^vergleich(?:e|en)?$/, "vergleichen"],
+  [/^erklaer(?:e|en)?$/, "erklären"],
+  [/^(?:fass(?:e|en)?|zusammenfassen)$/, "zusammenfassen"],
+];
+const filler = new Set((
+  "the you can could would please quickly look tell show what there for and " +
+  "ach aeh aehm also einfach ich bitte uns von die der diese dieser diesen das dem den des dann doch dir " +
+  "ein eine einem einen einer einmal erst etwas fuer fuers gerne gleich gut hallo hast habe hey hier " +
+  "jetzt kann kannst koenntest kurz lass mach mache mal mein meine meinen mir mich mhm nach nee " +
+  "noch nun nur oder okay parallel separat nebenbei raus sag sage schau schaue schon sehr sein " +
+  "und vor was welche welcher welchen wie wir soll wird zum zur ist sind hat dazu auch dass bei " +
+  "eigenen neuen neue thread projekt team auf aus mit zeige zeig guck gib dies gerade grad " +
+  "sonst ausserdem danke zuerst denn beim vom guten gibt gibts eigentlich eben genau vielleicht uebrigens " +
+  "wuerde wuerdest wuerden koennen koennte koennten moechte brauche wollte will geht ueber warum wieso " +
+  "wann wieviel welches wer naechste woche zusammen sagen zeigen vielen dank frage pass " +
+  "sieht nochmal genauer damit weiter kommt funktioniert wieder besonders muss moechtest nicht sie ihn ihr"
+).split(/\s+/));
+const article = /^(?:der|die|das|den|dem|des)$/;
+const question = /^(?:wie|wann|was|wo|wer|warum|wieso|welche\w*|kannst|koenntest)$/;
+const connector = /^(?:fuers?|von|vom|beim|bei|im|in|mit|auf|zum|zur|aus|ueber|nach|und|oder|der|des)$/;
+const boundary = /[.,!?;:]/;
+const titleLimit = 60;
+
+function shortSubject(text: string, time: string) {
+  const tokens = text.match(/\p{L}[\p{L}\d]*(?:-[\p{L}\d]+)*|[.,?!;:·]/gu) ?? [];
+  const keys = tokens.map(normalize);
+  // "Suche nach …" is a request, "die Suche" is its object.
+  const verbs = keys.map((key, i) => article.test(keys[i - 1]) ? undefined
+    : actions.find(([pattern]) => pattern.test(key))?.[1]);
+  // Prefer the clause with the action. An initial capital alone is weak
+  // evidence, especially before a comma ("Ehrlich gesagt, …").
+  const comparison = keys.findIndex((key, i) => key === "zwischen" && keys[i - 1] === "unterschied");
+  const verb = verbs.findIndex(Boolean);
+  const action = comparison >= 0 ? "vergleichen" : verbs[verb];
+  const cue = comparison >= 0 ? comparison : verb >= 0 ? verb : keys.findIndex(key => question.test(key));
+  const from = cue < 0 ? 0 : tokens.slice(0, cue).findLastIndex(token => boundary.test(token)) + 1;
+  const next = tokens.findIndex((token, i) => i > cue && boundary.test(token));
+  const all = keys.flatMap((key, i) => !verbs[i] && key.length >= 3 && !filler.has(key) &&
+    !days.has(key) && !(time && periods.has(key)) ? [i] : []);
+  const local = all.filter(i => cue >= 0 && i >= from && (next < 0 || i < next));
+  const candidates = local.length ? local : all;
+  const nouns = candidates.filter(i => /^\p{Lu}/u.test(tokens[i]));
+  const topics = nouns.length ? nouns : candidates;
+  const start = topics.find(i => i > cue) ?? topics[0];
+  if (start == null) return { action, subject: "" };
+  // Keep a connected phrase including its preposition and article. A clause
+  // boundary or a removed private value always breaks the phrase.
+  const head = tokens[start].replace(/^./u, letter => letter.toLocaleUpperCase());
+  let end = start + 1;
+  if (connector.test(keys[end])) {
+    end++;
+    if (article.test(keys[end])) end++;
+  }
+  const tail = topics.includes(end) && keys[start] !== keys[end] ? " " + tokens.slice(start + 1, end + 1).join(" ") : "";
+  const limit = titleLimit - (action ? action.length + 1 : 0);
+  const subject = [head + tail + time, head + tail, head].find(s => Array.from(s).length <= limit);
+  return { action, subject };
+}
+
+/** Main runs keep this label. Side tasks use it until T3 supplies a native title.
+ * Use only the current request, never transcript excerpts or conversation history. */
 export function taskTitle(message: string, project: Project): string {
-  const text = message.replace(/(?:https?:\/\/|www\.|[\w.%+-]+@)\S+|\S{25,}|\b\d{5,}\b/giu, " ");
+  const text = message.replace(/\S+/gu, token =>
+    token.length >= 25 || /https?:\/\/|www\.|@|\d{5}|=|\w+_\w+/iu.test(token) ? "·" : token);
   const clean = normalize(text);
-  const day = /\buebermorgen\b/.test(clean) ? "übermorgen" : /\bmorgen\b/.test(clean) ? "morgen"
-    : /\bheute\b/.test(clean) ? "heute" : /\bnaechste woche\b/.test(clean) ? "nächste Woche" : "";
-  const time = day ? " für " + day : "";
+  if (/\b(passwort|kennwort|password|pin|token|secret|api (?:key|schluessel))\b/.test(clean)) return "Zugangsdaten";
+  const date = requestedDay(clean);
+  const { time } = date;
   if (/\b(kalender|termine?|meetings?)\b/.test(clean)) {
-    if (/\b(absagen|stornieren)\b|\bsag(?:e|st)?\b.*\bab(?: bitte)?$/.test(clean)) return "Termin absagen";
+    if (/\b(absagen|stornieren)\b/.test(clean) || /\bsag(?:e|st)?\b/.test(clean) && /\bab(?: bitte)?$/.test(clean))
+      return "Termin absagen";
     if (/\b(verschieb\w*|verleg\w*)\b/.test(clean)) return "Termin verschieben";
     if (/\b(trag|trage|eintragen|anlegen|plane|erstelle|buch\w*)\b/.test(clean)) return "Termin einplanen" + time;
     return "Termine" + (time || " im Kalender");
@@ -48,24 +148,12 @@ export function taskTitle(message: string, project: Project): string {
   if (/\b(threads?|treads?|threats?)\b/.test(clean) && /\b(aktiv\w*|laufen\w*|wie viele)\b/.test(clean))
     return "Aktive Threads in T3 Code";
 
-  const seen = new Set<string>();
-  const terms: string[] = [];
-  for (const word of text.match(/[\p{L}][\p{L}\d-]*/gu) ?? []) {
-    const key = normalize(word);
-    if (key.length < 3 || filler.has(key) || seen.has(key)) continue;
-    if (/^(?:installier\w*|einrichten|richte|reparier\w*|fix\w*|beheb\w*|erstell\w*|anlegen|schreib\w*|entwirf|bau(?:e|en)?|recherchier\w*|such(?:e|en)?|find(?:e|en)?|pruef(?:e|en)?|check|kontrollier\w*)$/.test(key)) continue;
-    seen.add(key);
-    terms.push(word);
-  }
-  // Prefer named subjects anywhere in the request over the first words a caller said.
-  const subjects = terms.filter(word => /^\p{Lu}/u.test(word) && !/^(?:Können|Würden|Würdest|Danke|Zuerst)$/.test(word));
-  const short = (subjects.length ? subjects : terms).slice(0, 3).join(" ");
-  const subject = short ? short.replace(/^./u, letter => letter.toLocaleUpperCase()) : projectLabel(project);
-  if (!subject) return "Sprachauftrag";
-  const action = /\b(installier\w*|einrichten|richte)\b/.test(clean) ? "einrichten"
-    : /\b(reparier\w*|fix\w*|beheb\w*)\b/.test(clean) ? "korrigieren"
-    : /\b(erstell\w*|anlegen|schreib\w*|erstelle|entwirf|bau\w*)\b/.test(clean) ? "erstellen"
-    : /\b(recherchier\w*|such\w*|find\w*)\b/.test(clean) ? "recherchieren"
-    : /\b(pruef\w*|check\w*|kontrollier\w*)\b/.test(clean) ? "prüfen" : "";
-  return action ? subject + " " + action : short ? subject : "Sprachauftrag · " + subject;
+  const meal = mealTitle(clean, date);
+  if (meal) return meal;
+  const { action, subject } = shortSubject(text, time);
+  if (subject) return action ? subject + " " + action : subject;
+  if (/\b(sonst|warum|wieso|noch was|noch ?mal|wie sieht|weiter)\b/.test(clean)) return "Rückfrage";
+  const label = projectLabel(project, titleLimit - (action ? action.length + 1 : "Sprachauftrag · ".length));
+  if (!label) return "Sprachauftrag";
+  return action ? label + " " + action : "Sprachauftrag · " + label;
 }

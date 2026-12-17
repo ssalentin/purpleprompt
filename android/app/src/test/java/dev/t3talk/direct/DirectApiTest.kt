@@ -113,6 +113,32 @@ class DirectApiTest {
         assertTrue(state.fields.isEmpty())
     }
 
+    @Test fun sameSpokenSubjectsAsTheGateway() {
+        val source = checkNotNull(javaClass.getResourceAsStream("/task-titles.json"))
+        val cases = JSONArray(source.bufferedReader().use { it.readText() })
+        for (i in 0 until cases.length()) {
+            val row = cases.getJSONArray(i)
+            val message = row.getString(0)
+            assertEquals(message, row.getString(1), taskSubject(message, "Personal Assistant"))
+        }
+    }
+
+    @Test fun spokenSubjectsStaySeparateFromTheMainThreadAndFromTheDictation() {
+        val message = "Sonst gibt's denn morgen noch was beim Frühstück zu essen?"
+        val first = send(message)
+        assertEquals("Was gibt’s morgen zum Frühstück?", first.subject)
+        assertEquals("T3 Talk · Personal Assistant", first.title)
+        assertEquals(message, args("t3_thread_launch").single().string("message"))
+        val follow = send("Sonst noch Ideen fürs Frühstück?")
+        assertEquals(first.id, follow.id)
+        assertEquals(first.title, follow.title)
+        assertEquals("Ideen fürs Frühstück", follow.subject)
+        val side = send("Was gibt's am Sonntag zum Mittagessen?", home.copy(threadMode = "side"))
+        assertNull(side.subject)
+        assertEquals("Was gibt’s am Sonntag zum Mittagessen?", side.title)
+        assertTrue(args("t3_thread_launch").last().getBoolean("generateTitle"))
+    }
+
     @Test fun concurrentLaunchReplayAndSecondConversationRetainProjectAndModel() {
         val agent = api.catalog().models.single().copy(effort = "xhigh")
         val parallel = List(8) { CompletableFuture.supplyAsync { send("Prüfe das Repo.", home.copy(agent = agent), key = "receipt") } }

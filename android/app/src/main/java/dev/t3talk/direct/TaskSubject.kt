@@ -1,0 +1,129 @@
+package dev.t3talk.direct
+
+private val days = listOf("heute", "morgen", "übermorgen", "diese Woche", "nächste Woche", "Montag", "Dienstag", "Mittwoch",
+    "Donnerstag", "Freitag", "Samstag", "Sonntag", "Wochenende").associateBy { it.comparableWords() }
+private val periods = listOf("früh", "Vormittag", "Mittag", "Nachmittag", "Abend", "Nacht").associateBy { it.comparableWords() }
+private val datePattern = Regex("\\b(" + days.keys.joinToString("|") + ")(?: (" + periods.keys.joinToString("|") + "))?\\b")
+private val morning = Regex("""\b(guten|am|jeden) morgen\b""")
+private val privateToken = Regex("""https?://|www\.|@|\d{5}|=|\w+_\w+""", RegexOption.IGNORE_CASE)
+private const val TITLE_LIMIT = 60
+
+private fun String.hasWord(pattern: String) = Regex("""\b(?:$pattern)\b""").containsMatchIn(this)
+
+/** Like the gateway, use only this request. A main thread's name stays stable across runs. */
+internal fun taskSubject(message: String, project: String): String {
+    val safe = message.replace(Regex("""\S+""")) {
+        if (it.value.length >= 25 || privateToken.containsMatchIn(it.value)) "·" else it.value
+    }
+    val text = safe.comparableWords()
+    if (text.hasWord("passwort|kennwort|password|pin|token|secret|api (?:key|schluessel)")) return "Zugangsdaten"
+    val day = datePattern.find(text.replace(morning, " "))?.let {
+        val (date, period) = it.destructured
+        days.getValue(date) + periods[period]?.let { part -> " $part" }.orEmpty()
+    }
+    val time = when (day) {
+        null -> ""
+        "Wochenende" -> " fürs Wochenende"
+        else -> " für $day"
+    }
+    if (text.hasWord("kalender|termine?|meetings?")) return when {
+        text.hasWord("absagen|stornieren") || text.hasWord("sag(?:e|st)?") &&
+            Regex("""\bab(?: bitte)?$""").containsMatchIn(text) -> "Termin absagen"
+        text.hasWord("""verschieb\w*|verleg\w*""") -> "Termin verschieben"
+        text.hasWord("""trag|trage|eintragen|anlegen|plane|erstelle|buch\w*""") -> "Termin einplanen" + time
+        else -> "Termine" + time.ifBlank { " im Kalender" }
+    }
+    if (text.hasWord("wetter|regen|temperatur|wettervorhersage")) return "Wettervorhersage" + time
+    if (text.hasWord("tests?|builds?|compile|kompilieren")) return "Build und Tests"
+    if (text.hasWord("mails?|emails?|posteingang")) return "Posteingang"
+    if (text.hasWord("zug|bahn|s bahn|ice|bus") && text.hasWord("verspaetung|abfahrt|wann|faehrt"))
+        return "Abfahrten und Verspätungen" + time
+
+    val meal = when {
+        text.hasWord("fruehstueck|fruehstuecken") -> "Frühstück"
+        text.hasWord("mittagessen|zu mittag") -> "Mittagessen"
+        text.hasWord("abendessen|abendbrot|zu abend") -> "Abendessen"
+        else -> null
+    }
+    val date = day?.let { if (it.first().isUpperCase()) " am $it" else " $it" }.orEmpty()
+    if (meal == null) {
+        if (text.hasWord("was essen wir") || text.hasWord("was gibts?") && text.hasWord("zu essen"))
+            return "Was gibt’s$date zu essen?"
+    } else {
+        if (text.hasWord("wann|wie spaet|wie viel uhr") && text.hasWord("gibt|gibts|ist|fruehstuecken"))
+            return "Wann gibt’s$date $meal?"
+        if (text.hasWord("wo") && text.hasWord("gibt|gibts|fruehstuecken")) return "Wo gibt’s$date $meal?"
+        if (text.hasWord("einkaufen|besorgen")) return "Einkauf fürs $meal$date"
+        if (text.hasWord("ideen?|vorschlaege|vorschlagen|alternativen?|empfiehlst") ||
+            text.hasWord("kann ich|koennen wir|koennten?|soll(?:te)?n?") && text.hasWord("essen|kochen|machen|fruehstuecken"))
+            return "Ideen fürs $meal$date"
+        if (text.hasWord("was gibt|was gibts|was essen wir|was wir essen|zu essen|was fruehstuecken wir"))
+            return "Was gibt’s$date zum $meal?"
+        if (text.hasWord("plan(?:e|en)?")) return "$meal$time planen"
+    }
+    return shortSubject(safe, time) ?: when {
+        text.hasWord("sonst|warum|wieso|noch was|noch ?mal|wie sieht|weiter") -> "Rückfrage"
+        project.isBlank() -> "Sprachauftrag"
+        else -> ("Sprachauftrag · " + project).take(TITLE_LIMIT).dropLastWhile { it.isHighSurrogate() }
+    }
+}
+
+// Prefer the object of the request and keep its connecting words ("Fehler beim Login").
+private val actions = mapOf(
+    "einrichten" to Regex("installier(?:e|en)?|einrichten|richte?"),
+    "korrigieren" to Regex("(?:reparier|fix|beheb|korrigier)(?:e|en)?"),
+    "erstellen" to Regex("(?:erstell|schreib|bau)(?:e|en)?|anlegen|entwirf"),
+    "recherchieren" to Regex("(?:recherchier|such|find)(?:e|en)?|raussuchen"),
+    "prüfen" to Regex("(?:(?:ueber)?pruef|check|kontrollier)(?:e|en)?"),
+    "verbessern" to Regex("verbesser(?:e|n)?"),
+    "anpassen" to Regex("aender(?:e|n)?|anpassen"),
+    "verschieben" to Regex("verschieb(?:e|en)?"),
+    "planen" to Regex("plan(?:e|en)?"),
+    "vergleichen" to Regex("vergleich(?:e|en)?"),
+    "erklären" to Regex("erklaer(?:e|en)?"),
+    "zusammenfassen" to Regex("fass(?:e|en)?|zusammenfassen"),
+)
+private val ignored = ("ach aeh aehm also einfach ich bitte uns von die der diese dieser diesen das dem den des dann doch dir " +
+    "ein eine einem einen einer einmal erst etwas fuer fuers gerne gleich gut hallo hast habe hey hier jetzt kann kannst " +
+    "koenntest kurz lass mach mache mal mein meine meinen mir mich mhm nach nee noch nun nur oder okay parallel separat " +
+    "nebenbei raus sag sage schau schaue schon sehr sein und vor was welche welcher welchen wie wir soll wird zum zur ist " +
+    "sind hat dazu auch dass bei eigenen neuen neue thread projekt team auf aus mit zeige zeig guck gib dies gerade grad " +
+    "sonst ausserdem danke zuerst denn beim vom guten gibt gibts eigentlich eben genau vielleicht uebrigens frage pass " +
+    "wuerde wuerdest wuerden koennen koennte koennten moechte brauche wollte will geht ueber warum wieso wann wieviel " +
+    "welches wer naechste woche zusammen sagen zeigen vielen dank sieht nochmal genauer damit weiter kommt funktioniert " +
+    "wieder besonders muss moechtest nicht sie ihn ihr the you can could would please quickly look tell show what there for and")
+    .split(' ').toSet()
+private val connector = Regex("fuers?|von|vom|beim|bei|im|in|mit|auf|zum|zur|aus|ueber|nach|und|oder|der|des")
+private val article = Regex("der|die|das|den|dem|des")
+private val questionWord = Regex("""wie|wann|was|wo|wer|warum|wieso|welche\w*|kannst|koenntest""")
+
+private fun shortSubject(text: String, time: String): String? {
+    val words = Regex("""\p{L}[\p{L}\d]*(?:-[\p{L}\d]+)*|[.,?!;:·]""").findAll(text).map { it.value }.toList()
+    val keys = words.map { it.comparableWords() }
+    val verbs = keys.mapIndexed { i, key ->
+        if (article.matches(keys.getOrNull(i - 1).orEmpty())) null
+        else actions.entries.firstOrNull { it.value.matches(key) }?.key
+    }
+    val comparison = keys.indices.firstOrNull { keys[it] == "zwischen" && keys.getOrNull(it - 1) == "unterschied" }
+    val verb = verbs.indices.firstOrNull { verbs[it] != null }
+    val action = if (comparison != null) " vergleichen" else verb?.let { " " + verbs[it] }.orEmpty()
+    val cue = comparison ?: verb ?: keys.indexOfFirst(questionWord::matches)
+    val from = (0 until cue).lastOrNull { words[it] in ".,!?;:" }?.plus(1) ?: 0
+    val next = (cue + 1 until words.size).firstOrNull { words[it] in ".,!?;:" } ?: words.size
+    val all = words.indices.filter {
+        verbs[it] == null && keys[it].length >= 3 && keys[it] !in ignored && keys[it] !in days &&
+            (time.isEmpty() || keys[it] !in periods)
+    }
+    val candidates = all.filter { cue >= 0 && it in from until next }.ifEmpty { all }
+    val topics = candidates.filter { words[it].first().isUpperCase() }.ifEmpty { candidates }
+    val start = topics.firstOrNull { it > cue } ?: topics.firstOrNull() ?: return null
+    val head = words[start].replaceFirstChar { it.uppercase() }
+    var end = start + 1
+    if (connector.matches(keys.getOrNull(end).orEmpty())) {
+        end++
+        if (article.matches(keys.getOrNull(end).orEmpty())) end++
+    }
+    val tail = if (end in topics && keys[start] != keys[end])
+        " " + words.subList(start + 1, end + 1).joinToString(" ") else ""
+    return listOf(head + tail + time, head + tail, head).map { it + action }.firstOrNull { it.length <= TITLE_LIMIT }
+}

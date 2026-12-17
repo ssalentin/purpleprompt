@@ -6,9 +6,12 @@ import java.util.Locale
 import org.json.JSONArray
 import org.json.JSONObject
 
+private val accents = Regex("""\p{M}""")
+private val separators = Regex("""[^\p{L}\d]+""")
+
 internal fun String.comparableWords(): String = Normalizer.normalize(lowercase(Locale.ROOT)
     .replace("ä", "ae").replace("ö", "oe").replace("ü", "ue").replace("ß", "ss"), Normalizer.Form.NFKD)
-    .replace(Regex("""\p{M}"""), "").replace(Regex("""[^\p{L}\d]+"""), " ").trim()
+    .replace(accents, "").replace(separators, " ").trim()
 
 internal fun spokenProject(speech: String, projects: List<Project>): Project? {
     val words = speech.comparableWords().split(' ')
@@ -35,27 +38,6 @@ internal fun isSideTask(text: String): Boolean {
     if (Regex("""\b(nicht|kein\w*|ohne|not|don t|no) (noch |einen? )?(separat\w*|nebenbei|eigen\w*|neu\w*|parallel\w*)\b""").containsMatchIn(line)) return false
     return Regex("""\b((neue|separate|eigene|weitere|parallele)[rsnm]? (thread|auftrag|aufgabe|agent|chat)|unabhaengig davon|in einem anderen thread|new thread|separate (task|thread)|as a side task)\b""").containsMatchIn(line) ||
         Regex("""^(?:(?:und|bitte|mach|mache|das|noch|mal|doch|kannst du|starte|pruefe?|recherchiere?|schau|erledige|suche?|frag|lass|auch|dazu|jetzt|please) )*(?:nebenbei|parallel(?: dazu)?|separat|in parallel)\b""").containsMatchIn(line)
-}
-
-internal fun taskSubject(message: String, project: String): String {
-    val text = message.comparableWords()
-    val day = when {
-        "uebermorgen" in text -> " für übermorgen"
-        "morgen" in text -> " für morgen"
-        "heute" in text -> " für heute"
-        else -> ""
-    }
-    return when {
-        Regex("""\b(kalender|termine?|meetings?)\b""").containsMatchIn(text) -> when {
-            Regex("""\b(absagen|stornieren)\b|\bsag(?:e|st)?\b.*\bab(?: bitte)?$""").containsMatchIn(text) -> "Termin absagen"
-            Regex("""\b(verschieb\w*|verleg\w*)\b""").containsMatchIn(text) -> "Termin verschieben"
-            else -> "Termine" + day.ifBlank { " im Kalender" }
-        }
-        Regex("""\b(wetter|regen|temperatur|wettervorhersage)\b""").containsMatchIn(text) -> "Wettervorhersage" + day
-        Regex("""\b(tests?|builds?|compile|kompilieren)\b""").containsMatchIn(text) -> "Build und Tests"
-        Regex("""\b(mails?|emails?|posteingang)\b""").containsMatchIn(text) -> "Posteingang"
-        else -> "Sprachauftrag · " + project
-    }
 }
 
 internal fun ask(question: JSONObject): String {

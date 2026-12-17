@@ -253,7 +253,9 @@ internal class Jobs(private val host: MainActivity) {
         val api = Talk.api ?: return
         val p = open("Auftrag")
         val box = p.column
-        val heading = box.add(label(item.title, 20, light, true)).apply { setTextIsSelectable(true) }
+        // A detail refresh returns thread metadata, without the call's per-run subject.
+        val subject = item.subject?.takeIf { byRun && it.isNotBlank() }
+        val heading = box.add(label(subject ?: item.title, 20, light, true)).apply { setTextIsSelectable(true) }
         val state = box.add(label(item.project, 14, lilac), top = 10)
         val tabs = line()
         val answerTab = tabs.add(label("Antwort", 14, light, true), 0, 44, 1f)
@@ -298,7 +300,7 @@ internal class Jobs(private val host: MainActivity) {
                     if (!p.isShowing) return@async
                     retry.removeAllViews()
                     result.fold({ (j, markdown, activity) ->
-                        heading.text = j.title
+                        heading.text = subject ?: j.title
                         val work = WorkStatus.of(j, Talk.catalog)
                         state.text = listOf(j.project, work.actor, work.action, clock(j.updatedAt)).filter { it.isNotBlank() }.joinToString(" · ")
                         tabs.visibility = if (j.history) View.VISIBLE else View.GONE

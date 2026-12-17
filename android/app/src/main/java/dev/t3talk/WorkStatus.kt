@@ -44,8 +44,6 @@ internal data class WorkStatus(
                     if (job.children == 1) "1 Unterauftrag aktiv" else job.children.toString() + " Unteraufträge aktiv"
                 else -> step(event)
             }
-            val title = job.subject?.takeIf { it.isNotBlank() } ?: job.title.removePrefix("T3 Talk · ")
-                .ifBlank { job.project }
             val actor = catalog?.models?.firstOrNull { it.model == job.model }?.label ?: job.model
                 .replace(Regex("""-(?:xhigh|high|medium|low|minimal)$"""), "")
                 .replace(Regex("""^gpt-([\d.]+)-?"""), "GPT-$1 ")
@@ -56,7 +54,7 @@ internal data class WorkStatus(
                 job.live && event?.kind in setOf("assistant_message", "agent_message") -> event?.text
                 else -> null
             }
-            return WorkStatus(title, action, actor, tone, note = note)
+            return WorkStatus(job.taskTitle, action, actor, tone, note = note)
         }
 
         // MCP can contain shell commands, arguments and raw English tool names. Show

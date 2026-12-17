@@ -2,6 +2,10 @@
 
 [Einrichtung und Aktualisierung](docs/setup.md#koppeln-und-aktualisieren) · [English overview](README.md)
 
+## Unreleased
+
+- Voice tasks get clearer headings that keep the question, action and time together. The call screen, task list, details and spoken status use the same heading for each task, even when several share a main thread.
+
 ## 0.5.1 · First public release
 
 - GPT-Live is the recommended setup. The Linux kit contains a signed Android APK, compiled service and guided installer. It checks systemd, T3, Codex sign-in and HTTPS, offers private Tailscale Serve and creates a one-time QR code.
