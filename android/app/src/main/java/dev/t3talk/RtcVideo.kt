@@ -27,7 +27,10 @@ import java.util.concurrent.Executor
 
 internal enum class Lens { FRONT, BACK }
 
-internal class CameraPreview(val view: android.view.View, val sink: VideoSink, val release: () -> Unit)
+internal class CameraPreview(
+    val view: android.view.View, val sink: VideoSink, val release: () -> Unit,
+    val afterRender: (() -> Unit) -> Unit = { it() },
+)
 
 internal interface CameraPort {
     var requested: Boolean
@@ -104,7 +107,10 @@ internal class RtcVideo(private val app: Context, private val engine: Executor) 
             surface.setScalingType(RendererCommon.ScalingType.SCALE_ASPECT_FILL)
             surface.setEnableHardwareScaler(true)
             surface.setMirror(lens == Lens.FRONT)
-            return CameraPreview(surface, surface, surface::release)
+            return CameraPreview(surface, surface, surface::release) { ready ->
+                // A zero-size listener fires after the EGL swap without reading back a bitmap.
+                surface.addFrameListener({ main.post { ready() } }, 0f)
+            }
         } catch (e: Throwable) {
             runCatching { surface.release() }
             throw e

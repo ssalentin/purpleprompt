@@ -329,8 +329,14 @@ class HandsetTest {
         assertEquals(Lens.FRONT, peer.video.started)
         assertTrue(live.camera.sending)
         root.capture("camera-on")
+        live.event("""{"type":"turn.done","turn":{"role":"user","id":"watch","end_ms":8,"transcript":"Szene beobachten."}}""")
+        until { live.camera.checks.watching && !live.camera.checks.inspecting }
+        advance(5000)
+        root.capture("camera-watch")
         root.press("Kamera wechseln")
         assertEquals(Lens.BACK, peer.video.started)
+        assertFalse(live.camera.checks.watching)
+        advance(850)
         root.capture("camera-back")
         root.press("Kamera aus")
         assertNull(peer.video.started)
@@ -346,6 +352,111 @@ class HandsetTest {
         screen!!.resume()
         assertFalse(live.camera.active)
         assertTrue(peer.mic)
+    }
+
+    private fun animateInRealTime() {
+        // Robolectric normally runs an entire ValueAnimator on the first vsync.
+        org.robolectric.shadows.ShadowChoreographer.setPaused(true)
+        org.robolectric.shadows.ShadowChoreographer.setFrameDelay(java.time.Duration.ofMillis(16))
+    }
+
+    @Test fun cameraWaitsForRenderedFrameAndClosesWithoutRetainingIt() {
+        val root = start().content()
+        screen!!.windowFocusChanged(true)
+        withCatalog(api)
+        Talk.cameraControl("chatgpt", CameraControl.TOUCH)
+        shadowOf(app).grantPermissions(Manifest.permission.CAMERA)
+        val peer = DemoPeer()
+        val live = peer.newCall(api)
+        Talk.call = live
+        live.start()
+        until { live.listening }
+        animateInRealTime()
+        val orbit = root.elements().filterIsInstance<Orbit>().first { it.frame != null }
+        val frame = checkNotNull(orbit.frame)
+        val pending = mutableListOf<() -> Unit>()
+        peer.video.render = { pending.add(it) }
+        root.press("Frontkamera einschalten")
+        advance(750)
+        assertEquals(0f, frame.progress)
+        root.capture("camera-starting")
+        root.press("Kamera aus")
+        root.press("Frontkamera einschalten")
+        pending.removeFirst()()
+        advance(750)
+        assertEquals(0f, frame.progress)
+        pending.removeFirst()()
+        repeat(13) { advance(16) }
+        root.capture("camera-opening")
+        assertTrue("expected a partial reveal, got ${frame.progress}", frame.progress in 0.01f..0.99f)
+        advance(680)
+        assertEquals(1f, frame.progress)
+        root.press("Kamera aus")
+        assertNull(peer.video.started)
+        advance(95)
+        root.capture("camera-closing")
+        advance(650)
+        assertEquals(0f, frame.progress)
+        assertTrue(live.listening)
+
+        val scale = android.animation.ValueAnimator::class.java.getDeclaredMethod("setDurationScale", Float::class.java)
+        val initial = android.animation.ValueAnimator.getDurationScale()
+        try {
+            scale.invoke(null, 0f)
+            assertFalse(android.animation.ValueAnimator.areAnimatorsEnabled())
+            root.press("Frontkamera einschalten")
+            pending.removeFirst()()
+            assertEquals(1f, frame.progress)
+            root.press("Kamera aus")
+            assertEquals(0f, frame.progress)
+        } finally {
+            scale.invoke(null, initial)
+        }
+    }
+
+    @Test fun recordCameraDemo() {
+        org.junit.Assume.assumeTrue(System.getenv("TALK_DEMO") == "1")
+        val root = start().content()
+        screen!!.windowFocusChanged(true)
+        withCatalog(api)
+        Talk.cameraControl("chatgpt", CameraControl.VOICE)
+        shadowOf(app).grantPermissions(Manifest.permission.CAMERA)
+        val peer = DemoPeer()
+        val live = peer.newCall(api)
+        Talk.call = live
+        live.start()
+        until { live.listening }
+        animateInRealTime()
+        val dir = File("build/camera-frames").apply { mkdirs() }
+        val w = root.resources.displayMetrics.widthPixels
+        val h = root.resources.displayMetrics.heightPixels
+        fun exact(px: Int) = View.MeasureSpec.makeMeasureSpec(px, View.MeasureSpec.EXACTLY)
+        val bmp = Bitmap.createBitmap(720, 1560, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bmp).apply { scale(720f / w, 1560f / h) }
+        var first: (() -> Unit)? = null
+        peer.video.render = { first = it }
+        val start = android.os.SystemClock.elapsedRealtime()
+        for (i in 0 until 180) {
+            when (i) {
+                29 -> live.event("""{"type":"turn.done","turn":{"role":"user","id":"start","end_ms":967,"transcript":"Kamera an."}}""")
+                39 -> checkNotNull(first)()
+                135 -> live.event("""{"type":"turn.done","turn":{"role":"user","id":"stop","end_ms":4500,"transcript":"Kamera aus."}}""")
+            }
+            val level = (.34 + .22 * kotlin.math.sin(.33 * i) + .21 * kotlin.math.sin(.77 * i)).toFloat()
+            if (i in 6..25 || i in 115..133) live.level(level)
+            if (i in 66..99) live.playback(level)
+            val next = start + (i + 1L) * 1000 / 30
+            advance((next - android.os.SystemClock.elapsedRealtime()).coerceAtLeast(0L))
+            root.measure(exact(w), exact(h))
+            root.layout(0, 0, w, h)
+            root.draw(canvas)
+            File(dir, "%03d.png".format(java.util.Locale.ROOT, i)).outputStream().use {
+                check(bmp.compress(Bitmap.CompressFormat.PNG, 100, it))
+            }
+        }
+        bmp.recycle()
+        assertTrue(live.listening)
+        assertFalse(live.camera.active)
     }
 
     @Test fun cameraPermissionDoesNotSurviveCancellationOrStartByItself() {
@@ -1007,6 +1118,24 @@ class HandsetTest {
         button.getLocationInWindow(coords)
         assertTrue("Hang-up must stay visible", button.height >= button.context.dp(48) && coords[1] + button.height <= root.height)
 
+        screen!!.windowFocusChanged(true)
+        Talk.cameraControl("chatgpt", CameraControl.TOUCH)
+        shadowOf(app).grantPermissions(Manifest.permission.CAMERA)
+        root.press("Frontkamera einschalten")
+        advance(850)
+        assertTrue(call.camera.sending)
+        root.capture("camera-" + name)
+        val mic = root.elements().single { it.contentDescription == "Stummschalten" }
+        val video = root.elements().single { it.contentDescription == "Kamera aus" }
+        assertEquals(mic.top + mic.height / 2, video.top + video.height / 2)
+        for (control in listOf(video, mic, root.text("Bild prüfen"), root.text("Beobachten"),
+                root.elements().single { it.contentDescription == "Kamera wechseln" })) {
+            val rect = android.graphics.Rect()
+            if (control is TextView) assertEquals(0, control.layout.getEllipsisCount(0))
+            assertTrue(control.isShown && control.getGlobalVisibleRect(rect))
+            assertTrue(rect.width() >= root.context.dp(48) && rect.height() >= root.context.dp(48))
+            assertTrue(rect.left >= 0 && rect.right <= root.width && rect.bottom <= root.height)
+        }
     }
 
     private fun MainActivity.content() = findViewById<ViewGroup>(android.R.id.content).getChildAt(0)

@@ -18,7 +18,15 @@ if [ -n "$comparison" ]; then
   test -s "$comparison"
 fi
 test -w /dev/kvm
-sdkmanager --install 'emulator' "$image" >/dev/null
+if ! sdkmanager --install 'emulator' "$image" >/dev/null; then
+  # A truncated system-image download sometimes fails on hosted runners.
+  # The test uses Android framework APIs only, so the API 35 AOSP image works too.
+  if ! test -s "$ANDROID_HOME/system-images/android-35/google_apis/x86_64/system.img"; then
+    image='system-images;android-35;default;x86_64'
+    sdkmanager --install 'emulator' "$image" >/dev/null
+  fi
+fi
+echo "Testing $image"
 echo no | avdmanager create avd --name PurplePrompt_CI --package "$image" --device pixel_6
 if ! test -s "$ANDROID_AVD_HOME/PurplePrompt_CI.ini"; then
   created=$(find "$HOME" -type f -name PurplePrompt_CI.ini -print -quit)

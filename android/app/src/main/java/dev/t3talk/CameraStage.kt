@@ -1,11 +1,15 @@
 package dev.t3talk
 
 import android.Manifest
+import android.animation.ValueAnimator
 import android.app.KeyguardManager
 import android.content.pm.PackageManager
+import android.graphics.Canvas
+import android.graphics.drawable.InsetDrawable
 import android.os.SystemClock
 import android.view.Gravity
 import android.view.View
+import android.view.animation.PathInterpolator
 import android.widget.FrameLayout
 import android.widget.TextView
 
@@ -20,6 +24,15 @@ internal class CameraStage(private val activity: MainActivity, private val orbit
     private val observe: TextView
     private val card = FrameLayout(activity)
     private val viewport = FrameLayout(activity)
+    private val controls = FrameLayout(activity)
+    private val compact = resources.configuration.let {
+        it.screenWidthDp < 375 || it.screenHeightDp < 640 || it.fontScale > 1.15f
+    }
+    private val frame = OrbitFrame(resources.displayMetrics.density,
+        activity.dp(if (resources.configuration.screenHeightDp < 640) 18 else 28))
+    private val starting = activity.label(activity.ui("Kamera startet …", "Starting camera…"), 13, lilac, true)
+    private var transition: ValueAnimator? = null
+    private var rendered = false
     private var preview: CameraPreview? = null
     private var current: LiveCamera? = null
     private var consent: Panel? = null
@@ -31,12 +44,16 @@ internal class CameraStage(private val activity: MainActivity, private val orbit
 
     init {
         with(activity) {
-            addView(orbit, LayoutParams(WIDE, WIDE))
-            card.background = rounded(quiet, 26)
-            card.clipToOutline = true
+            orbit.frame = frame
             card.visibility = GONE
-            addView(card, LayoutParams(WIDE, WIDE).apply { setMargins(0, dp(12), 0, dp(16)) })
+            addView(card, LayoutParams(WIDE, WIDE).apply {
+                setMargins(frame.inset, frame.verticalInset, frame.inset, frame.verticalInset)
+            })
+            addView(orbit, LayoutParams(WIDE, WIDE))
+            starting.visibility = GONE
+            addView(starting, LayoutParams(WRAP, WRAP, Gravity.CENTER))
             card.addView(viewport, LayoutParams(WIDE, WIDE))
+            card.addView(controls, LayoutParams(WIDE, WIDE))
             val shade = 0xe5130f1d.toInt()
             val live = line().apply {
                 pad(13, 0)
@@ -45,19 +62,20 @@ internal class CameraStage(private val activity: MainActivity, private val orbit
             }
             badge = live.add(label("", 13, light, true).single(), WRAP)
             badge.accessibilityLiveRegion = ACCESSIBILITY_LIVE_REGION_POLITE
-            card.addView(live, LayoutParams(WRAP, dp(36), Gravity.TOP or Gravity.START).apply {
-                topMargin = dp(18); marginStart = dp(14)
+            controls.addView(live, LayoutParams(WRAP, dp(if (compact) 30 else 36), Gravity.TOP or Gravity.START).apply {
+                topMargin = dp(if (compact) 12 else 18); marginStart = dp(14)
             })
             flip = circle(R.drawable.flip_camera, ui("Kamera wechseln", "Switch camera"), 24, 48, light, shade) {
                 current?.command(CameraCommand.FLIP, voice = false)
             }
-            card.addView(flip, LayoutParams(dp(48), dp(48), Gravity.TOP or Gravity.END).apply {
-                topMargin = dp(12); marginEnd = dp(12)
+            controls.addView(flip, LayoutParams(dp(48), dp(48), Gravity.TOP or Gravity.END).apply {
+                topMargin = dp(if (compact) 5 else 12); marginEnd = dp(if (compact) 6 else 12)
             })
             val tools = line().apply { gravity = Gravity.CENTER }
             fun action(onTap: () -> Unit) = label("", 13, light, true).single().apply {
-                background = press(shade, 28)
-                pad(13, 0)
+                val pill = press(shade, 28)
+                background = if (compact) InsetDrawable(pill, 0, dp(7), 0, dp(7)) else pill
+                pad(if (compact) 10 else 13, 0)
                 maxWidth = dp((resources.configuration.screenWidthDp / 2 - 32).coerceIn(100, 175))
                 gravity = Gravity.CENTER
                 isFocusable = true
@@ -68,8 +86,8 @@ internal class CameraStage(private val activity: MainActivity, private val orbit
                 val camera = current ?: return@action
                 camera.command(if (camera.checks.watching) CameraCommand.END_WATCH else CameraCommand.WATCH, voice = false)
             }, WRAP, 48)
-            card.addView(tools, LayoutParams(WIDE, WRAP, Gravity.BOTTOM).apply {
-                bottomMargin = dp(14)
+            controls.addView(tools, LayoutParams(WIDE, WRAP, Gravity.BOTTOM).apply {
+                bottomMargin = dp(if (compact) 3 else 14)
             })
         }
     }
@@ -80,7 +98,6 @@ internal class CameraStage(private val activity: MainActivity, private val orbit
             current = camera
             camera?.host = this
         }
-        orbit.visibility = if (camera?.active == true) INVISIBLE else VISIBLE
         if (camera == null) return
         with(activity) {
             flip.visibility = if (camera.lenses.size > 1) VISIBLE else GONE
@@ -106,6 +123,7 @@ internal class CameraStage(private val activity: MainActivity, private val orbit
         val checks = current?.checks ?: return
         if (observe.visibility != VISIBLE) return
         val title = if (checks.watching) activity.ui("Stopp", "Stop") + " · ${checks.seconds} s"
+            else if (compact) activity.ui("Beobachten", "Watch")
             else activity.ui("1 Min. beobachten", "Watch for 1 min")
         if (observe.text != title) observe.text = title
     }
@@ -113,19 +131,68 @@ internal class CameraStage(private val activity: MainActivity, private val orbit
     override fun show(port: CameraPort, lens: Lens): CameraPreview {
         val next = port.preview(activity, lens)
         preview = next
+        rendered = false
+        controls.visibility = INVISIBLE
+        starting.visibility = VISIBLE
         viewport.addView(next.view, LayoutParams(WIDE, WIDE))
         card.visibility = VISIBLE
         card.keepScreenOn = true
+        next.afterRender {
+            if (preview === next) {
+                rendered = true
+                starting.visibility = GONE
+                animateFrame(1f)
+            }
+        }
         return next
     }
 
     override fun hide() {
+        val previous = preview ?: return
+        // The return animation only draws the voice field. No camera surface or last frame survives.
+        preview = null
+        rendered = false
+        starting.visibility = GONE
         card.keepScreenOn = false
         card.visibility = GONE
         viewport.removeAllViews()
-        preview?.let { runCatching { it.release() } }
-        preview = null
-        orbit.visibility = VISIBLE
+        runCatching { previous.release() }
+        animateFrame(0f)
+    }
+
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        super.onSizeChanged(w, h, oldw, oldh)
+        frame.resize(w, h)
+    }
+
+    override fun drawChild(canvas: Canvas, child: View, drawingTime: Long): Boolean {
+        if (child !== card) return super.drawChild(canvas, child, drawingTime)
+        if (!rendered || frame.progress == 0f) return false
+        val save = canvas.save()
+        canvas.clipPath(frame.aperture)
+        val more = super.drawChild(canvas, child, drawingTime)
+        canvas.restoreToCount(save)
+        return more
+    }
+
+    private fun animateFrame(target: Float) {
+        transition?.cancel()
+        transition = null
+        fun apply(amount: Float) {
+            frame.reveal(amount)
+            controls.alpha = ((amount - .86f) / .14f).coerceIn(0f, 1f)
+            controls.visibility = if (rendered && controls.alpha > 0) VISIBLE else INVISIBLE
+            orbit.invalidate()
+            invalidate()
+        }
+        if (!ValueAnimator.areAnimatorsEnabled() || !isShown || !activity.cameraVisible || frame.progress == target)
+            return apply(target)
+        transition = ValueAnimator.ofFloat(frame.progress, target).apply {
+            duration = if (target > 0) 620L else 500L
+            interpolator = PathInterpolator(.32f, 0f, .18f, 1f)
+            addUpdateListener { apply(it.animatedValue as Float) }
+            start()
+        }
     }
 
     fun obscure() {

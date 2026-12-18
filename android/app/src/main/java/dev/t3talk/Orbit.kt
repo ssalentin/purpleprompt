@@ -27,6 +27,8 @@ internal class Orbit(context: Context) : View(context) {
             invalidate()
         }
     private val motion = OrbitMotion()
+    // Only the full call screen has an aperture. Compact audio overlays stay lightweight.
+    var frame: OrbitFrame? = null
     fun level(value: Float, remote: Boolean) { motion.level(value, remote) }
 
     private val lines = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -73,12 +75,20 @@ internal class Orbit(context: Context) : View(context) {
             (1f + .022f * sin(time * 2f) + energy * .124f + .075f * attack)
         val curves = if (tiny) 25 else 60
         val stride = if (tiny) 2 else 1
-        lines.strokeWidth = (if (tiny) 1.65f else .86f) + energy * .28f
+        val edge = frame
+        val blend = edge?.progress ?: 0f
+        val unit = (edge?.density ?: 1f) / scale
+        val audioWidth = (if (tiny) 1.65f else .86f) + energy * .28f
+        val stroke = audioWidth * (1f - blend) + (.51f + .11f * energy) * unit * blend
+        lines.strokeWidth = stroke
+        lines.strokeJoin = Paint.Join.ROUND
         canvas.save()
         canvas.translate(width / 2f, height / 2f)
         canvas.scale(scale, scale)
-        glow.alpha = ((187 + 52 * energy + 14 * voice) * intensity).toInt()
-        canvas.drawCircle(0f, 0f, 127f, glow)
+        if (blend < 1f) {
+            glow.alpha = ((187 + 52 * energy + 14 * voice) * intensity * (1f - blend)).toInt()
+            canvas.drawCircle(0f, 0f, 127f, glow)
+        }
         for (i in 0 until curves) {
             val f = i.toFloat() / (curves - 1)
             val a = f * (3.1f + .6f * motion.mic) + time + attack * .53f
@@ -98,14 +108,35 @@ internal class Orbit(context: Context) : View(context) {
             val sway = 8f + 2.4f * voice - 2f * motion.mic
             path.rewind()
             for (j in 0 until 144 step stride) {
-                val r = 77f + 12f * (f - .5f) + shape * (lift * (s[3][j] * ca + c[3][j] * sa) +
-                    sway * (c[2][j] * cb + s[2][j] * sb) + ripple * (c[5][j] * cd - s[5][j] * sd))
-                val px = c[1][j] * r * (1f + shape * (stretchX - 1f)) + 10 * shape * (sx * c[2][j] + cx * s[2][j])
-                val py = s[1][j] * r * (1f + shape * (stretchY - 1f)) + 10 * shape * (sy * c[3][j] + cy * s[3][j])
+                val crest = s[3][j] * ca + c[3][j] * sa
+                val side = c[2][j] * cb + s[2][j] * sb
+                val detail = c[5][j] * cd - s[5][j] * sd
+                var px = 0f
+                var py = 0f
+                if (blend < 1f) {
+                    val r = 77f + 12f * (f - .5f) + shape * (lift * crest + sway * side + ripple * detail)
+                    px = c[1][j] * r * (1f + shape * (stretchX - 1f)) + 10 * shape * (sx * c[2][j] + cx * s[2][j])
+                    py = s[1][j] * r * (1f + shape * (stretchY - 1f)) + 10 * shape * (sy * c[3][j] + cy * s[3][j])
+                }
+                if (edge != null && blend > 0f) {
+                    // Reuse the same harmonics and envelope along the outward normal.
+                    // Speech lifts the filaments without shifting or covering the image.
+                    val wave = .5f + .25f * crest + .17f * side + .08f * detail
+                    val offset = unit * (.9f + 6.4f * f + (8.5f + 2.8f * energy + attack) * wave)
+                    px += blend * (edge.x[j] / scale + edge.nx[j] * offset - px)
+                    py += blend * (edge.y[j] / scale + edge.ny[j] * offset - py)
+                }
                 if (j == 0) path.moveTo(px, py) else path.lineTo(px, py)
             }
             path.close()
-            lines.alpha = ((.25f + abs(f - .5f) * .8f) * intensity * 255).toInt()
+            // Layer a faint halo behind a few strands. Avoid a full-screen blur on the GL preview.
+            if (blend > 0f && i % 8 == 3) {
+                lines.alpha = (11f * intensity * blend).toInt()
+                lines.strokeWidth = 6f * unit
+                canvas.drawPath(path, lines)
+                lines.strokeWidth = stroke
+            }
+            lines.alpha = ((.25f + abs(f - .5f) * .8f) * intensity * (255f - 35f * blend)).toInt()
             canvas.drawPath(path, lines)
         }
         canvas.restore()

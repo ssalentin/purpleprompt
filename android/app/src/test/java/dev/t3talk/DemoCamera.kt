@@ -15,6 +15,7 @@ internal class DemoCamera : CameraPort {
     var started: Lens? = null
     var starts = 0
     var ready = true
+    var render: (() -> Unit) -> Unit = { it() }
     var callback: ((Boolean) -> Unit)? = null
     override fun start(lens: Lens, preview: VideoSink, state: (Boolean) -> Unit) {
         starts++
@@ -50,6 +51,6 @@ internal class DemoCamera : CameraPort {
                 brush.textAlign = Paint.Align.LEFT
             }
         }
-        return CameraPreview(chart, VideoSink {}, {})
+        return CameraPreview(chart, VideoSink {}, {}, render)
     }
 }

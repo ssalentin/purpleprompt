@@ -191,6 +191,9 @@ def video_stats():
 
 
 def test_camera():
+    # Exercise the production aperture and secure surface. The rest of the suite
+    # disables system animations for predictable audio and activity timings.
+    shell("settings", "put", "global", "animator_duration_scale", "1")
     before = counters()
     assert before["videoOffers"] == 1, "The emulator did not negotiate H.264"
     assert before["videoFrames"] == before["snapshots"] == 0, "Frames sent before consent"
@@ -224,6 +227,7 @@ def test_camera():
     assert summary["started"] == summary["dispatches"] == summary["snapshots"] == 1
     arm_peer("/camera/on")
     until("voice restarted video", lambda: locate("Frontkamera · Live"), 25)
+    shell("settings", "put", "global", "animator_duration_scale", "0")
     print("PASS video, JPEG validation, switch and hands-free stop", summary["videoFrames"], flush=True)
 
 

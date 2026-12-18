@@ -41,6 +41,7 @@ internal class DemoApi(val subscription: Boolean = true) : TalkApi {
         SpokenVoice("sonna", "Sonna", "Deutsch", null), SpokenVoice("miko", "Miko", "Deutsch", null),
     ))
     override fun createSession(sdp: String, voice: String, direct: Boolean, speech: Speech) = Answer("sample-answer", subscription)
+    override fun describe(jpeg: ByteArray, cancel: android.os.CancellationSignal) = "A card showing 7248."
     var listPage: ((String?, Int, Boolean?) -> JobPage)? = null
     override fun threads(query: String, project: String?, cursor: Int, settled: Boolean?) =
         listPage?.invoke(project, cursor, settled) ?: JobPage(jobs.filter { it.title.contains(query, ignoreCase = true) &&
