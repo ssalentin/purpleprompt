@@ -4,6 +4,8 @@ Track bugs and feature work in GitHub Issues. Check for an existing issue before
 
 When working for the project maintainer, test, commit and push each finished feature. Record user-visible changes under **Unreleased** in [CHANGELOG.md](CHANGELOG.md). Replace “No changes yet.” in the affected section. If a feature spans both components, describe each component’s part in its own section.
 
+Include at least one screenshot of the implemented feature in every feature handoff. For animations and transitions, also include a short video showing the change in motion. Capture the actual app with safe demo data, verify the media, and attach it directly in the reply.
+
 Keep release work in this repository. Prepare the English X package for each finished feature in the separate T3 Talk Demo project, where the campaign guidelines and assets belong. Leave posting to the maintainer unless they explicitly ask you to publish.
 
 For each release, use the same two headings in the changelog and GitHub release notes.
