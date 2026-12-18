@@ -11,11 +11,13 @@
 - Choose projects and open threads from one control above the call. A side task in a different project returns you to the previous conversation. The task panel focuses on progress and history. [#9](https://github.com/ssalentin/purpleprompt/issues/9)
 - The voice vortex opens around the first camera frame, responds to speech during video and closes when sharing stops. Android's reduced-motion setting skips the transition. [#10](https://github.com/ssalentin/purpleprompt/issues/10)
 - During a call, Diagnostics distinguishes the requested model from the provider's report and shows negotiated video support. [#7](https://github.com/ssalentin/purpleprompt/issues/7)
+- A restarted question can get a clearer heading from the matching T3 progress update. The call card, task list, details, notification and spoken status use that same heading. [#11](https://github.com/ssalentin/purpleprompt/issues/11)
 
 ### Server (Linux kit)
 
 - Request GPT-Live 1.2 on the selected provider. The API offers 48 named voices and native reply timing. Codex uses the account’s voice list and a timing instruction. The service keeps older audio models available. [#7](https://github.com/ssalentin/purpleprompt/issues/7)
 - Support optional H.264 video in GPT-Live 1.2 calls. For ChatGPT users, the optional Codex image check handles a single frame on request or up to five frames per minute of observation. [#8](https://github.com/ssalentin/purpleprompt/issues/8)
+- Remove hesitations from voice headings and use a short subject for disrupted status questions. A new thread gets the same fallback. The full request still reaches T3. [#11](https://github.com/ssalentin/purpleprompt/issues/11)
 
 ## 0.9.0 · Purple Prompt
 

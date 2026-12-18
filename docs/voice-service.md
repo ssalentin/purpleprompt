@@ -101,7 +101,9 @@ Run `./install.sh` in the repository root. This compiles the service with npm in
 
 ## Thread titles
 
-The large heading in the call describes the current voice request. The service, or the phone in direct mode, selects a question or instruction from that request, drops common introductory phrases and shortens long sentences at a word boundary. This needs no extra model call. The same heading stays with the run in the task list and details, including side tasks and requests in a selected thread.
+The call card describes one voice request. ChatGPT calls prefer the final user transcript for the matching turn. If that event is missing, or on the API path, the app collects user transcript fragments. Android voice uses the first nonblank recognition candidate. Check the user message in the task history to see what T3 received. An agent may infer the intended subject from context even when a name was transcribed incorrectly.
+
+The service, or the phone in direct mode, removes hesitations and shortens long sentences at a word boundary. A restarted status question can start with a short heading such as “Check package”. If a completed progress message for that run restates the question with a matching subject and action, the app can refine it once to “Has the package arrived?”. Tool output, guesses in the answer and other runs cannot supply a heading. This uses existing progress updates, leaves the message to T3 intact and needs no extra model call.
 
 For every new thread, Purple Prompt sends a separate fallback title to `t3_thread_launch` with `generateTitle: true`. T3 can replace it in the background. Follow-up requests preserve the existing thread name.
 

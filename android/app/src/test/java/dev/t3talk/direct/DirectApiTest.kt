@@ -140,6 +140,19 @@ class DirectApiTest {
         }
     }
 
+    @Test fun aRestartChangesOnlyTheDisplayedSubjectOfBothNewAndExistingThreads() {
+        val message = "Wurden schon die, ähm, der Bericht von Mond-Falten erstellt? Für den Export."
+        val first = send(message)
+        assertEquals("Bericht prüfen", first.title)
+        assertEquals("Bericht prüfen", first.subject)
+        assertEquals(message, args("t3_thread_launch").single().string("message"))
+        val next = send(message)
+        assertEquals(first.id, next.id)
+        assertEquals("Bericht prüfen", next.subject)
+        assertEquals(message, args("t3_thread_send").single().string("message"))
+        assertFalse(args("t3_thread_send").single().has("title"))
+    }
+
     @Test fun spokenSubjectsStaySeparateFromTheMainThreadAndFromTheDictation() {
         val message = "Wie lange dauert die Fahrt von Landau nach Berlin?"
         val first = send(message)

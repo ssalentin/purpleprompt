@@ -254,7 +254,11 @@ Der Sprachdienst merkt sich die Kennungen offener Prüfungen bis zu 24 Stunden, 
 
 ### Titel und T3-Einstellungen
 
-Die große Überschrift unten im Gespräch greift deine aktuelle Frage oder Anweisung auf, etwa „Wie lange dauert die Fahrt von Landau nach Berlin?“. Der Dienst oder beim Direktzugang die App lässt übliche Einleitungen weg und kürzt lange Sätze an einer Wortgrenze. Das braucht keinen weiteren Modellaufruf. Jeder Auftrag behält seine Überschrift in der Liste und in den Details, auch wenn mehrere Aufträge zum selben Thread gehören.
+Die große Überschrift unten gehört zum aktuellen Auftrag. Im ChatGPT-Modus verwendet die App möglichst den abgeschlossenen Redebeitrag zur passenden Gesprächsrunde. Fehlt er oder nutzt du die OpenAI API, setzt sie die erkannten Textstücke zusammen. Bei der Android-Stimme nimmt sie den ersten nicht leeren Vorschlag der Spracherkennung. Was bei T3 ankam, kannst du im Auftrag unter **Verlauf** nachlesen.
+
+Für die Überschrift entfernt der Dienst oder beim Direktzugang die App Füllwörter und kürzt lange Sätze an einer Wortgrenze. Wenn du bei einer Frage neu ansetzt, kann zunächst „Bericht prüfen“ erscheinen. Sobald der Agent im selben Auftrag etwa „Ich prüfe, ob der PDF-Bericht bereits erstellt wurde“ schreibt, kann die App daraus „Wurde der PDF-Bericht bereits erstellt?“ machen. Ohne passenden Zwischenstand bleibt der kurze Titel stehen. Die App übernimmt keine vermuteten Firmennamen aus der Antwort.
+
+Das ändert nur die Anzeige und die gesprochene Statusauskunft. Die App korrigiert das Diktat für T3 nicht und ruft für den Titel kein weiteres Modell auf.
 
 Unter **Offene Threads** siehst du die Threadnamen aus T3. Für neue Threads übergibt Purple Prompt einen vorläufigen Titel und fordert die automatische Titelvergabe über `t3_thread_launch` mit `generateTitle: true` an. Weitere Aufträge ändern den Threadnamen nicht. Für eine bestimmte Sprache kannst du in T3 Code 0.1.15 unter **Settings → Threads → Thread title instructions** optional „Schreibe den Titel in der Sprache der Anfrage. Verwende drei bis acht Wörter. Nenne Thema und Aufgabe ohne Anrede und Füllwörter.“ eintragen. Das kann auch andere Threads betreffen. Purple Prompt ändert diese Einstellung nicht.
 

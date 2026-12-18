@@ -636,6 +636,50 @@ class HandsetTest {
         assertFalse(details.hasText(job.title))
     }
 
+    @Test fun aMisheardNameDoesNotSurviveOnTheCardOrInAnOpenTask() {
+        val root = start().content()
+        withCatalog(api)
+        val call = DemoPeer().newCall(api)
+        Talk.call = call
+        call.start()
+        until { call.listening }
+        val request = "Wurden schon die, ähm, der Beitrag von der Nebel-Gesellschaft gebucht? Für die Autoversicherung."
+        val plan = ActivityLine("Ich prüfe die Unterlagen, ob der Kfz-Beitrag schon abgebucht wurde und welcher Anbieter gemeint ist.",
+            "", "assistant_message", status = "completed")
+        val job = api.jobs[2].copy(status = "running", activity = emptyList())
+        val receipt = Dispatch(job.id, job.runId, "OK", true, job.projectId, main = true,
+            title = job.title, subject = request.take(58) + "…")
+        val key = call.jobs.accepted(receipt, job.title, Talk.current, request)
+        call.jobs.observed(key, job)
+        api.result = job
+        Talk.notifyUi()
+        advance(250)
+        assertTrue(root.hasText("Beitrag prüfen"))
+        root.press("1 läuft")
+        val list = ShadowDialog.getLatestDialog().content()
+        list.press("Beitrag prüfen")
+        val details = ShadowDialog.getLatestDialog().content()
+        until { details.hasText("Hier weitersprechen") }
+        val update = job.copy(activity = listOf(plan, ActivityLine("internal", "", "dynamic_tool", status = "completed")))
+        api.result = update
+        call.jobs.observed(key, update)
+        Talk.notifyUi()
+        advance(3700)
+        val refined = "Wurde der Kfz-Beitrag schon abgebucht?"
+        until { details.hasText(refined) }
+        assertTrue(root.hasText(refined))
+        ShadowDialog.getLatestDialog().dismiss()
+        root.press("1 läuft")
+        assertTrue(ShadowDialog.getLatestDialog().content().hasText(refined))
+        assertTrue(CallNotice.current().details.contains(refined))
+        assertFalse(CallNotice.current().details.contains("Nebel"))
+        assertTrue(call.jobs.spoken().contains(refined))
+        root.capture("clarified-question")
+        val layout = root.text(refined).layout
+        assertTrue(layout.lineCount in 1..2)
+        assertEquals(0, layout.getEllipsisCount(layout.lineCount - 1))
+    }
+
     @Test fun pickAnyOpenThreadWithoutChangingTheProjectOrStartingTheMicrophone() {
         val root = start().content()
         api.mainThreads["personal"] = "three"

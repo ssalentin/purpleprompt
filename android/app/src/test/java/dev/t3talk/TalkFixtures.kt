@@ -18,6 +18,7 @@ internal class DemoApi(val subscription: Boolean = true) : TalkApi {
         job("four", "Release Notes schreiben", "Purple Prompt", "Gemini Carbon", "completed"),
     )
     @Volatile var result: Job? = null
+    var receiptSubject: String? = null
     var readPage: (String, Int?, String?, Int?) -> Dialogue = { _, _, _, _ -> Dialogue(emptyList()) }
     override fun history(thread: String, before: Int?, item: String?, offset: Int?) = readPage(thread, before, item, offset)
     var revoked = false
@@ -51,7 +52,7 @@ internal class DemoApi(val subscription: Boolean = true) : TalkApi {
         conversations += session
         submitted += target to message
         val id = target.threadId ?: "one"
-        return Dispatch(id, "run-" + id, "Gestartet in Purple Prompt.", true)
+        return Dispatch(id, "run-" + id, "Gestartet in Purple Prompt.", true, subject = receiptSubject)
     }
     override fun setMain(projectId: String, threadId: String?) {
         if (threadId == null) mainThreads.remove(projectId) else mainThreads[projectId] = threadId

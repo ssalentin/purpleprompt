@@ -132,10 +132,31 @@ const leadIn = /^(?:ähm?|aehm?|hallo|hey|guten (?:morgen|tag|abend)|also|okay|o
 const polite = /^(?:(?:kannst|könntest|würdest) du |(?:can|could|would) you )(?:(?:mir|uns|bitte|doch|einmal|mal|kurz|please|just|quickly) )*/iu;
 const requestStart = /^(?:wie|was|wer|wo|wann|warum|wieso|welche\w*|kannst|könntest|würdest|prüfe?|ändere?|zeige?|suche?|erstelle?|schreibe?|erkläre?|vergleiche?|what|how|why|where|when|who|can|could|would) /iu;
 
-/** The call card describes one run. Keep an intact question or instruction, including
- * negation, names and numbers, even when the thread has a different native title. */
-export function callHeading(message: string): string {
-  if (credentials.test(normalize(message))) return "Zugangsdaten";
+const restart = /\b(?:der|die|das|den|dem|ein|eine|einen|einem),? (?:ähm?|aehm?|öhm?|also),? (?=(?:der|die|das|den|dem|ein|eine|einen|einem)[, ])|\b(?:the|an?),? (?:uh|um),? (?=(?:the|an?)[, ])/giu;
+const repeatedStart = /^(\p{L}{1,15} \p{L}{1,15}),? (?:ähm?|aehm?|öhm?|uh|um),? \1 /iu;
+const hesitation = /,? (?:ähm?|aehm?|öhm?|uh),?(?= |$)/giu;
+const germanCheck = /^(?:wurden?|wird|werden|ist|sind|war|waren|hat|haben|ob) (?:(?:schon|bereits|denn|eigentlich|jetzt|heute) ){0,3}(?:der|die|das|ein|eine) (\p{L}[\p{L}-]{2,23})(?= |[?,!]|$)/iu;
+const englishCheck = /^(?:has|have|is|are|was|were|did|whether|if) (?:the|an?) ([a-z][a-z-]{2,23})(?= |[?,!]|$)/iu;
+const preserve = /\d|\b(?:nicht|nichts|nie|niemals|kein(?:e[nrms]?|s)?|ohne|weder|not|never|no|without)\b/iu;
+const acronym = /(?:^| )[A-Z]{2,}(?=[ ,.!?-]|$)/u;
+const qualifier = /^(?:für|bei|von|vom|zur|zum|for|from|about|ich meine|ich meinte|i mean) /iu;
+const correction = /^(?:ich meine|ich meinte|i mean) (?:(?:der|die|das|den|the) )?(\p{L}[\p{L}\d-]{1,22})$/iu;
+const namedQualifier = /^(?:für|bei|von|vom|zur|zum|for|from|about) (?:(?:der|die|das|den|the) )?(\p{L}{2,12}\d{1,4})(?:-\p{L}+)?$/iu;
+
+// Only shorten a disrupted status question. A date, a product number or
+// negation can change the question, so keep those sentences intact.
+function checkTitle(text: string, next: string) {
+  if (preserve.test(text) || acronym.test(text)) return;
+  const question = text.replace(polite, "").replace(/^(?:sagen|prüfen|nachsehen|schauen|check|tell me),? /iu, "");
+  const noun = germanCheck.exec(question)?.[1];
+  const subject = englishCheck.exec(question)?.[1];
+  const title = noun && /^\p{Lu}/u.test(noun) ? noun + " prüfen" : subject ? "Check " + subject : undefined;
+  const corrected = correction.exec(next)?.[1];
+  const name = corrected && /^\p{Lu}|\d/u.test(corrected) ? corrected : namedQualifier.exec(next)?.[1];
+  return title && name ? name + " · " + title : title;
+}
+
+function spokenRequest(message: string) {
   const sentences = safeRequest(message.replace(groupedNumber, "·")).replace(/\s+/gu, " ").trim().split(/(?<=[!?]|[^\d]\.) /u)
     .map(sentence => {
       let text = sentence.replace(preamble, "");
@@ -143,9 +164,23 @@ export function callHeading(message: string): string {
       return text.replace(/[.!]+$/u, "");
     }).filter(text => /\p{L}/u.test(text));
   // "Die App stürzt ab. Kannst du das beheben?" – the first sentence carries the topic.
-  let text = sentences.find(s => (requestStart.test(s) || s.endsWith("?")) &&
+  const selected = sentences.find(s => (requestStart.test(s) || s.endsWith("?")) &&
     !/^(?:(?:das|es|dies) (?:bitte )?(?:beheben|machen|ändern|prüfen|reparieren)|(?:fix|check) (?:it|that))\??$/iu.test(s.replace(polite, ""))) ?? sentences[0];
-  if (!text) return "Sprachauftrag";
+  if (!selected) return { text: "" };
+  const next = sentences[sentences.indexOf(selected) + 1] ?? "";
+  const repaired = selected.replace(restart, "");
+  const text = repaired.replace(repeatedStart, "$1 ").replace(hesitation, "");
+  const disrupted = repaired !== selected || text !== selected && text.length > headingLimit || qualifier.test(next);
+  const check = disrupted ? checkTitle(text, next) : undefined;
+  return { text, check };
+}
+
+/** The call card describes one run, even when the thread has a different native title. */
+export function callHeading(message: string): string {
+  if (credentials.test(normalize(message))) return "Zugangsdaten";
+  const request = spokenRequest(message);
+  if (request.check) return request.check;
+  let text = request.text;
   if (polite.test(text)) {
     text = text.replace(polite, "").replace(/^sagen,? /iu, "").replace(/\?$/u, "");
   }
@@ -162,6 +197,10 @@ export function taskTitle(message: string, project: Project): string {
   const text = safeRequest(message);
   const clean = normalize(text);
   if (credentials.test(clean)) return "Zugangsdaten";
+  if (message.search(hesitation) >= 0 || message.search(restart) >= 0 || /[?.!]\s/.test(message)) {
+    const { check } = spokenRequest(message);
+    if (check) return check;
+  }
   const date = requestedDay(clean);
   const { time } = date;
   if (/\b(kalender|termine?|meetings?)\b/.test(clean)) {

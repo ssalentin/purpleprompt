@@ -78,6 +78,63 @@ class WorkStatusTest {
         assertTrue(jobs.spoken().contains(heading))
     }
 
+    @Test fun onlyTheSameRunsCompletedPlanCanClarifyARestartedQuestion() {
+        val jobs = ConversationJobs()
+        val message = "Wurden schon die, ähm, der Bericht von Mond-Falten erstellt? Für den Export."
+        val receipt = Dispatch(run.id, run.runId, "Start", true, run.projectId, main = true,
+            title = "Alter Hauptthread", subject = "Wurden schon die, ähm, der Bericht von Mond-Falten erstellt?")
+        val target = Selection(run.projectId, null)
+        val key = jobs.accepted(receipt, run.title, target, message)
+        val question = "Wurde der PDF-Bericht bereits erstellt?"
+        val plan = ActivityLine("Ich prüfe im Archiv, ob der **PDF-Bericht** bereits erstellt wurde und wo er liegt.",
+            "", "assistant_message", status = "completed")
+        val update = run.copy(activity = listOf(plan, ActivityLine("do not display", "", "dynamic_tool", status = "completed")))
+        fun title() = WorkStatus.current(jobs.entries, false, null)?.title
+        assertEquals("Bericht prüfen", title())
+        jobs.observed(key, update.copy(runId = "other"))
+        jobs.observed(key, update.copy(id = "other"))
+        jobs.observed(key, update.copy(runId = null))
+        jobs.observed(key, update.copy(activity = listOf(plan.copy(kind = "command_execution"),
+            plan.copy(status = "streaming"), plan.copy(text = plan.text.replace("Bericht", "Antrag")),
+            plan.copy(text = plan.text.replace("PDF", "Emma")), plan.copy(text = plan.text.replace("PDF", "123456")),
+            plan.copy(text = plan.text.replace("erstellt", "vernichtet")),
+            plan.copy(text = plan.text.replace("bereits", "nicht")))))
+        assertEquals("Bericht prüfen", title())
+        jobs.observed(key, update)
+        assertEquals(question, title())
+        jobs.observed(key, update.copy(activity = emptyList()))
+        jobs.accepted(receipt.copy(subject = "Ja"), run.title, target, "Ja")
+        jobs.refreshTitles(listOf(update.copy(title = "Frisch benannter Thread")))
+        jobs.observed(key, update.copy(status = "completed",
+            activity = listOf(plan.copy(text = "Falls du den ABC-Bericht meinst: nein."))))
+        assertEquals(question, title())
+        assertEquals(question, jobs.subjectOf(run))
+        assertTrue(jobs.spoken().contains(question))
+        assertFalse(jobs.spoken().contains("Mond-Falten"))
+        val clear = "Wurde der Bericht von NOVA24 schon erstellt?"
+        val second = jobs.accepted(receipt.copy(runId = "second", subject = clear), run.title, target, clear)
+        jobs.observed(second, update.copy(runId = "second"))
+        assertEquals(listOf(clear, question), jobs.entries.map { it.taskTitle })
+    }
+
+    @Test fun anUnknownRunCanAcquireItsOwnTopicOnceButNotAnAnswerOrSecret() {
+        val jobs = ConversationJobs()
+        val receipt = Dispatch(run.id, null, "OK", true, run.projectId, subject = "Check package")
+        val key = jobs.accepted(receipt, run.title, Selection(run.projectId, null), "Has the, um, the package arrived?")
+        val plan = ActivityLine("I’ll check whether the package has arrived.", "", "assistant_message", status = "completed")
+        jobs.observed(key, run.copy(runId = null, activity = listOf(plan)))
+        assertEquals("Check package", jobs.entries.single().taskTitle)
+        val resolved = jobs.observed(key, run.copy(activity = listOf(plan.copy(text = "Your package code is 123456."))))
+        assertEquals(run.runId, resolved.run)
+        assertEquals("Check package", jobs.entries.single().taskTitle)
+        jobs.observed(resolved, run.copy(activity = listOf(plan)))
+        assertEquals("Has the package arrived?", jobs.entries.single().taskTitle)
+        val redacted = jobs.accepted(receipt.copy(runId = "private", subject = "Zugangsdaten"),
+            run.title, Selection(run.projectId, null), "Has the, um, the package arrived?")
+        jobs.observed(redacted, run.copy(runId = "private", activity = listOf(plan)))
+        assertEquals("Zugangsdaten", jobs.entries.first().taskTitle)
+    }
+
     @Test fun legacyReceiptWithoutAHeadingPicksUpTheNativeTitleOnceItArrives() {
         val jobs = ConversationJobs()
         val receipt = Dispatch(run.id, run.runId, "Start", true, run.projectId, title = "Frühstück")
