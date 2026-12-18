@@ -1,6 +1,6 @@
 # GPT-Live 1.2 in Purple Prompt
 
-Stand 18. Dezember 2026. Für alle Funktionen brauchst du den Sprachdienst und die Android-App ab **0.9.1**. Aktualisiere zuerst den Dienst. Die Android-Sprachdienste und die direkte MCP-Verbindung funktionieren weiterhin ohne OpenAI-Sprachsitzung.
+Stand 18. Dezember 2026. Für alle Funktionen brauchst du den Sprachdienst und die Android-App ab **0.9.2**. Aktualisiere zuerst den Dienst. Die Android-Sprachdienste und die direkte MCP-Verbindung funktionieren weiterhin ohne OpenAI-Sprachsitzung.
 
 ## Was dein Zugang unterstützt
 

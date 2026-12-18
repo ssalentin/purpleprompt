@@ -726,7 +726,7 @@ describe("fake Codex RPC (mode: chatgpt)", () => {
     assert.equal(msgs[0].id, 1);
     assert.equal(msgs[0].method, "initialize");
     assert.deepEqual(msgs[0].params, {
-      clientInfo: { name: "purpleprompt", version: "0.9.1" },
+      clientInfo: { name: "purpleprompt", version: "0.9.2" },
       capabilities: { experimentalApi: true },
     });
     assert.deepEqual(msgs[1], { method: "initialized" });
