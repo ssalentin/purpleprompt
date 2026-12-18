@@ -1,21 +1,21 @@
-# T3 Talk einrichten
+# Purple Prompt einrichten
 
 [Zurück zur App](../README.md) · [Sicherheit](../SECURITY.md) · [Tests](testing.md)
 
 ## Schnellstart mit GPT-Live
 
-Du hast T3 Code, mindestens ein Projekt, Codex CLI und einen systemd-Benutzerdienst auf Linux? Melde dich auf diesem Rechner mit dem Linux-Konto an, unter dem T3 läuft. Aktiviere in T3 Code unter **Settings → Sharing & access** den eingebauten MCP-Zugang. **Wir empfehlen [Tailscale](https://tailscale.com/download) auf Handy und Rechner.** Verbinde beide mit demselben Tailnet. T3 Talk kann dann eine private HTTPS-Adresse über [Tailscale Serve](https://tailscale.com/kb/1312/serve) einrichten. Der T3-MCP-Port bleibt lokal.
+Du hast T3 Code, mindestens ein Projekt, Codex CLI und einen systemd-Benutzerdienst auf Linux? Melde dich auf diesem Rechner mit dem Linux-Konto an, unter dem T3 läuft. Aktiviere in T3 Code unter **Settings → Sharing & access** den eingebauten MCP-Zugang. **Wir empfehlen [Tailscale](https://tailscale.com/download) auf Handy und Rechner.** Verbinde beide mit demselben Tailnet. Purple Prompt kann dann eine private HTTPS-Adresse über [Tailscale Serve](https://tailscale.com/kb/1312/serve) einrichten. Der T3-MCP-Port bleibt lokal.
 
 ```sh
-curl -fL https://github.com/ssalentin/t3talk/releases/latest/download/T3-Talk-linux.tar.gz -o T3-Talk-linux.tar.gz &&
-tar -xzf T3-Talk-linux.tar.gz &&
-cd T3-Talk &&
+curl -fL https://github.com/ssalentin/purpleprompt/releases/latest/download/Purple-Prompt-linux.tar.gz -o Purple-Prompt-linux.tar.gz &&
+tar -xzf Purple-Prompt-linux.tar.gz &&
+cd Purple-Prompt &&
 ./install.sh
 ```
 
 1. Der Installer prüft das Paket, T3 und die Codex-Anmeldung. Falls erforderlich bietet er die Geräteanmeldung für ChatGPT an. Bestätige die vorgeschlagene private Adresse und die T3-Rechte. Die Vorgabe ist `full-access` für jedes gekoppelte Gerät.
 2. Nach dem Start prüft der Installer die T3-Projekte, den lokalen Dienst, die HTTPS-Weiterleitung und den APK-Download. Bei einem Fehler erklärt er den nächsten Schritt. Ein fehlgeschlagenes Update stellt die vorherige Dienstversion wieder her.
-3. Scanne den QR-Code mit der Handykamera. Lade die APK, installiere sie und kehre zu dieser Seite zurück. Wähle **T3 Talk öffnen**, prüfe die Adresse und bestätige. Alternativ kopiere den Link und wähle in der App **T3 Talk einrichten → Kopplungslink einfügen**.
+3. Scanne den QR-Code mit der Handykamera. Lade die APK, installiere sie und kehre zu dieser Seite zurück. Wähle **Purple Prompt öffnen**, prüfe die Adresse und bestätige. Alternativ kopiere den Link und wähle in der App **Purple Prompt einrichten → Kopplungslink einfügen**.
 4. Wähle dein Projekt aus und tippe auf das Mikrofon. Erlaube den Zugriff und frage „Welche Projekte habe ich in T3?“. Die Android-Assistenzrolle ist optional.
 
 | Im entpackten Ordner | Zweck |
@@ -29,9 +29,9 @@ Damit ist die Einrichtung abgeschlossen. Die folgenden Abschnitte erklären die 
 
 ## Android-Stimme als Alternative
 
-**Mit bestehender Kopplung** wählst du zwischen Gesprächen **Einstellungen → Sprachmodus → Android-Stimme**. Damit übernimmt Android das Hören und Sprechen, während der erreichbare Talk-Dienst weiterhin die Aufträge an T3 übergibt. Die Kopplung und die gespeicherten Hauptthreads bleiben erhalten. Im selben Menü wechselst du zu **GPT-Live** zurück.
+**Mit bestehender Kopplung** wählst du zwischen Gesprächen **Einstellungen → Sprachmodus → Android-Stimme**. Damit übernimmt Android das Hören und Sprechen, während der erreichbare Sprachdienst weiterhin die Aufträge an T3 übergibt. Die Kopplung und die gespeicherten Hauptthreads bleiben erhalten. Im selben Menü wechselst du zu **GPT-Live** zurück.
 
-**Ohne Talk-Dienst** installierst du die [signierte APK](https://github.com/ssalentin/t3talk/releases/latest/download/T3-Talk.apk). Kopiere in T3 Code unter **Settings → Sharing & access** die vom Handy erreichbare **MCP URL** mit HTTPS und `/mcp` am Ende. Ein HTTPS-Endpunkt im Tailnet oder eine T3-Connect-Adresse ist geeignet. Wähle in der App **T3 Talk einrichten → MCP-Adresse einfügen → Im Browser anmelden**. Prüfe Adresse und Rechte und bestätige sie im Browser. Der Direktzugang ersetzt eine bisherige Kopplung auf diesem Gerät und verwaltet eigene Hauptthread-Zuordnungen. Er braucht keinen GPT-Live-Zugang.
+**Ohne Sprachdienst** installierst du die [signierte APK](https://github.com/ssalentin/purpleprompt/releases/latest/download/Purple-Prompt.apk). Kopiere in T3 Code unter **Settings → Sharing & access** die vom Handy erreichbare **MCP URL** mit HTTPS und `/mcp` am Ende. Ein HTTPS-Endpunkt im Tailnet oder eine T3-Connect-Adresse ist geeignet. Wähle in der App **Purple Prompt einrichten → MCP-Adresse einfügen → Im Browser anmelden**. Prüfe Adresse und Rechte und bestätige sie im Browser. Der Direktzugang ersetzt eine bisherige Kopplung auf diesem Gerät und verwaltet eigene Hauptthread-Zuordnungen. Er braucht keinen GPT-Live-Zugang.
 
 Android hört nach jeder Antwort erneut zu. Jeder gesprochene Auftrag geht an T3, auch im Modus „No Project“. Der installierte Android-Sprachdienst kann Anfragen online verarbeiten. Bei Problemen mit der Live-Verbindung wechselt die App nicht selbstständig den Sprachanbieter.
 
@@ -40,11 +40,11 @@ Android hört nach jeder Antwort erneut zu. Jeder gesprochene Auftrag geht an T3
 | Komponente | Aufgabe | Verbindung |
 | --- | --- | --- |
 | Android ab 8.0 | Mikrofon, Wiedergabe, Assistenzrolle, Bedienung und Darstellung | HTTPS zum eigenen Dienst, WebRTC zu GPT-Live |
-| T3 Talk auf Linux | Geräte koppeln, den Sprachanruf vermitteln, Aufträge zuordnen und Status lesen | Lauscht auf `127.0.0.1:9130` |
+| Purple Prompt auf Linux | Geräte koppeln, den Sprachanruf vermitteln, Aufträge zuordnen und Status lesen | Lauscht auf `127.0.0.1:9130` |
 | T3 Code | Projekte, Agenten, Modelle und laufende Threads | Standard-MCP auf `http://127.0.0.1:3773/mcp` |
 | Codex oder OpenAI API | GPT-Live-Sitzung für das Handy einrichten | Auf dem Server angemeldeter Codex oder API-Schlüssel |
 
-Die beiden Loopback-Adressen beziehen sich auf den Server. Das Handy braucht nur den privaten HTTPS-Namen des Talk-Dienstes und Internet für GPT-Live. Der offizielle [MCP-Zugang von T3 Code](https://t3.codes/docs/outside-agents) liefert Projekte und Thread-Operationen. Ein eigener T3-Connect-Client ist dafür nicht nötig.
+Die beiden Loopback-Adressen beziehen sich auf den Server. Das Handy braucht nur den privaten HTTPS-Namen des Sprachdienstes und Internet für GPT-Live. Der offizielle [MCP-Zugang von T3 Code](https://t3.codes/docs/outside-agents) liefert Projekte und Thread-Operationen. Ein eigener T3-Connect-Client ist dafür nicht nötig.
 
 ## Manuelle Installation aus dem Quellcode
 
@@ -147,17 +147,19 @@ if [ ! -e "$TALK_KEYSTORE" ] && [ ! -e "$TALK_STORE_PASS_FILE" ]; then
     openssl rand -hex 32 > "$TALK_STORE_PASS_FILE"
     keytool -genkeypair -keystore "$TALK_KEYSTORE" -storetype PKCS12 \
         -alias t3talk -keyalg RSA -keysize 3072 -validity 10000 \
-        -dname "CN=T3 Talk Android" -storepass:file "$TALK_STORE_PASS_FILE"
+        -dname "CN=Purple Prompt Android" -storepass:file "$TALK_STORE_PASS_FILE"
 fi
 (cd android && ./gradlew :app:assembleRelease)
 scripts/sign-apk.sh
 ```
 
-Das Skript prüft Signatur, Manifest, WebRTC-Bibliotheken und Alignment. Die Dateien stehen anschließend unter `dist/T3-Talk.apk` und `dist/T3-Talk.apk.sha256`. Bei einem vorhandenen Schlüssel mit anderem Alias setze `TALK_KEY_ALIAS`, bei separatem Schlüsselpasswort zusätzlich `TALK_KEY_PASS_FILE`.
+Das Skript prüft Signatur, Manifest, WebRTC-Bibliotheken und Alignment. Die Dateien stehen anschließend unter `dist/Purple-Prompt.apk` und `dist/Purple-Prompt.apk.sha256`. Bei einem vorhandenen Schlüssel mit anderem Alias setze `TALK_KEY_ALIAS`, bei separatem Schlüsselpasswort zusätzlich `TALK_KEY_PASS_FILE`.
 
 Für eine bereits bekannte Serveradresse kannst du beim Build `-PtalkServer=https://talk.example.net` übergeben. Die Adresse ist dann in der APK sichtbar. Für eine allgemein verteilbare APK lässt du die Option weg.
 
 ## Koppeln und aktualisieren
+
+Beim Wechsel von T3 Talk zu Purple Prompt installierst du einmalig die [neue APK](https://github.com/ssalentin/purpleprompt/releases/latest/download/Purple-Prompt.apk) von Hand über die alte App. Version 0.8.0 folgt der GitHub-Weiterleitung bei der Updateprüfung nicht. Die Android-Paketkennung, der Systemdienst und die bisherigen Verzeichnisse bleiben erhalten.
 
 Unter **Einstellungen → Updates → Nach Updates suchen** vergleicht die App ihre Version und die des gekoppelten Dienstes mit der aktuellen stabilen GitHub-Veröffentlichung. Beim Direktzugang genügt die APK. Dienste bis einschließlich 0.7.0 melden keine Versionsnummer. Bei unbekannter Version kannst du den Dienst mit dem aktuellen Linux-Kit aktualisieren. Die App öffnet die Release-Seite auf Wunsch und installiert nichts automatisch.
 
@@ -167,7 +169,7 @@ Mit dem Linux-Paket genügt `./install.sh --pair`. Für die manuelle Installatio
 node --env-file="$HOME/.config/t3talk/env" server/dist/src/admin.js pair
 ```
 
-Der Link ist zehn Minuten gültig und kann einmal verwendet werden. Öffne ihn auf dem Handy oder kopiere die Variante mit `#pair=` und tippe in der App auf „Kopplungslink einfügen“. Prüfe die angezeigte Adresse und bestätige. T3 Talk liest die Zwischenablage nur, wenn du eine Einfügen-Schaltfläche betätigst.
+Der Link ist zehn Minuten gültig und kann einmal verwendet werden. Öffne ihn auf dem Handy oder kopiere die Variante mit `#pair=` und tippe in der App auf „Kopplungslink einfügen“. Prüfe die angezeigte Adresse und bestätige. Purple Prompt liest die Zwischenablage nur, wenn du eine Einfügen-Schaltfläche betätigst.
 
 Starte ein Gespräch und frage „Welche Projekte gibt es in T3?“. Wähle anschließend unter **Einstellungen → Digitaler Assistent** die Android-Assistenzrolle. Einige Hersteller haben eine zusätzliche Einstellung für den langen Druck auf die Einschalttaste. Die App bietet eine kompakte Ansicht über dem aktuellen Bildschirm. Für die schwebende Karte beim Wechsel zwischen Apps braucht Android die gesonderte Erlaubnis „Über anderen Apps einblenden“.
 
@@ -185,7 +187,7 @@ Bei einer manuellen Installation baust du für ein Update den Dienst erneut, fü
 
 ### Aufträge auf dem Sperrbildschirm
 
-Erlaube Benachrichtigungen für T3 Talk und den Kanal **Sprachgespräche** auf dem Sperrbildschirm. Ziehe die laufende Meldung auf, um Arbeitsschritt, Modell, Auftrag und Anzahl der laufenden oder abgeschlossenen Aufgaben zu sehen. Bei verborgenen privaten Inhalten zeigt Android je nach Einstellung nur den Gesprächsstatus und die Anzahl oder blendet die Meldung ganz aus.
+Erlaube Benachrichtigungen für Purple Prompt und den Kanal **Sprachgespräche** auf dem Sperrbildschirm. Ziehe die laufende Meldung auf, um Arbeitsschritt, Modell, Auftrag und Anzahl der laufenden oder abgeschlossenen Aufgaben zu sehen. Bei verborgenen privaten Inhalten zeigt Android je nach Einstellung nur den Gesprächsstatus und die Anzahl oder blendet die Meldung ganz aus.
 
 ### Standardprojekt festlegen
 
@@ -201,9 +203,9 @@ Die Auswahl oben im Gespräch gilt nur bis zum Auflegen. Änderst du im laufende
 
 ### Im Projekt weiterarbeiten
 
-Für jedes gekoppelte Gerät und jedes reguläre Projekt gibt es höchstens einen zugeordneten Hauptthread. Wenn du das erste Mal eine inhaltliche Frage stellst, startet Talk über `t3_thread_launch` einen Thread im Stammverzeichnis des T3-Projekts. Dein T3-Agent bekommt den erkannten Wortlaut. Er kann die Projektdateien lesen und folgt seinen üblichen Regeln für Repo-Anweisungen, etwa [AGENTS.md bei Codex](https://developers.openai.com/codex/guides/agents-md/). Welche Dateien und Anweisungen ein Agent lädt, hängt vom jeweiligen Anbieter, dem Arbeitsverzeichnis und dessen Kontextgrenzen ab.
+Für jedes gekoppelte Gerät und jedes reguläre Projekt gibt es höchstens einen zugeordneten Hauptthread. Wenn du das erste Mal eine inhaltliche Frage stellst, startet Purple Prompt über `t3_thread_launch` einen Thread im Stammverzeichnis des T3-Projekts. Dein T3-Agent bekommt den erkannten Wortlaut. Er kann die Projektdateien lesen und folgt seinen üblichen Regeln für Repo-Anweisungen, etwa [AGENTS.md bei Codex](https://developers.openai.com/codex/guides/agents-md/). Welche Dateien und Anweisungen ein Agent lädt, hängt vom jeweiligen Anbieter, dem Arbeitsverzeichnis und dessen Kontextgrenzen ab.
 
-Beim nächsten Anruf im gleichen Projekt sendet Talk neue Beiträge mit `t3_thread_send` in denselben Thread. Android und der Talk-Dienst können dazwischen neu starten. GPT-Live bekommt die Ergebnisse und Rückfragen des Agenten. Die App lädt kein ganzes Repository in die Sprachsitzung. Im ChatGPT-Modus übergibt die App auch einen abgeschlossenen Redebeitrag, für den GPT-Live keinen eigenen Delegationsauftrag gesendet hat. Beim API-Zugang erfolgt die Übergabe über die Delegationsereignisse von GPT-Live.
+Beim nächsten Anruf im gleichen Projekt sendet Purple Prompt neue Beiträge mit `t3_thread_send` in denselben Thread. Android und der Sprachdienst können dazwischen neu starten. GPT-Live bekommt die Ergebnisse und Rückfragen des Agenten. Die App lädt kein ganzes Repository in die Sprachsitzung. Im ChatGPT-Modus übergibt die App auch einen abgeschlossenen Redebeitrag, für den GPT-Live keinen eigenen Delegationsauftrag gesendet hat. Beim API-Zugang erfolgt die Übergabe über die Delegationsereignisse von GPT-Live.
 
 | Ziel | Bedienung |
 | --- | --- |
@@ -228,7 +230,7 @@ Der Sprachdienst merkt sich die Kennungen offener Prüfungen bis zu 24 Stunden, 
 
 Die große Überschrift unten im Gespräch greift deine aktuelle Frage oder Anweisung auf, etwa „Wie lange dauert die Fahrt von Landau nach Berlin?“. Der Dienst oder beim Direktzugang die App lässt übliche Einleitungen weg und kürzt lange Sätze an einer Wortgrenze. Das braucht keinen weiteren Modellaufruf. Jeder Auftrag behält seine Überschrift in der Liste und in den Details, auch wenn mehrere Aufträge zum selben Thread gehören.
 
-Unter **Offene Threads** siehst du die Threadnamen aus T3. Für neue Threads übergibt T3 Talk einen vorläufigen Titel und fordert die automatische Titelvergabe über `t3_thread_launch` mit `generateTitle: true` an. Weitere Aufträge ändern den Threadnamen nicht. Für eine bestimmte Sprache kannst du in T3 Code 0.1.15 unter **Settings → Threads → Thread title instructions** optional „Schreibe den Titel in der Sprache der Anfrage. Verwende drei bis acht Wörter. Nenne Thema und Aufgabe ohne Anrede und Füllwörter.“ eintragen. Das kann auch andere Threads betreffen. T3 Talk ändert diese Einstellung nicht.
+Unter **Offene Threads** siehst du die Threadnamen aus T3. Für neue Threads übergibt Purple Prompt einen vorläufigen Titel und fordert die automatische Titelvergabe über `t3_thread_launch` mit `generateTitle: true` an. Weitere Aufträge ändern den Threadnamen nicht. Für eine bestimmte Sprache kannst du in T3 Code 0.1.15 unter **Settings → Threads → Thread title instructions** optional „Schreibe den Titel in der Sprache der Anfrage. Verwende drei bis acht Wörter. Nenne Thema und Aufgabe ohne Anrede und Füllwörter.“ eintragen. Das kann auch andere Threads betreffen. Purple Prompt ändert diese Einstellung nicht.
 
 ### Stimme und Audio
 
@@ -253,5 +255,5 @@ Starte mit `./install.sh --check`. Bei „T3 sign-in available“ mit einem Fehl
 | Sprache startet nicht | Als Dienstbenutzer `codex login status` prüfen oder bei API-Betrieb den Schlüssel und Zugang zu GPT-Live kontrollieren. |
 | App ist im Gespräch zu leise | Während der Wiedergabe die Anruflautstärke regeln, den Ausgang prüfen, dann „Audio-Boost“ zunächst auf +3 dB stellen. Bei Verzerrung die Stufe reduzieren. |
 | Keine Karte nach dem Appwechsel | „Beim Appwechsel anzeigen“ aktivieren, die Systemeinstellung für die Einblendung prüfen und auf einem entsperrten Bildschirm testen. |
-| Bedienung per Taste unzuverlässig | Die Rolle und die Gesteneinstellung prüfen. Nur die gewünschte Variante von T3 Talk als Standard wählen. Manche Hersteller beschränken Hintergrundstarts. |
+| Bedienung per Taste unzuverlässig | Die Rolle und die Gesteneinstellung prüfen. Nur die gewünschte Variante von Purple Prompt als Standard wählen. Manche Hersteller beschränken Hintergrundstarts. |
 | Auftrag wartet | Im Verlauf die Rückfrage ansehen. In T3 vorgeschriebene Freigaben und geschützte Eingaben in T3 Code erledigen. |

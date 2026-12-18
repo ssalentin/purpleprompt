@@ -17,8 +17,8 @@ import tempfile
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
-APK = "T3-Talk.apk"
-KIT = "T3-Talk-linux.tar.gz"
+APK = "Purple-Prompt.apk"
+KIT = "Purple-Prompt-linux.tar.gz"
 SERVER = ROOT / "server"
 QR = Path("node_modules/qrcode-terminal")
 
@@ -59,7 +59,7 @@ def verify_android(android, signed, version):
     require(apk_entries(unsigned) == apk_entries(signed), "Signed APK differs from the verified portable build.")
     subprocess.run([sys.executable, str(ROOT / "scripts/verify-apk.py"), "--release", str(signed)], check=True)
     with zipfile.ZipFile(signed) as archive:
-        require(archive.read("assets/notices/T3-Talk-MIT.txt") == read(ROOT / "LICENSE"), "APK license mismatch")
+        require(archive.read("assets/notices/Purple-Prompt-MIT.txt") == read(ROOT / "LICENSE"), "APK license mismatch")
         for notice in (ROOT / "android/app/src/main/assets/notices").iterdir():
             require(archive.read("assets/notices/" + notice.name) == read(notice), "Missing attribution in APK")
 
@@ -92,7 +92,7 @@ def make_tar(files):
     with gzip.GzipFile(fileobj=buffer, mode="wb", mtime=0, compresslevel=6) as gz:
         with tarfile.open(fileobj=gz, mode="w|", format=tarfile.USTAR_FORMAT) as tar:
             for name, data in sorted(files.items()):
-                entry = tarfile.TarInfo("T3-Talk/" + name)
+                entry = tarfile.TarInfo("Purple-Prompt/" + name)
                 entry.mode = 0o755 if name == "install.sh" else 0o644
                 entry.size = len(data)
                 tar.addfile(entry, io.BytesIO(data))
@@ -126,7 +126,7 @@ def main():
         subprocess.run(["sha256sum", "--check", "SHA256SUMS"], cwd=staging, check=True)
         for name in output:
             (staging / name).replace(args.out / name)
-    print(f"T3 Talk {version} · portable Linux kit and Android APK in {args.out}")
+    print(f"Purple Prompt {version} · portable Linux kit and Android APK in {args.out}")
 
 
 if __name__ == "__main__":

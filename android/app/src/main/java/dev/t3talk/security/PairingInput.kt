@@ -6,7 +6,7 @@ import java.nio.charset.StandardCharsets
 import java.util.Locale
 
 /**
- * Strict parser for T3 Talk pairing deep links and web pairing URLs, hardened against hostile
+ * Strict parser for Purple Prompt pairing deep links and web pairing URLs, hardened against hostile
  * Android `Intent` payloads, parameter pollution, parser differentials, and secret leakage.
  *
  * Accepted formats:

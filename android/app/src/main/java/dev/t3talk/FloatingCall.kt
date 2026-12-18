@@ -74,7 +74,7 @@ internal class FloatingCall(private val app: CallService) {
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
                 WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED, PixelFormat.TRANSLUCENT)
         layout.gravity = Gravity.TOP or Gravity.START
-        layout.setTitle("T3 Talk")
+        layout.setTitle("Purple Prompt")
         val metrics = context.resources.displayMetrics
         val maxX = (metrics.widthPixels - layout.width).coerceAtLeast(0)
         val maxY = (metrics.heightPixels - context.dp(119)).coerceAtLeast(0)

@@ -32,10 +32,13 @@ internal class Orbit(context: Context) : View(context) {
     private val lines = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
         strokeWidth = .86f
-        shader = LinearGradient(-76f, 85f, 84f, -70f, intArrayOf(
-            0xff9d87ff.toInt(), 0xffdec3ff.toInt(), 0xffff89bc.toInt(),
-        ), floatArrayOf(0f, .45f, 1f), Shader.TileMode.CLAMP)
     }
+    private fun palette(left: Long, center: Long, right: Long) =
+        LinearGradient(-76f, 65f, 84f, -50f, intArrayOf(left.toInt(), center.toInt(), right.toInt()),
+            floatArrayOf(0f, .48f, 1f), Shader.TileMode.CLAMP)
+    private val ready = palette(0xff9570ed, 0xffe1d5ff, 0xffb590ff)
+    private val listening = palette(0xff6543ff, 0xffe9d8ff, 0xffff98c6)
+    private val speaking = palette(0xff994bfc, 0xffffe2fc, 0xffff7fb5)
     private val glow = Paint().apply {
         shader = RadialGradient(0f, 0f, 127f, 0x4ca349c4, Color.TRANSPARENT, Shader.TileMode.CLAMP)
     }
@@ -48,15 +51,23 @@ internal class Orbit(context: Context) : View(context) {
     override fun onDraw(canvas: Canvas) {
         if (width <= 0 || height <= 0) return
         val now = SystemClock.uptimeMillis()
-        val dt = if (last == 0L) 0f else min(now - last, 65L) * .001f
+        // A newly attached view may already be in an active call (e.g. the compact overlay).
+        val firstFrame = last == 0L
+        val dt = if (firstFrame) 0f else min(now - last, 65L) * .001f
         last = now
         val animate = ValueAnimator.areAnimatorsEnabled() && isShown && windowVisibility == VISIBLE
-        motion.step(mode, dt, animate)
+        motion.step(mode, dt, animate && !firstFrame)
         val time = motion.phase
         val energy = motion.energy
         val attack = motion.accent
         val intensity = motion.brightness
         val voice = motion.colorMix
+        val shape = .18f + .82f * motion.activity + .16f * voice
+        lines.shader = when (mode) {
+            Mode.SPEAKING -> speaking
+            Mode.LISTENING -> listening
+            else -> ready
+        }
         val tiny = width < context.dp(100)
         val scale = min(width / 252f, height / 244f) *
             (1f + .022f * sin(time * 2f) + energy * .124f + .075f * attack)
@@ -87,10 +98,10 @@ internal class Orbit(context: Context) : View(context) {
             val sway = 8f + 2.4f * voice - 2f * motion.mic
             path.rewind()
             for (j in 0 until 144 step stride) {
-                val r = 77f + lift * (s[3][j] * ca + c[3][j] * sa) +
-                    sway * (c[2][j] * cb + s[2][j] * sb) + ripple * (c[5][j] * cd - s[5][j] * sd)
-                val px = c[1][j] * r * stretchX + 10 * (sx * c[2][j] + cx * s[2][j])
-                val py = s[1][j] * r * stretchY + 10 * (sy * c[3][j] + cy * s[3][j])
+                val r = 77f + 12f * (f - .5f) + shape * (lift * (s[3][j] * ca + c[3][j] * sa) +
+                    sway * (c[2][j] * cb + s[2][j] * sb) + ripple * (c[5][j] * cd - s[5][j] * sd))
+                val px = c[1][j] * r * (1f + shape * (stretchX - 1f)) + 10 * shape * (sx * c[2][j] + cx * s[2][j])
+                val py = s[1][j] * r * (1f + shape * (stretchY - 1f)) + 10 * shape * (sy * c[3][j] + cy * s[3][j])
                 if (j == 0) path.moveTo(px, py) else path.lineTo(px, py)
             }
             path.close()

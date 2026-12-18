@@ -16,7 +16,7 @@ import android.util.Log
 import java.util.concurrent.Executor
 
 /**
- * Hands-free Android audio routing and audio-focus controller for T3 Talk voice calls.
+ * Hands-free Android audio routing and audio-focus controller for Purple Prompt voice calls.
  *
  * Designed to pair with WebRTC's `JavaAudioDeviceModule` (which owns `AudioRecord`,
  * `AudioTrack`, mute state, and hardware/software AEC/NS/AGC) inside the app's call
@@ -449,7 +449,7 @@ private class AndroidCallAudioPlatform(
     }
 
     private companion object {
-        const val TAG = "T3TalkCallAudio"
+        const val TAG = "PurplePromptCallAudio"
     }
 }
 

@@ -129,7 +129,7 @@ internal class AssistantWindow(context: Context) : VoiceInteractionSession(conte
         // Reuse the launcher task, even when the assistant arrived over another application.
         if (!bringTalkToFront(context, intent)) {
             opening = false
-            Talk.error = "Bitte öffne T3 Talk über das App-Symbol."
+            Talk.error = "Bitte öffne Purple Prompt über das App-Symbol."
             Talk.notifyUi()
         }
         hide()

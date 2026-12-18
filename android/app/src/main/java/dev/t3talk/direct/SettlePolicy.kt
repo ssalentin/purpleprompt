@@ -38,8 +38,8 @@ internal object SettlePolicy {
             "und|dann|hey|hi|hallo|hello|guten (?:morgen|tag|abend)|servus|moin|grüß dich|gruess dich|" +
             "okay|ok|du|hör mal|hoer mal|sag mal|kurze frage|eine kurze frage|mal eine frage|noch eine (?:kurze )?frage|" +
             "quick question|one quick question|excuse me|entschuldigung|verzeihung)" +
-            "(?: (?:liebes? )?t3(?: talk| code)?)?[\\s\\u00A0,.:!]+" +
-            "|t3(?: talk| code)?[\\s\\u00A0]*[,.:!][\\s\\u00A0,.:!]*" +
+            "(?: (?:liebes? )?(?:t3(?: talk| code)?|purple prompt))?[\\s\\u00A0,.:!]+" +
+            "|(?:t3(?: talk| code)?|purple prompt)[\\s\\u00A0]*[,.:!][\\s\\u00A0,.:!]*" +
             ")+",
     )
 
@@ -670,7 +670,8 @@ internal object SettlePolicy {
     private fun JSONObject.isMainThread(): Boolean {
         if (flag("main") || flag("isMain")) return true
         val title = optStringOrNull("title")?.trimUnicode() ?: return false
-        return title.equals("T3 Talk", ignoreCase = true) ||
-            title.startsWith("T3 Talk · ", ignoreCase = true)
+        return listOf("Purple Prompt", "T3 Talk").any { name ->
+            title.equals(name, ignoreCase = true) || title.startsWith("$name · ", ignoreCase = true)
+        }
     }
 }

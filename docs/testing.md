@@ -1,8 +1,8 @@
-# T3 Talk testen
+# Purple Prompt testen
 
 [Einrichtung](setup.md) · [Datenschutz](../SECURITY.md) · [Zurück zur App](../README.md)
 
-Die normalen Tests brauchen weder ein ChatGPT-Konto noch einen API-Schlüssel oder ein T3-Projekt. Der Build lädt die Abhängigkeiten über npm, Gradle und Maven. Für die optionalen Sprachtests weiter unten brauchst du einen eingerichteten Talk-Dienst.
+Die normalen Tests brauchen weder ein ChatGPT-Konto noch einen API-Schlüssel oder ein T3-Projekt. Der Build lädt die Abhängigkeiten über npm, Gradle und Maven. Für die optionalen Sprachtests weiter unten brauchst du einen eingerichteten Sprachdienst.
 
 ## Lokal prüfen
 
@@ -25,13 +25,13 @@ Die Android-Testberichte stehen unter `android/app/build/reports/tests/testDebug
 
 ## Installer und fertiges Paket
 
-`node --test deploy/setup.test.mjs` testet Erstinstallation, Update, Konflikte, Prüfmodus und Rückkehr zur vorherigen Version mit simulierten Systemdiensten. Mit `node scripts/verify-kit.mjs /pfad/zum/entpackten/T3-Talk` prüfst du ein erstelltes Linux-Paket. Dieser Test verwendet einen eigenen temporären Benutzerordner, einen lokalen HTTP-Dienst und simulierte Systembefehle. Er prüft die APK, den QR-Code, die Einmalkopplung, die Aktualisierung und den Widerruf eines Testzugangs. Die [Paketbauanleitung](voice-service.md#package-a-portable-release) beschreibt die Voraussetzungen.
+`node --test deploy/setup.test.mjs` testet Erstinstallation, Update, Konflikte, Prüfmodus und Rückkehr zur vorherigen Version mit simulierten Systemdiensten. Mit `node scripts/verify-kit.mjs /pfad/zum/entpackten/Purple-Prompt` prüfst du ein erstelltes Linux-Paket. Dieser Test verwendet einen eigenen temporären Benutzerordner, einen lokalen HTTP-Dienst und simulierte Systembefehle. Er prüft die APK, den QR-Code, die Einmalkopplung, die Aktualisierung und den Widerruf eines Testzugangs. Die [Paketbauanleitung](voice-service.md#package-a-portable-release) beschreibt die Voraussetzungen.
 
 ## Android 15 mit nativem WebRTC
 
 Der manuell gestartete [CI-Lauf](../.github/workflows/verify.yml) verwendet eine frische Linux-VM mit KVM. Er installiert eine Debug-APK und eine getrennte Test-App für die Beobachtung der Android-Fenster. Das Testgerät hat eine echte Android-Assistenzrolle. Eine [lokale WebRTC-Gegenstelle](../scripts/emulator-peer.py) liefert simulierte Sprachereignisse, Aufträge und einen konstanten 440-Hz-Ton. Mikrofon-Frames, WebRTC, Opus und der Datenkanal laufen über die native Bibliothek der App. Es gibt keine Verbindung zu einem produktiven T3 oder GPT-Live.
 
-Zum Nachstellen eine **frische, entbehrliche x86-64-Linux-VM** mit Android-SDK, Kommandozeilenwerkzeugen, SDK-Lizenzen, KVM-Zugriff und freiem Emulator-Port 5554 verwenden. Das Skript erstellt `T3Talk_CI`, ändert Einstellungen im Emulator und leert dort die Daten der Debug-App.
+Zum Nachstellen eine **frische, entbehrliche x86-64-Linux-VM** mit Android-SDK, Kommandozeilenwerkzeugen, SDK-Lizenzen, KVM-Zugriff und freiem Emulator-Port 5554 verwenden. Das Skript erstellt `PurplePrompt_CI`, ändert Einstellungen im Emulator und leert dort die Daten der Debug-App.
 
 ```sh
 python3.13 -m venv .venv
@@ -55,7 +55,7 @@ Der [Android-Integrationstest](../android/app/src/test/java/dev/t3talk/LiveInteg
 
 **Die folgenden Befehle verwenden echtes Sprachkontingent.** Mit `TALK_VOICE=api` fallen API-Kosten an. `main` und `lookup` verschicken das erkannte Diktat als echten Auftrag mit den konfigurierten Rechten. Verwende dafür ein Testprojekt ohne private Daten.
 
-Führe die Tests als Benutzer des Talk-Dienstes im gebauten Repository aus. Der [Teststarter](../scripts/test-live.mjs) erzeugt für jeden Aufruf ein eigenes Testgerät im lokalen `TALK_STATE`. Er übergibt den Zugang in einer temporären Datei mit Modus 0600 und widerruft ihn am Ende auch bei einem Testfehler. Falls die Maschine während des Tests ausfällt, kannst du verwaiste Einträge mit dem Namen `T3 Talk · LiveIntegrationTest` in der [Geräteliste](../SECURITY.md#ein-gerät-entfernen) identifizieren und einzeln widerrufen.
+Führe die Tests als Benutzer des Sprachdienstes im gebauten Repository aus. Der [Teststarter](../scripts/test-live.mjs) erzeugt für jeden Aufruf ein eigenes Testgerät im lokalen `TALK_STATE`. Er übergibt den Zugang in einer temporären Datei mit Modus 0600 und widerruft ihn am Ende auch bei einem Testfehler. Falls die Maschine während des Tests ausfällt, kannst du verwaiste Einträge mit dem Namen `Purple Prompt · LiveIntegrationTest` in der [Geräteliste](../SECURITY.md#ein-gerät-entfernen) identifizieren und einzeln widerrufen.
 
 ```sh
 . .venv/bin/activate
@@ -84,7 +84,7 @@ Für zwei Anrufe mit identischer Geräte-ID kannst du stattdessen auf einem eige
 
 ## Demobilder erzeugen
 
-Die [deutsche Demo](../assets/t3talk-demo.mp4) und die [englische Demo](../assets/t3talk-demo-en.mp4) zeigen einen gespielten Ablauf mit der App-Oberfläche. Die Karte ist gezeichnet. Test-Audio steuert die Animation und ist im veröffentlichten Clip stumm.
+Die [deutsche Demo](../assets/purpleprompt-demo.mp4) und die [englische Demo](../assets/purpleprompt-demo-en.mp4) zeigen einen gespielten Ablauf mit der App-Oberfläche. Die Karte ist gezeichnet. Test-Audio steuert die Animation und ist im veröffentlichten Clip stumm.
 
 [DemoRecording](../android/app/src/test/java/dev/t3talk/DemoRecording.kt) erwartet vier kurze Audiosignale unter `android/app/build/demo-input/`. Erzeuge sie aus eigenen oder synthetischen Beispielen. Das Format ist PCM, 24 kHz, ein Kanal, 16 Bit Little Endian ohne WAV-Kopf.
 
@@ -93,17 +93,17 @@ mkdir -p android/app/build/demo-input
 for name in start confirm status done; do
     ffmpeg -i "$name.wav" -ac 1 -ar 24000 -f s16le "android/app/build/demo-input/$name.pcm"
 done
-(cd android && TALK_DEMO=1 ./gradlew :app:testDebugUnitTest --tests dev.t3talk.HandsetTest.recordConversationDemo)
+(cd android && TALK_DEMO=1 ./gradlew :app:testDebugUnitTest --tests 'dev.t3talk.HandsetTest.record*Demo')
 ffmpeg -framerate 30 -i 'android/app/build/demo-frames/%03d.png' -c:v libx264 \
     -pix_fmt yuv420p -movflags +faststart android/app/build/handset.mp4
 ```
 
-Das ergibt die 14 Sekunden lange Hochkantansicht der App, ohne die seitlichen Titel der Social-Media-Videos. Der Renderer verwendet weder ein Nutzerkonto noch die Kamera oder ein Mikrofon.
+Für die englische Version ersetze `demo-frames` durch `demo-frames-en`. Das ergibt die 14 Sekunden lange Hochkantansicht der App, ohne die seitlichen Titel der Social-Media-Videos. Der Renderer verwendet weder ein Nutzerkonto noch die Kamera oder ein Mikrofon.
 
 ## Auf einem echten Gerät prüfen
 
 - Einen Anruf per App starten. Während der Wiedergabe dazwischenreden, die Lautstärke mit den Tasten ändern und die Sprachqualität bei normaler Lautstärke sowie mit Audio-Boost vergleichen.
-- Die Assistenzrolle einstellen. Aus einer anderen App, aus T3 Talk selbst und nach dem Auflegen erneut über die Hardwaretaste starten. Prüfen, ob die App nur einmal in der Übersicht steht.
+- Die Assistenzrolle einstellen. Aus einer anderen App, aus Purple Prompt selbst und nach dem Auflegen erneut über die Hardwaretaste starten. Prüfen, ob die App nur einmal in der Übersicht steht.
 - Zwischen Vollbild und Kompaktansicht wechseln. Prüfen, ob ein Appwechsel das Gespräch offen lässt und eine Navigationsansage die Stimme pausiert. Das Verhalten hängt davon ab, wie die andere App Audiofokus anfordert.
 - Bluetooth oder Kopfhörer verbinden und trennen. Während eines Gesprächs stummschalten, eine Navigationsansage abwarten und kontrollieren, dass das Mikrofon stumm bleibt.
 - Einen Auftrag starten, auflegen und erneut anrufen. Im selben Projekt auf die vorherige Antwort Bezug nehmen. In einem anderen Projekt muss ein eigener Verlauf erscheinen.

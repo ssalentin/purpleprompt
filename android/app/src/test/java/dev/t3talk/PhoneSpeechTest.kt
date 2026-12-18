@@ -475,7 +475,7 @@ class PhoneSpeechTest {
         u.callbacks.onStart(u.utteranceId)
         assertEquals(listOf(true), events.speakingStates)
 
-        // User mutes while T3 is speaking -> TTS must continue.
+        // User mutes while Speaking -> TTS must continue.
         engine.listen(false)
         assertEquals(0, tts.stopCount)
         assertEquals(listOf(true), events.speakingStates)

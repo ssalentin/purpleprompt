@@ -5,7 +5,7 @@ import java.net.URI
 import java.util.Locale
 
 /**
- * Strict validator and canonicalizer for T3 Talk server base URLs.
+ * Strict validator and canonicalizer for Purple Prompt server base URLs.
  *
  * Security invariants:
  * - Only `https://` is accepted for remote hosts; `http://` is restricted strictly to

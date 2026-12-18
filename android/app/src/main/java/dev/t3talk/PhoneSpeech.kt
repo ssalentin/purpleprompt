@@ -153,7 +153,7 @@ internal fun hasDefaultRecognitionProvider(context: Context): Boolean {
     val available = runCatching { SpeechRecognizer.isRecognitionAvailable(context) }.getOrDefault(false)
     if (!available) return false
 
-    // Ignore T3 Talk's own LegacyRecognition forwarding stub when no real provider is installed.
+    // Ignore Purple Prompt's own LegacyRecognition forwarding stub when no real provider is installed.
     val services = runCatching {
         context.packageManager.queryIntentServices(Intent(RecognitionService.SERVICE_INTERFACE), 0)
     }.getOrNull().orEmpty()

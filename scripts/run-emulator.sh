@@ -19,23 +19,23 @@ if [ -n "$comparison" ]; then
 fi
 test -w /dev/kvm
 sdkmanager --install 'emulator' "$image" >/dev/null
-echo no | avdmanager create avd --name T3Talk_CI --package "$image" --device pixel_6
-if ! test -s "$ANDROID_AVD_HOME/T3Talk_CI.ini"; then
-  created=$(find "$HOME" -type f -name T3Talk_CI.ini -print -quit)
+echo no | avdmanager create avd --name PurplePrompt_CI --package "$image" --device pixel_6
+if ! test -s "$ANDROID_AVD_HOME/PurplePrompt_CI.ini"; then
+  created=$(find "$HOME" -type f -name PurplePrompt_CI.ini -print -quit)
   test -n "$created" || { avdmanager list avd; exit 1; }
   export ANDROID_AVD_HOME
   ANDROID_AVD_HOME=$(dirname "$created")
 fi
 # The stock Pixel userdata request is larger than many hosted runners' free disk space.
-config="$ANDROID_AVD_HOME/T3Talk_CI.avd/config.ini"
+config="$ANDROID_AVD_HOME/PurplePrompt_CI.avd/config.ini"
 test -f "$config"
 sed -i '/^disk.dataPartition.size[[:space:]]*=/d' "$config"
 echo 'disk.dataPartition.size=2147483648' >>"$config"
-emulator -list-avds | grep -Fx T3Talk_CI
+emulator -list-avds | grep -Fx PurplePrompt_CI
 adb start-server
 python scripts/emulator-peer.py >android/app/build/emulator/peer.log 2>&1 &
 peer=$!
-emulator -avd T3Talk_CI -port 5554 -no-boot-anim -no-window -partition-size 2048 -no-snapshot -no-audio \
+emulator -avd PurplePrompt_CI -port 5554 -no-boot-anim -no-window -partition-size 2048 -no-snapshot -no-audio \
   -gpu swiftshader_indirect -camera-front none -camera-back none -cores 2 -memory 2048 \
   >android/app/build/emulator/avd.log 2>&1 &
 avd=$!

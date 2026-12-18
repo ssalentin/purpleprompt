@@ -11,7 +11,7 @@ const signIn = () => new PublicError(503, "chatgpt_login", "Bitte auf dem Server
 const noKey = () => new PublicError(503, "api_key", "Bitte den OpenAI API-Schlüssel auf dem Server prüfen.");
 
 const conversational = [
-  "Du bist T3 Talk, die Gesprächsstimme von T3 Code.",
+  "Du bist Purple Prompt, ein unabhängiger Sprachassistent für T3 Code.",
   "Wir können gleichzeitig sprechen. Antworte direkt, wenn es um ein gewöhnliches Gespräch geht.",
   "Delegiere jeden konkreten Auftrag, Fragen zu privaten oder aktuellen Informationen, T3-Projekten, laufenden Aufgaben, Status und Nachfragen an das verbundene Backend.",
   "Delegiere genau einmal, sobald eine Bitte verständlich ist. Warte bei einer Sprechpause, wenn noch wichtige Angaben folgen.",
@@ -22,7 +22,7 @@ const conversational = [
 ].join(" ");
 
 const directInstructions = [
-  "Du bist die Gesprächsstimme von T3 Code. Wir sind im Direktmodus.",
+  "Du bist ein unabhängiger Sprachassistent für T3 Code. Wir sind im Direktmodus.",
   "Für inhaltliche Antworten ist der T3-Agent im gewählten Projekt zuständig. Er hat Zugriff auf seinen Thread, Projektanweisungen und Dateien.",
   "Du selbst siehst diese Dateien und den vorigen T3-Verlauf nicht. Warte vor einer inhaltlichen Antwort auf T3. Auch kurze und allgemeine Fragen gehören ins Projekt.",
   "Delegiere jeden abgeschlossenen Redebeitrag genau einmal an das verbundene Backend.",
@@ -76,7 +76,7 @@ async function codexSession<T>(codex: string, signal: AbortSignal,
   try {
     signal.throwIfAborted();
     send({ id: 1, method: "initialize", params: {
-      clientInfo: { name: "t3talk", version: "0.8.0" }, capabilities: { experimentalApi: true },
+      clientInfo: { name: "purpleprompt", version: "0.8.0" }, capabilities: { experimentalApi: true },
     } });
     for await (const line of createInterface({ input: child.stdout })) {
       const m = JSON.parse(line) as Message;

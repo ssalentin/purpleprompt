@@ -18,7 +18,7 @@ class DirectMetadataTest {
             Project("no-proj", "No project"),
             Project("personal", "Personal Assistant"),
             Project("shop", "Webshop"),
-            Project("talk", "t3talk"),
+            Project("talk", "purpleprompt"),
         ),
         defaultProject = "personal",
         models = listOf(
@@ -317,8 +317,8 @@ class DirectMetadataTest {
         assertEquals("In Webshop läuft 1 Hauptthread.", splitShop)
         assertEquals("shop", calls.last().getString("projectId"))
 
-        val splitTalk = metadata.answer("s", "Wie viele Threads laufen in T3 Talk?", catalog, currentProject = "personal")
-        assertEquals("In t3talk läuft 1 Hauptthread.", splitTalk)
+        val splitTalk = metadata.answer("s", "Wie viele Threads laufen in Purple Prompt?", catalog, currentProject = "personal")
+        assertEquals("In purpleprompt läuft 1 Hauptthread.", splitTalk)
         assertEquals("talk", calls.last().getString("projectId"))
 
         // Explicit current-project reference uses currentProject when valid.
@@ -355,7 +355,7 @@ class DirectMetadataTest {
         }
 
         val projectsList = metadata.answer("s", "Welche Projekte gibt es in T3?", catalog, "personal")
-        assertEquals("In T3 sind 4 Projekte verfügbar. No project, Personal Assistant, Webshop, t3talk", projectsList)
+        assertEquals("In T3 sind 4 Projekte verfügbar. No project, Personal Assistant, Webshop, purpleprompt", projectsList)
 
         val projectsStandalone = metadata.answer("s", "Welche Projekte gibt es?", catalog, "personal")
         assertEquals(projectsList, projectsStandalone)

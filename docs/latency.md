@@ -1,6 +1,6 @@
 # Call latency
 
-[Back to T3 Talk](../README.md) · [Measured times in milliseconds](latency.csv)
+[Back to Purple Prompt](../README.md) · [Measured times in milliseconds](latency.csv)
 
 We measured the 0.3.0 call path against the 0.4 optimizations carried into 0.5.0. Each number below is a median of six trials per version. The two tests start their clocks at different points. Do not add them together.
 

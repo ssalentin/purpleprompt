@@ -91,7 +91,7 @@ ALTERNATES = {"Bereit": "Ready", "Hauptthread fortsetzen": "Continue main thread
               "Zurück zu " + PROJECT: "Return to " + PROJECT,
               "Kopplungslink einfügen": "Paste pairing link",
               "Mit diesem Server verbinden": "Pair with this server",
-              "T3 Talk einrichten": "Set up T3 Talk", "MCP-Adresse einfügen": "Paste MCP URL",
+              "Purple Prompt einrichten": "Set up Purple Prompt", "MCP-Adresse einfügen": "Paste MCP URL",
               "Im Browser anmelden": "Continue in browser"}
 
 
@@ -197,8 +197,8 @@ def test_gain():
 def exercise(apk):
     if not re.fullmatch(r"emulator-\d+", SERIAL) or shell("getprop", "ro.kernel.qemu") != "1":
         raise RuntimeError("Requires an emulator, never a physical or network device")
-    if not adb("emu", "avd", "name").startswith("T3Talk_CI"):
-        raise RuntimeError("Use a disposable emulator named T3Talk_CI")
+    if not adb("emu", "avd", "name").startswith("PurplePrompt_CI"):
+        raise RuntimeError("Use a disposable emulator named PurplePrompt_CI")
     OUT.mkdir(parents=True, exist_ok=True)
     adb("logcat", "-c")
     adb("reverse", "tcp:19131", "tcp:19131")
@@ -210,7 +210,7 @@ def exercise(apk):
     probe = "dev.t3talk.probe"
     shell("am", "start", "-W", "-n", probe + "/.Setup", "-a", probe + ".COPY_PAIR")
     start_launcher()
-    activate("T3 Talk einrichten")
+    activate("Purple Prompt einrichten")
     activate("Kopplungslink einfügen")
     assert counters()["paired"] == 0, "Opening a link must not silently pair a phone"
     activate("Mit diesem Server verbinden")
@@ -360,7 +360,7 @@ def exercise(apk):
 
 def direct_voice(apk):
     # The speech providers, fake browser, OAuth issuer and tool responses live outside
-    # T3 Talk. Exercise Android’s real recognition and synthesis IPC with two scripted turns.
+    # Purple Prompt. Exercise Android’s real recognition and synthesis IPC with two scripted turns.
     probe = "dev.t3talk.probe"
     assert "Success" in shell("pm", "clear", PACKAGE)
     grant_permissions()
@@ -372,7 +372,7 @@ def direct_voice(apk):
                           "-a", "android.intent.action.TTS_SERVICE"), "Missing selectable Android TTS provider"
     shell("am", "start", "-W", "-n", probe + "/.Setup", "-a", probe + ".COPY")
     start_launcher()
-    activate("T3 Talk einrichten")
+    activate("Purple Prompt einrichten")
     activate("MCP-Adresse einfügen")
     activate("Im Browser anmelden")
     wait_state("approved", timeout=50)
@@ -567,7 +567,7 @@ def compare_apks(before_apk, after_apk, blocks_per_apk=2, cycles_per_block=3):
 
 
 def parse_args(argv=None):
-    parser = argparse.ArgumentParser(description="Exercise T3 Talk on a disposable Android emulator.")
+    parser = argparse.ArgumentParser(description="Exercise Purple Prompt on a disposable Android emulator.")
     parser.add_argument("apk", type=Path, help="Primary debug APK built with -PtalkUiProbe")
     parser.add_argument("comparison", nargs="?", type=Path,
                         help="Optional baseline debug APK built with -PtalkUiProbe for A/B timing comparison")

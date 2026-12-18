@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">T3 Talk</string>
+    <string name="app_name">Purple Prompt</string>
     <string name="retry">Erneut versuchen</string>
     <string name="saving">Wird gespeichert …</string>
     <string name="loading_answer">%1$s · Lade Antwort …</string>
@@ -13,7 +13,7 @@
     <color name="ink">#100E18</color>
     <style name="Theme.Talk" parent="android:style/Theme.Material.NoActionBar">
         <item name="android:windowBackground">@color/ink</item>
-        <item name="android:colorAccent">#DFC2FF</item>
+        <item name="android:colorAccent">#C5A8FF</item>
         <item name="android:colorControlHighlight">#36DEC0FF</item>
         <item name="android:fontFamily">sans</item>
         <item name="android:windowLightStatusBar">false</item>

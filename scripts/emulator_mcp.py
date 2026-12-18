@@ -55,7 +55,7 @@ def mount(app, counts):
             raise web.HTTPBadRequest()
         client = secrets.token_urlsafe(24)
         reg[client] = redirect
-        return web.json_response({"client_id": client, "client_name": "T3 Talk", "redirect_uris": [redirect],
+        return web.json_response({"client_id": client, "client_name": "Purple Prompt", "redirect_uris": [redirect],
                                   "grant_types": ["authorization_code"], "response_types": ["code"],
                                   "token_endpoint_auth_method": "none"}, status=201)
 

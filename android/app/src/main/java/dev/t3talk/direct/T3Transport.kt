@@ -36,7 +36,7 @@ internal class T3Transport(private val device: DeviceCredentials) : DirectTransp
         session?.let { return it }
         var header: String? = null
         val init = request("initialize", obj("protocolVersion" to VERSION,
-            "capabilities" to obj(), "clientInfo" to obj("name" to "T3 Talk", "version" to BuildConfig.VERSION_NAME.removeSuffix("-dev"))),
+            "capabilities" to obj(), "clientInfo" to obj("name" to "Purple Prompt", "version" to BuildConfig.VERSION_NAME.removeSuffix("-dev"))),
             null, null) { header = it }
         if (init.string("protocolVersion") != VERSION) invalid()
         request("notifications/initialized", obj(), header, null)

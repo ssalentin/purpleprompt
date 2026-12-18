@@ -35,7 +35,7 @@ internal fun MainActivity.diagnostics() {
     val phone = Talk.androidVoice
     val language = Talk.speech.language
     val mic = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
-    box.add(label("T3 Talk ${BuildConfig.VERSION_NAME} · Android ${android.os.Build.VERSION.RELEASE}", 14, soft))
+    box.add(label("Purple Prompt ${BuildConfig.VERSION_NAME} · Android ${android.os.Build.VERSION.RELEASE}", 14, soft))
     val microphone = ui("Mikrofon", "Microphone")
     if (mic) box.add(row(R.drawable.check, microphone, ui("Zugriff erlaubt", "Permission granted"), green))
     else box.add(row(R.drawable.mic_off, microphone, ui("In den App-Einstellungen erlauben", "Allow in app settings"), pink) {
@@ -55,10 +55,10 @@ internal fun MainActivity.diagnostics() {
     }
     if (client == null) {
         box.add(row(R.drawable.link, ui("Keine Verbindung eingerichtet", "No connection set up"),
-            ui("Wähle „T3 Talk einrichten“ auf der Startseite.", "Choose Set up T3 Talk on the home screen.")))
+            ui("Wähle „Purple Prompt einrichten“ auf der Startseite.", "Choose Set up Purple Prompt on the home screen.")))
         box.add(button(ui("Erneut prüfen", "Check again")) { diagnostics() }, top = 14)
     } else {
-        val target = if (direct) ui("T3 Code · Direkt", "T3 Code · Direct") else ui("Talk-Dienst und T3 Code", "Talk service and T3 Code")
+        val target = if (direct) ui("T3 Code · Direkt", "T3 Code · Direct") else ui("Sprachdienst und T3 Code", "voice service and T3 Code")
         val description = if (phone) ui("Ruft die Projektliste neu ab. Kein Anruf, keine Aufnahme.",
             "Fetches a fresh project list. No call or recording.")
         else ui("Ruft die Projektliste neu ab. Bei ChatGPT wird auch die Stimmenliste geprüft. Kein Anruf, keine Aufnahme.",

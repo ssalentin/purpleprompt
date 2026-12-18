@@ -12,10 +12,10 @@ internal class DemoApi(val subscription: Boolean = true) : TalkApi {
     val submitted = CopyOnWriteArrayList<Pair<Selection, String>>()
     val conversations = CopyOnWriteArrayList<String>()
     val jobs = listOf(
-        job("one", "Build für Android prüfen", "T3 Talk", "Gemini Neon", "running"),
+        job("one", "Build für Android prüfen", "Purple Prompt", "Gemini Neon", "running"),
         job("two", "Fehler bei der Anmeldung finden", "Webshop", "GPT-6.3 Astra", "running"),
         job("three", "Termine für morgen zusammenfassen", "Personal Assistant", "GPT-6.3 Astra", "completed"),
-        job("four", "Release Notes schreiben", "T3 Talk", "Gemini Carbon", "completed"),
+        job("four", "Release Notes schreiben", "Purple Prompt", "Gemini Carbon", "completed"),
     )
     @Volatile var result: Job? = null
     var readPage: (String, Int?, String?, Int?) -> Dialogue = { _, _, _, _ -> Dialogue(emptyList()) }
@@ -23,14 +23,14 @@ internal class DemoApi(val subscription: Boolean = true) : TalkApi {
     var revoked = false
     val mainThreads = mutableMapOf<String, String>()
     override fun catalog() = Catalog(
-        listOf(Project("personal", "personal-assistant"), Project("shop", "Webshop"), Project("talk", "T3 Talk"),
+        listOf(Project("personal", "personal-assistant"), Project("shop", "Webshop"), Project("talk", "Purple Prompt"),
             Project("infra", "Infrastruktur"), Project("docs", "Dokumentation"), Project("free", "No project")),
         "personal", listOf(Agent("codex", "gpt", "GPT-6.3 Astra"), Agent("gemini", "neon", "Gemini Neon")),
         if (subscription) "chatgpt" else "api", listOf(if (subscription) "default" else "marin"), "full-access",
         if (subscription) listOf("gpt-live-1.1-codex") else listOf("gpt-live-1.1", "gpt-live-1"), mainThreads.toMap(),
     )
     private fun job(id: String, title: String, project: String, model: String, status: String) = Job(
-        id, title, status, if (project == "Webshop") "shop" else if (project == "T3 Talk") "talk" else "personal",
+        id, title, status, if (project == "Webshop") "shop" else if (project == "Purple Prompt") "talk" else "personal",
         project, model, "run-" + id, "2026-03-16T08:43:00Z", "Die Tests laufen. Ich prüfe noch den signierten Build.",
         "", false, listOf(ActivityLine("Testlauf gestartet", "2026-03-16T08:41:00Z", "command_execution"),
             ActivityLine("Die Tests laufen. Ich prüfe noch den signierten Build.", "2026-03-16T08:43:00Z", "assistant_message")),
@@ -49,7 +49,7 @@ internal class DemoApi(val subscription: Boolean = true) : TalkApi {
         conversations += session
         submitted += target to message
         val id = target.threadId ?: "one"
-        return Dispatch(id, "run-" + id, "Gestartet in T3 Talk.", true)
+        return Dispatch(id, "run-" + id, "Gestartet in Purple Prompt.", true)
     }
     override fun setMain(projectId: String, threadId: String?) {
         if (threadId == null) mainThreads.remove(projectId) else mainThreads[projectId] = threadId

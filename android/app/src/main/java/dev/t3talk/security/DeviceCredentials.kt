@@ -1,7 +1,7 @@
 package dev.t3talk.security
 
 /**
- * Persisted credentials for connecting to a paired T3 Talk server.
+ * Persisted credentials for connecting to a paired Purple Prompt server.
  *
  * [toString] never exposes [token] (and redacts [baseUrl] if it is not a strictly valid
  * canonical server URL, protecting against accidental parameter swaps).

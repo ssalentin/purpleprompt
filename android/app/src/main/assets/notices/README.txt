@@ -1,4 +1,4 @@
-T3 Talk for Android · third-party code
+Purple Prompt for Android · third-party code
 
 Apache License 2.0 (Apache-2.0.txt)
   Kotlin standard library 2.2.21 and JetBrains Annotations 13.0 · JetBrains
@@ -15,3 +15,7 @@ Markdown
   https://github.com/commonmark/commonmark-java
   autolink 0.12.0 · MIT (autolink.txt)
   https://github.com/robinst/autolink-java
+
+Typography · SIL Open Font License 1.1
+  Manrope · The Manrope Project Authors (manrope-OFL.txt)
+  IBM Plex Mono Medium · IBM Corp. (ibmplexmono-OFL.txt)

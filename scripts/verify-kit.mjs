@@ -4,13 +4,13 @@ import assert from "node:assert/strict";
 import { once } from "node:events";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdtempSync, readFileSync, readlinkSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, readlinkSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { parseEnv } from "node:util";
 
-if (process.argv.length !== 3) throw Error("Run node scripts/verify-kit.mjs PATH_TO_EXTRACTED_T3-Talk");
+if (process.argv.length !== 3) throw Error("Run node scripts/verify-kit.mjs PATH_TO_EXTRACTED_Purple-Prompt");
 const root = resolve(process.argv[2]);
 execFileSync("sha256sum", ["--quiet", "-c", "RELEASE-SHA256SUMS"], { cwd: root });
 const { setup } = await import(pathToFileURL(join(root, "deploy/setup.mjs")));
@@ -82,9 +82,9 @@ try {
   assert.ok(link);
   const code = new URL(link).hash.slice(6);
   const page = await (await fetch(origin + "/")).text();
-  assert.ok(page.includes("Download Android APK") && page.includes("Open T3 Talk") && !page.includes(code));
-  const apk = await fetch(origin + "/t3talk.apk");
-  assert.equal(digest(new Uint8Array(await apk.arrayBuffer())), digest(readFileSync(join(root, "T3-Talk.apk"))));
+  assert.ok(page.includes("Download Android APK") && page.includes("Open Purple Prompt") && !page.includes(code));
+  const apk = await fetch(origin + "/purpleprompt.apk");
+  assert.equal(digest(new Uint8Array(await apk.arrayBuffer())), digest(readFileSync(join(root, "Purple-Prompt.apk"))));
   const pair = () => fetch(origin + "/v1/pair", {
     method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({name:"simulated phone", code}),
   });
@@ -104,6 +104,16 @@ try {
   assert.notEqual(readlinkSync(current), old);
   assert.deepEqual(parseEnv(readFileSync(configFile, "utf8")), before);
   assert.equal((await bootstrap()).status, 200);
+  // Recreate the path persisted by the pre-rename installer and exercise a real upgrade.
+  const legacy = join(current, "T3-Talk.apk");
+  renameSync(before.TALK_APK, legacy);
+  const settings = readFileSync(configFile, "utf8").replace(before.TALK_APK, legacy);
+  writeFileSync(configFile, settings);
+  await setup(["--yes"], io);
+  assert.equal(readFileSync(configFile, "utf8"), settings);
+  assert.equal((await bootstrap()).status, 200);
+  const oldDownload = await fetch(origin + "/t3talk.apk");
+  assert.equal(digest(new Uint8Array(await oldDownload.arrayBuffer())), digest(readFileSync(join(root, "Purple-Prompt.apk"))));
   assert.equal((await fetch(origin + "/v1/device", {...auth, method:"DELETE"})).status, 200);
   assert.equal((await bootstrap()).status, 401);
   assert.ok(!out.some(line => line.includes(token)));

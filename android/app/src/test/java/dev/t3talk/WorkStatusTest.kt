@@ -9,6 +9,14 @@ class WorkStatusTest {
     private val done = api.jobs[2]
     private val other = api.jobs[1]
 
+    @Test fun oldAndNewMainThreadsShowTheProjectWithoutTheAppPrefix() {
+        for (prefix in listOf("T3 Talk", "Purple Prompt")) {
+            assertEquals("Kalender", run.copy(title = "$prefix · Kalender").taskTitle)
+        }
+        assertEquals("Purple Prompt", displayProject("purpleprompt"))
+        assertEquals("T3 Talk", displayProject("t3talk"))
+    }
+
     @Test fun activeWorkSurvivesNewerCompletionsAndQuestionsStayFirst() {
         val ask = other.copy(waiting = true, question = "Welcher Branch?")
         val focus = WorkStatus.current(listOf(done, run, ask), true, api.catalog())!!
@@ -43,7 +51,7 @@ class WorkStatusTest {
     @Test fun oneMainThreadKeepsSeparateTopicsEvenAfterRefreshAndTitleChanges() {
         val jobs = ConversationJobs()
         val accepted = Dispatch(run.id, run.runId, "Start", true, run.projectId, main = true,
-            title = "T3 Talk · Kalender", subject = "Termine für morgen")
+            title = "Purple Prompt · Kalender", subject = "Termine für morgen")
         val one = jobs.accepted(accepted, run.title, Selection("talk", null))
         val follow = accepted.copy(runId = null, subject = "Rückfrage")
         assertEquals(one, jobs.accepted(follow, run.title, Selection("talk", null)))

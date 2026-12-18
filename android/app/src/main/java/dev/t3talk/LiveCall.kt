@@ -105,10 +105,10 @@ internal class LiveCall(
         navigation -> "Ansage läuft"
         finishing -> "Bis bald"
         muted -> "Stummgeschaltet"
-        phoneSpeaking -> "T3 spricht"
+        phoneSpeaking -> "Ich antworte"
         phone != null && callReady && !listening -> "Mikrofon startet"
         !listening -> "Verbinde …"
-        SystemClock.elapsedRealtime() < speakingUntil -> "T3 spricht"
+        SystemClock.elapsedRealtime() < speakingUntil -> "Ich antworte"
         else -> "Ich höre zu"
     }
 

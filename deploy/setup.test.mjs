@@ -36,21 +36,21 @@ function host(t) {
       assert.ok(existsSync(join(folder,"dist/src/config.js")));
       if (s.failCheck) throw new Error("DO_NOT_PRINT_UPSTREAM");
     },
-    stage: async (releases, apk, previous) => {
+    stage: async (releases, apk, previous, installedName) => {
       mkdirSync(releases, {recursive:true, mode:0o700});
       const dir = mkdtempSync(join(releases, "test-"));
       const src = resolve(import.meta.dirname, "../server");
       cpSync(join(src, "dist/src"), join(dir, "dist/src"), { recursive: true });
       copyFileSync(join(src, "package.json"), join(dir, "package.json"));
       symlinkSync(join(src, "node_modules"), join(dir, "node_modules"));
-      if (apk) copyFileSync(apk, join(dir, "T3-Talk.apk"));
-      else if (previous) copyFileSync(join(previous, "T3-Talk.apk"), join(dir, "T3-Talk.apk"));
+      if (apk) copyFileSync(apk, join(dir, installedName));
+      else if (previous) copyFileSync(join(previous, installedName), join(dir, installedName));
       return dir;
     },
     probe: async (address, opts) => {
       if (address.endsWith("/.well-known/oauth-protected-resource/mcp"))
         return s.hasMcp ? {data:{ resource:mcpAddress }} : null;
-      if (address.endsWith("/t3talk.apk")) {
+      if (address.endsWith("/purpleprompt.apk")) {
         assert.equal(opts.method, "HEAD");
         return {size: lstatSync(sourceApk).size, type:"application/vnd.android.package-archive"};
       }
@@ -115,7 +115,7 @@ test("fresh install chooses private Tailscale, produces an offline QR, preserves
   const c = parseEnv(readFileSync(h.conf, "utf8"));
   assert.equal(c.TALK_VOICE,"chatgpt");
   assert.equal(c.T3_ACCESS,"full-access");
-  assert.equal(c.TALK_APK,join(h.current, "T3-Talk.apk"));
+  assert.equal(c.TALK_APK,join(h.current, "Purple-Prompt.apk"));
   const files = readdirSync(h.state);
   assert.equal(files.length, 1);
   assert.match(files[0], /^pair-[a-f0-9]{64}\.json$/);

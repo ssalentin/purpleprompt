@@ -23,7 +23,7 @@ internal data class ReleaseVersion(val major: Int, val minor: Int, val patch: In
     }
 }
 
-private const val releases = "https://github.com/ssalentin/t3talk/releases"
+private const val releases = "https://github.com/ssalentin/purpleprompt/releases"
 
 // This client has no access to the voice service, MCP credentials or device preferences.
 internal object ReleaseFeed {
@@ -33,8 +33,8 @@ internal object ReleaseFeed {
     }
 
     fun request(): Request = Request.Builder()
-        .url("https://api.github.com/repos/ssalentin/t3talk/releases/latest")
-        .header("Accept", "application/vnd.github+json").header("User-Agent", "T3-Talk").build()
+        .url("https://api.github.com/repos/ssalentin/purpleprompt/releases/latest")
+        .header("Accept", "application/vnd.github+json").header("User-Agent", "Purple-Prompt").build()
 
     fun parse(data: JSONObject): ReleaseVersion {
         require(data.opt("draft") == false && data.opt("prerelease") == false)
@@ -66,7 +66,7 @@ internal fun MainActivity.updates(fetch: () -> ReleaseVersion = ReleaseFeed::lat
     val appLabel = if (BuildConfig.DEBUG) "Android · Debug" else "Android"
     val versions = box.add(line(false))
     versions.add(row(R.drawable.phone, appLabel, BuildConfig.VERSION_NAME))
-    val service = ui("Talk-Dienst", "Talk service")
+    val service = ui("Sprachdienst", "voice service")
     if (client != null) versions.add(row(R.drawable.link, service, ui("Noch nicht geprüft", "Not checked yet")))
     box.add(label(if (client == null) ui("Prüft die neueste stabile Version auf GitHub.", "Checks GitHub for the latest stable release.")
         else ui("Fragt GitHub nach der stabilen Version und den gekoppelten Dienst nach seiner Version.",
@@ -109,7 +109,7 @@ internal fun MainActivity.updates(fetch: () -> ReleaseVersion = ReleaseFeed::lat
                 }
                 val path = if (latest == null) "latest" else "tag/v$latest"
                 links.add(row(R.drawable.link, ui("Release auf GitHub öffnen", "Open release on GitHub"),
-                    latest?.let { "T3 Talk $it · APK · Linux" }) {
+                    latest?.let { "Purple Prompt $it · APK · Linux" }) {
                     runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("$releases/$path"))) }
                         .onFailure { toast(ui("Bitte einen Browser installieren.", "Please install a browser.")) }
                 })

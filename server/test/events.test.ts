@@ -504,7 +504,7 @@ describe("events.listen", () => {
         _meta: {
           "io.modelcontextprotocol/protocolVersion": "2026-07-28",
           "io.modelcontextprotocol/clientCapabilities": {},
-          "io.modelcontextprotocol/clientInfo": { name: "t3-talk", version: "0.8.0" },
+          "io.modelcontextprotocol/clientInfo": { name: "purpleprompt", version: "0.8.0" },
         },
         name: "thread.run_settled",
         arguments: { threadIds: [TEST_THREAD_ID], includeSubagentChildren: true },

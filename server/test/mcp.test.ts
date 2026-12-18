@@ -97,7 +97,7 @@ const credential = cfg.credentialsQueue
 process.stdout.write(JSON.stringify({
   id: "pair-" + idx,
   credential,
-  label: "T3 Talk",
+  label: "Purple Prompt",
   scopes: cfg.scopesOverride ?? scopes,
   expiresAt: new Date(Date.now() + 120_000).toISOString(),
 }) + "\\n");
@@ -251,7 +251,7 @@ async function createMockT3Server(
       res.end(
         JSON.stringify({
           client_id: `client-${state.registerCount}.sig`,
-          client_name: parsed.client_name ?? "T3 Talk",
+          client_name: parsed.client_name ?? "Purple Prompt",
           redirect_uris: parsed.redirect_uris ?? [],
           grant_types: ["authorization_code"],
           response_types: ["code"],
@@ -557,7 +557,7 @@ describe("Local OAuth PKCE bootstrap & private stateDir cache", () => {
       "--scope",
       "orchestration:operate",
       "--label",
-      "T3 Talk",
+      "Purple Prompt",
       "--ttl",
       "2m",
       "--json",
@@ -617,7 +617,7 @@ describe("Local OAuth PKCE bootstrap & private stateDir cache", () => {
       "--scope",
       "source-control:write",
       "--label",
-      "T3 Talk",
+      "Purple Prompt",
       "--ttl",
       "2m",
       "--json",
@@ -647,7 +647,7 @@ describe("Local OAuth PKCE bootstrap & private stateDir cache", () => {
       "--scope",
       "orchestration:operate",
       "--label",
-      "T3 Talk",
+      "Purple Prompt",
       "--ttl",
       "2m",
       "--json",

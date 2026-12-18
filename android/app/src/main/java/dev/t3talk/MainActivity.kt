@@ -227,7 +227,7 @@ class MainActivity : Activity() {
                 render()
             } else {
                 val p = open("Mikrofon freigeben")
-                p.column.add(label("Erlaube T3 Talk den Mikrofonzugriff während der Nutzung, um ein Gespräch zu starten.", 16, soft))
+                p.column.add(label("Erlaube Purple Prompt den Mikrofonzugriff während der Nutzung, um ein Gespräch zu starten.", 16, soft))
                 p.column.add(button("App-Berechtigungen öffnen") {
                     p.dismiss()
                     startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
@@ -257,7 +257,7 @@ class MainActivity : Activity() {
             toast(ui("Beende vor dem Wechsel das Gespräch.", "End this call before switching connections."))
             return
         }
-        val p = open(ui("T3 Talk einrichten", "Set up T3 Talk"))
+        val p = open(ui("Purple Prompt einrichten", "Set up Purple Prompt"))
         val box = p.column
         val primary = box.add(line(false).apply { background = rounded(0xff302342.toInt(), 22); pad(17, 16) })
         primary.add(label(ui("GPT-Live  ·  Empfohlen", "GPT-Live  ·  Recommended"), 17, lilac, true))
@@ -270,7 +270,7 @@ class MainActivity : Activity() {
                 "Install the voice service on your T3 Code computer. Then scan its QR code with your phone’s camera."), 15, light), top = 8)
             primary.add(label(ui("Tailscale für Handy und Rechner empfohlen", "Tailscale recommended on both devices"), 13, soft), top = 9)
             primary.add(button(ui("Installationsanleitung", "View installation guide")) {
-                val guide = Uri.parse("https://github.com/ssalentin/t3talk#connect-your-phone")
+                val guide = Uri.parse("https://github.com/ssalentin/purpleprompt#connect-your-phone")
                 runCatching { startActivity(Intent(Intent.ACTION_VIEW, guide)) }
                     .onFailure { toast(guide.toString()) }
             }, top = 15)
@@ -521,7 +521,7 @@ class MainActivity : Activity() {
         })
         box.add(label("Das Gespräch läuft bei einem Appwechsel auch ohne Karte weiter. Über die Benachrichtigung kannst du es öffnen oder beenden.", 14, soft), top = 8)
         if (!allowed) {
-            box.add(label("Damit die Karte auch nach einem Wechsel sichtbar bleibt, wähle T3 Talk in Android und erlaube „Über anderen Apps einblenden“.", 14, lilac), top = 16)
+            box.add(label("Damit die Karte auch nach einem Wechsel sichtbar bleibt, wähle Purple Prompt in Android und erlaube „Über anderen Apps einblenden“.", 14, lilac), top = 16)
             box.add(button("Android-Freigabe öffnen") { requestOverlay(p, minimize) }, top = 18)
         } else if (Talk.call != null) {
             box.add(button("Kompakt anzeigen") { p.dismiss(); minimize() }, top = 18)
@@ -538,7 +538,7 @@ class MainActivity : Activity() {
             runCatching { startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION)) }.isFailure) {
             returnedFromOverlaySettings = false
             pendingMinimize = false
-            toast("Öffne in Android die App-Einstellungen für T3 Talk und erlaube das Einblenden.")
+            toast("Öffne in Android die App-Einstellungen für Purple Prompt und erlaube das Einblenden.")
         }
     }
 
@@ -565,7 +565,7 @@ class MainActivity : Activity() {
     private fun audioBoost() {
         val p = open("Audio-Boost")
         val box = p.column
-        box.add(label("Verstärkt nur die Stimme von T3 Talk am Handylautsprecher. Die Änderung ist sofort hörbar.", 16, light))
+        box.add(label("Verstärkt nur die Stimme von Purple Prompt am Handylautsprecher. Die Änderung ist sofort hörbar.", 16, light))
         SpeakerBoost.entries.forEach { level ->
             box.add(row(R.drawable.speaker, level.title, level.detail, checked = level == Talk.boost) {
                 Talk.chooseBoost(level)
@@ -598,7 +598,7 @@ class MainActivity : Activity() {
             box.add(row(R.drawable.overlay, "Kompaktansicht",
                 if (overlayAllowed() && Talk.floating) "Über anderen Apps" else if (Talk.compact) "Beim Assistentenstart" else "Vollbild") { overlaySettings() })
         }
-        box.add(row(R.drawable.phone, "Digitaler Assistent", if (isDefault()) "T3 Talk ist als Standard gewählt" else "T3 Talk als Standard wählen") {
+        box.add(row(R.drawable.phone, "Digitaler Assistent", if (isDefault()) "Purple Prompt ist als Standard gewählt" else "Purple Prompt als Standard wählen") {
             p.dismiss()
             assistantSettings()
         })
@@ -642,7 +642,7 @@ class MainActivity : Activity() {
             box.add(row(R.drawable.key, "T3 Code", if (c.access == "full-access") "Full Access" else c.access))
         }
         if (Talk.call == null) box.add(row(R.drawable.link, when {
-            !Talk.paired -> ui("T3 Talk einrichten", "Set up T3 Talk")
+            !Talk.paired -> ui("Purple Prompt einrichten", "Set up Purple Prompt")
             c?.mode == "android" -> "T3 Code · MCP"
             else -> ui("GPT-Live-Sprachdienst", "GPT-Live voice service")
         }, Talk.api?.address) { connect() })
@@ -661,7 +661,9 @@ class MainActivity : Activity() {
         }
         box.add(row(R.drawable.wave, ui("Diagnose", "Diagnostics"),
             ui("Mikrofon, Sprache und T3-Zugriff", "Microphone, voice and T3 access")) { diagnostics() })
-        box.add(row(R.drawable.down, ui("Updates", "Updates"), "T3 Talk " + BuildConfig.VERSION_NAME) { updates() })
+        box.add(row(R.drawable.down, ui("Updates", "Updates"), "Purple Prompt " + BuildConfig.VERSION_NAME) { updates() })
+        box.add(label(ui("Inoffizielle App für T3 Code. Purple Prompt ist unabhängig von T3 Tools, Inc. und wird von diesem Unternehmen weder unterstützt noch betreut.",
+            "Unofficial app for T3 Code. Not affiliated with, endorsed by or maintained by T3 Tools, Inc."), 13, soft), top = 14)
         p.show()
     }
 
@@ -709,22 +711,22 @@ class MainActivity : Activity() {
             root.setPadding(dp(gutter), dp(if (compact) 3 else 12), dp(gutter), dp(if (compact) 8 else 22))
             root.gravity = Gravity.CENTER_HORIZONTAL
             val top = root.add(line(), WIDE, 48)
-            top.add(image(R.drawable.wave, 0xffd3afff.toInt()), 27, 27, end = 9)
-            top.add(label("T3 Talk", 23, light, true).apply { letterSpacing = -.025f }, 0, WRAP, 1f)
-            val full = ui("Offene Threads", "Open threads")
-            val room = (min(520, resources.configuration.screenWidthDp) - 2 * gutter - 96) /
-                resources.configuration.fontScale.coerceAtLeast(1f)
+            top.add(image(R.drawable.brand).apply { clearColorFilter() }, 25, 25, end = 7)
+            top.add(label(getString(R.string.app_name), 21, light, true).apply {
+                maxLines = 1
+                letterSpacing = -.05f
+                fontVariationSettings = "'wght' 800"
+                setAutoSizeTextTypeUniformWithConfiguration(11, 21, 1, TypedValue.COMPLEX_UNIT_DIP)
+            }, 0, 46, 1f, end = 4)
             threadsButton.apply {
-                contentDescription = full
+                contentDescription = ui("Offene Threads", "Open threads")
                 isFocusable = true
-                background = press(0x10d3afff, 24, 0x21d3afff)
-                pad(if (room < 210) 7 else 12, 6)
+                background = press(0, 24)
                 gravity = Gravity.CENTER
-                if (room >= 222) add(image(R.drawable.thread, lilac), 16, 16, end = 7)
-                add(label(if (room >= 258) full else "Threads", 14, lilac, true).single(), WRAP)
+                add(image(R.drawable.thread, light), 22, 22)
                 setOnClickListener { OpenThreads(this@MainActivity, feed).show() }
             }
-            top.add(threadsButton, WRAP, 42, end = 3)
+            top.add(threadsButton, 48, 48)
             top.add(shrink, 48, 48)
             top.add(circle(R.drawable.gear, "Einstellungen", 24, 48, light, Color.TRANSPARENT, ::settings), 48, 48)
 
@@ -814,21 +816,27 @@ class MainActivity : Activity() {
                 call != null && Talk.androidVoice -> ui("Android-Sprachdienste", "Android speech")
                 call != null -> "GPT-Live  ·  " + catalog?.source
                 connected && Talk.androidVoice && Talk.target == null ->
-                    ui("Android-Stimme", "Android voice") + "  ·  " + (if (Talk.directConnection) "T3 MCP" else "T3 Talk")
+                    ui("Android-Stimme", "Android voice") + "  ·  " + (if (Talk.directConnection) "T3 MCP" else "Purple Prompt")
                 connected && Talk.free -> freeDescription()
                 connected && Talk.target != null -> Talk.target?.project.orEmpty() + "  ·  " + ui("Hier weitersprechen", "Continue in this thread")
                 connected && Talk.mainId != null -> ui("Hauptthread fortsetzen", "Continue main thread")
                 connected -> ui("Tippe auf das Mikrofon", "Tap the microphone")
-                Talk.loading || Talk.pairing -> "T3 Talk"
+                Talk.loading || Talk.pairing -> "Purple Prompt"
                 Talk.paired -> ui("Tippe für einen neuen Versuch", "Tap to try again")
-                else -> ui("Sprich mit deinen T3-Projekten", "Talk to your T3 Code projects")
+                else -> ui("Unabhängige Sprach-App für T3 Code", "Unofficial voice client for T3 Code")
             }
-            if (sub.text != subtitle) sub.text = subtitle
+            if (sub.text.toString() != subtitle) {
+                val text = android.text.SpannableString(subtitle)
+                val start = subtitle.indexOf(duration)
+                if (call != null && start >= 0) text.setSpan(
+                    TimerFont(resources.getFont(R.font.plex_mono)), start, start + duration.length, 0)
+                sub.text = text
+            }
             orbit.mode = when {
                 call?.muted == true || call?.navigation == true -> Orbit.Mode.MUTED
                 call?.finishing == true -> Orbit.Mode.SPEAKING
                 call != null && !call.listening -> Orbit.Mode.CONNECTING
-                title == "T3 spricht" -> Orbit.Mode.SPEAKING
+                title == "Ich antworte" -> Orbit.Mode.SPEAKING
                 call != null -> Orbit.Mode.LISTENING
                 else -> Orbit.Mode.STILL
             }
@@ -857,7 +865,7 @@ class MainActivity : Activity() {
             beginSetup.text = when {
                 Talk.awaitingBrowser -> ui("Anmeldung abbrechen", "Cancel sign-in")
                 Talk.paired -> ui("Erneut versuchen", "Try again")
-                else -> ui("T3 Talk einrichten", "Set up T3 Talk")
+                else -> ui("Purple Prompt einrichten", "Set up Purple Prompt")
             }
             setupError.text = Talk.error.orEmpty()
             setupError.visibility = if (!connected && !waiting && Talk.error != null) View.VISIBLE else View.GONE

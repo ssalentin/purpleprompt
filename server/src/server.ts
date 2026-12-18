@@ -123,10 +123,10 @@ export function gateway(config: Config, t3 = new T3(new McpClient(config.mcp), c
       res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
       return res.end(page);
     }
-    if (config.apk && ["GET /t3talk.apk", "HEAD /t3talk.apk"].includes(route)) {
+    if (config.apk && ["GET /purpleprompt.apk", "HEAD /purpleprompt.apk", "GET /t3talk.apk", "HEAD /t3talk.apk"].includes(route)) {
       const file = statSync(config.apk);
       res.writeHead(200, { "Content-Type": "application/vnd.android.package-archive", "Content-Length": file.size,
-        "Content-Disposition": 'attachment; filename="T3-Talk.apk"' });
+        "Content-Disposition": 'attachment; filename="Purple-Prompt.apk"' });
       if (req.method === "HEAD") return res.end();
       return pipeline(createReadStream(config.apk), res);
     }
@@ -242,7 +242,7 @@ export function gateway(config: Config, t3 = new T3(new McpClient(config.mcp), c
       if (res.destroyed || res.writableEnded) return;
       if (res.headersSent) { res.destroy(); return; }
       const error = endpointError(e);
-      if (error.status >= 500) console.error("T3 Talk", error.code);
+      if (error.status >= 500) console.error("Purple Prompt", error.code);
       json(res, { error: error.code, message: error.message }, error.status);
     });
   });

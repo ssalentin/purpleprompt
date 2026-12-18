@@ -15,7 +15,7 @@ internal fun Context.callLabel(label: String): String {
         "Stummgeschaltet" -> "Muted"
         "Verbinde …" -> "Connecting…"
         "Mikrofon startet" -> "Starting mic"
-        "T3 spricht" -> "T3 is speaking"
+        "Ich antworte" -> "Speaking"
         "Ich höre zu" -> "Listening"
         "Kopple Gerät …" -> "Connecting…"
         "Bereit" -> "Ready"

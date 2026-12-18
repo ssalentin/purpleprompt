@@ -16,7 +16,7 @@ import java.io.File
  */
 internal fun recordDemo(activity: MainActivity, root: View, call: LiveCall, job: Job) {
     val n = 30 // frames per second
-    val output = File("build/demo-frames").apply { mkdirs() }
+    val output = File(if (activity.english) "build/demo-frames-en" else "build/demo-frames").apply { mkdirs() }
     val screen = activity.findViewById<ViewGroup>(android.R.id.content)
     val map = FrameLayout(activity)
     val bar = CompactBar(activity, { _, _ -> }, {})

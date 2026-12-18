@@ -2,7 +2,7 @@
 <html lang="de">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>T3 Talk · Bedienung und Technik</title>
+<title>Purple Prompt · Bedienung und Technik</title>
 <style>
 *{box-sizing:border-box}
 body{margin:0;font:14px/1.45 var(--font-sans,system-ui);color:var(--foreground,#24212b)}
@@ -47,7 +47,7 @@ svg{display:block;flex-shrink:0}button:focus-visible{outline:2px solid #fff;outl
 <section class="lhs">
 <div class="phone active" id="phone">
 <div class="bar">14:38<svg width="41" height="11" viewBox="0 0 41 11" fill="currentColor"><path d="m0 9 8-8v8zm12-5q6-5 12 0l-6 6z"/><rect x="28" y="2" width="12" height="7" rx="2"/></svg></div>
-<div class="head"><div class="brand"><i data-icon="wave" data-w="21"></i>T3 Talk</div><i data-icon="s-gear" data-w="19"></i></div>
+<div class="head"><div class="brand"><img src="../assets/icon.svg" width="23" height="23" alt="">Purple Prompt</div><i data-icon="s-gear" data-w="19"></i></div>
 <button class="pill" id="project" aria-label="Projekt wechseln"><i data-icon="s-person" data-w="14"></i><span id="proj">Personal Assistant</span><i data-icon="s-down" data-w="14"></i></button>
 <div class="orbit"><svg id="orb" viewBox="0 0 280 240"><defs><linearGradient id="l" x1="0" x2="1" y1=".9" y2=".1"><stop stop-color="#9d87ff"/><stop offset=".45" stop-color="#dec3ff"/><stop offset="1" stop-color="#ff89bc"/></linearGradient><radialGradient id="glow"><stop stop-color="#a349c4" stop-opacity=".21"/><stop offset="1" stop-color="#a349c4" stop-opacity="0"/></radialGradient></defs><ellipse cx="140" cy="120" rx="136" ry="116" fill="url(#glow)"/><g id="lines" fill="none" stroke="url(#l)"></g></svg></div>
 <div class="status" id="status">Ich höre zu</div><div class="sub" id="sub">GPT-Live · 01:24</div>
@@ -60,7 +60,7 @@ svg{display:block;flex-shrink:0}button:focus-visible{outline:2px solid #fff;outl
 </section>
 <section class="rhs"><h2>Vom Tastendruck zur gesprochenen Antwort</h2>
 <div class="flow">
-<div class="node"><span class="number">1</span><h3>Android startet T3 Talk</h3><p>Auf das Mikrofon tippen oder die Seitentaste halten. Einmal als Standardassistent wählen. Die Tastenbelegung hängt vom Handy ab.</p></div>
+<div class="node"><span class="number">1</span><h3>Android startet Purple Prompt</h3><p>Auf das Mikrofon tippen oder die Seitentaste halten. Einmal als Standardassistent wählen. Die Tastenbelegung hängt vom Handy ab.</p></div>
 <div class="node"><span class="number">2</span><h3>Handy ↔ GPT-Live</h3><p>Du kannst direkt sprechen und jederzeit unterbrechen. Der Server baut die Sprachverbindung über deinen Codex-Login oder einen OpenAI-API-Schlüssel auf.</p></div>
 <div class="node"><span class="number">3</span><h3>Dein Server übernimmt den Auftrag</h3><p>Die App erreicht deinen Server privat über HTTPS, zum Beispiel über Tailscale. Du wählst ein Standardprojekt. Auf Wunsch erkennt die App Projektnamen im Gespräch.</p></div>
 <div class="node"><span class="number">4</span><h3>T3 Code über lokales MCP</h3><p>Dein Projekt hat einen festen Hauptthread. Der Agent liest Dateien und Repo-Anweisungen. Nebenaufträge laufen parallel.</p></div>
@@ -69,7 +69,7 @@ svg{display:block;flex-shrink:0}button:focus-visible{outline:2px solid #fff;outl
 <div class="bottom"><b>Nach dem Auflegen</b> ist das Mikrofon aus. Aufträge laufen weiter. Der nächste Anruf im Projekt setzt den Hauptthread fort.</div>
 </section>
 </main>
-<div class="map"><div><b>GPT-Live</b>Sprache</div><span class="arrow">⇄</span><div><b>T3 Talk</b>Android</div><span class="arrow">⇄</span><div><b>Server</b>HTTPS</div><span class="arrow">⇄</span><div><b>T3 Code</b>MCP</div></div>
+<div class="map"><div><b>GPT-Live</b>Sprache</div><span class="arrow">⇄</span><div><b>Purple Prompt</b>Android</div><span class="arrow">⇄</span><div><b>Server</b>HTTPS</div><span class="arrow">⇄</span><div><b>T3 Code</b>MCP</div></div>
 <script>
 for(const i of document.querySelectorAll('[data-icon]')){const w=i.dataset.w;i.innerHTML='<svg fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" width="'+w+'" height="'+w+'"><use href="#'+i.dataset.icon+'"/></svg>'}
 const el=id=>document.getElementById(id);

@@ -139,10 +139,10 @@ internal class Jobs(private val host: MainActivity) {
         val free = c.isFree(id)
         box.add(label(c.project(id), 20, lilac, true))
         box.add(label(when {
-            free && Talk.androidVoice -> ui("Dein Gespräch hat kein festes Projekt. T3 Talk behält den Thread nur für diesen Anruf.",
-                "No project is selected. T3 Talk uses this thread for the current call only.")
+            free && Talk.androidVoice -> ui("Dein Gespräch hat kein festes Projekt. Purple Prompt behält den Thread nur für diesen Anruf.",
+                "No project is selected. Purple Prompt uses this thread for the current call only.")
             free -> "Du sprichst frei mit GPT-Live. Konkrete Aufträge kann T3 übernehmen. Für No Project wird kein Hauptthread gespeichert."
-            auto -> "T3 Talk erkennt das Projekt und setzt dessen Hauptthread fort. Ohne Treffer gilt zunächst " +
+            auto -> "Purple Prompt erkennt das Projekt und setzt dessen Hauptthread fort. Ohne Treffer gilt zunächst " +
                 c.project(Talk.fallbackProject) + ". Wähle ein Projekt aus, um seinen Verlauf zu ändern."
             thread == null -> "Der erste Projektauftrag beginnt einen Hauptthread in T3. Beim nächsten Anruf geht es im selben Verlauf weiter."
             else -> "Dein Hauptthread bleibt über Anrufe hinweg erhalten. Der T3-Agent arbeitet im Projekt mit den dortigen Dateien und Anweisungen."
@@ -210,7 +210,7 @@ internal class Jobs(private val host: MainActivity) {
         val name = Talk.catalog?.project(projectId).orEmpty()
         p.column.add(label(if (job == null)
             "Der nächste Projektauftrag beginnt einen neuen Verlauf in $name. Der alte Thread bleibt in T3 erhalten."
-            else "T3 Talk öffnet für $name ab jetzt „" + job.title + "“. Das gilt auch beim nächsten Anruf. Der vorherige Verlauf bleibt in T3.",
+            else "Purple Prompt öffnet für $name ab jetzt „" + job.title + "“. Das gilt auch beim nächsten Anruf. Der vorherige Verlauf bleibt in T3.",
             16, light))
         val confirm = p.column.add(button(if (job == null) "Neu beginnen" else "Als Hauptthread festlegen") {}, top = 20)
         confirm.setOnClickListener {
@@ -328,7 +328,7 @@ internal class Jobs(private val host: MainActivity) {
                                 .onFailure { toast("Auf diesem Gerät ist kein Handler für T3-Links installiert.") }
                         })
                         if (markdown.source.isNotBlank()) actions.add(row(R.drawable.copy, "Antwort kopieren") {
-                            getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("T3 Talk", answer.source))
+                            getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Purple Prompt", answer.source))
                             toast("Antwort kopiert.")
                         })
                         val displayed = activity.map { it.first }

@@ -696,7 +696,7 @@ internal class T3Login internal constructor(
             acceptedStatuses = setOf(200, 201),
             deadlineNanos = deadlineNanos,
             errorCode = "oauth_register",
-            errorMessage = "T3 Talk konnte nicht beim T3-Server registriert werden.",
+            errorMessage = "Purple Prompt konnte nicht beim T3-Server registriert werden.",
         )
 
         val clientId = obj.str("client_id")
@@ -944,7 +944,7 @@ internal class T3Login internal constructor(
     }
 
     companion object {
-        private const val DEFAULT_CLIENT_NAME = "T3 Talk"
+        private const val DEFAULT_CLIENT_NAME = "Purple Prompt"
         private const val DEFAULT_TOTAL_TTL_MS = 180_000L
         private const val DEFAULT_CLIENT_READ_TIMEOUT_MS = 5_000
 
@@ -1000,25 +1000,25 @@ internal class T3Login internal constructor(
         private const val HTML_SUCCESS =
             "<!doctype html><html lang=\"de\"><head><meta charset=\"utf-8\">" +
                 "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">" +
-                "<title>T3 Talk · Verbunden</title><style>$HTML_STYLES</style></head>" +
+                "<title>Purple Prompt · Verbunden</title><style>$HTML_STYLES</style></head>" +
                 "<body><main><h1>Verbunden</h1>" +
-                "<p>Die Anmeldung bei T3 wurde abgeschlossen. Du kannst dieses Fenster jetzt schließen und zu T3 Talk zurückkehren.</p>" +
+                "<p>Die Anmeldung bei T3 wurde abgeschlossen. Du kannst dieses Fenster jetzt schließen und zu Purple Prompt zurückkehren.</p>" +
                 "</main></body></html>"
 
         private const val HTML_DENIED =
             "<!doctype html><html lang=\"de\"><head><meta charset=\"utf-8\">" +
                 "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">" +
-                "<title>T3 Talk · Abgebrochen</title><style>$HTML_STYLES</style></head>" +
+                "<title>Purple Prompt · Abgebrochen</title><style>$HTML_STYLES</style></head>" +
                 "<body><main><h1>Anmeldung abgebrochen</h1>" +
-                "<p>Der Zugriff wurde in T3 nicht freigegeben. Du kannst dieses Fenster schließen und zu T3 Talk zurückkehren.</p>" +
+                "<p>Der Zugriff wurde in T3 nicht freigegeben. Du kannst dieses Fenster schließen und zu Purple Prompt zurückkehren.</p>" +
                 "</main></body></html>"
 
         private const val HTML_ERROR =
             "<!doctype html><html lang=\"de\"><head><meta charset=\"utf-8\">" +
                 "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">" +
-                "<title>T3 Talk · Fehler</title><style>$HTML_STYLES</style></head>" +
+                "<title>Purple Prompt · Fehler</title><style>$HTML_STYLES</style></head>" +
                 "<body><main><h1>Anmeldung fehlgeschlagen</h1>" +
-                "<p>Die Anmeldung konnte nicht abgeschlossen werden. Schließe dieses Fenster und starte den Vorgang in T3 Talk erneut.</p>" +
+                "<p>Die Anmeldung konnte nicht abgeschlossen werden. Schließe dieses Fenster und starte den Vorgang in Purple Prompt erneut.</p>" +
                 "</main></body></html>"
 
         /**

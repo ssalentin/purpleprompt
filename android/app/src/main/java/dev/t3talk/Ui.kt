@@ -33,12 +33,12 @@ internal const val WIDE = ViewGroup.LayoutParams.MATCH_PARENT
 internal const val WRAP = ViewGroup.LayoutParams.WRAP_CONTENT
 internal val ink = 0xff100e18.toInt()
 internal val sheetColor = 0xff1a1624.toInt()
-internal val light = 0xfff9f6ff.toInt()
+internal val light = 0xfff7f4ff.toInt()
 internal val soft = 0xffbcb2cd.toInt()
-internal val lilac = 0xffe1c5ff.toInt()
+internal val lilac = 0xffc5a8ff.toInt()
 internal val pink = 0xffff8397.toInt()
 internal val green = 0xff8cdfc1.toInt()
-internal val quiet = 0xff2a2435.toInt()
+internal val quiet = 0xff251f32.toInt()
 
 internal fun Context.dp(n: Int) = if (n < 0) n else (resources.displayMetrics.density * n).roundToInt()
 internal fun Context.rounded(tint: Int, radius: Int = 24, edge: Int = 0) = GradientDrawable().apply {
@@ -58,7 +58,8 @@ internal fun Context.label(message: String, size: Int = 16, tint: Int = light, b
         text = message
         setTextSize(TypedValue.COMPLEX_UNIT_SP, size.toFloat())
         setTextColor(tint)
-        typeface = Typeface.create(if (bold) "sans-serif-medium" else "sans-serif", Typeface.NORMAL)
+        typeface = resources.getFont(R.font.manrope)
+        fontVariationSettings = if (bold) "'wght' 750" else "'wght' 500"
         includeFontPadding = false
         gravity = Gravity.CENTER_VERTICAL
         setLineSpacing(dp(2).toFloat(), 1f)
@@ -121,7 +122,7 @@ internal class Backdrop(context: Context) : FrameLayout(context) {
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         if (w == 0 || h == 0) return
         paint.shader = RadialGradient(w * .5f, h * .41f, h * .54f, intArrayOf(
-            0xff281a3a.toInt(), 0xff171220.toInt(), ink,
+            0xff321e48.toInt(), 0xff171220.toInt(), ink,
         ), floatArrayOf(0f, .52f, 1f), Shader.TileMode.CLAMP)
     }
     override fun onDraw(canvas: Canvas) { canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), paint) }
@@ -202,4 +203,10 @@ internal class Panel(val host: Activity, title: String) : Dialog(host, android.R
             }
         }
     }
+}
+
+// TypefaceSpan(Typeface) requires API 28. Keep the timer monospaced on Android 8 too.
+internal class TimerFont(private val font: Typeface) : android.text.style.MetricAffectingSpan() {
+    override fun updateMeasureState(paint: android.text.TextPaint) { paint.typeface = font }
+    override fun updateDrawState(paint: android.text.TextPaint) { paint.typeface = font }
 }

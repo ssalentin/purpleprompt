@@ -82,7 +82,7 @@ class HandsetTest {
         assertTrue(view.hasText("$latest · Aktuell"))
         activity.content().capture("updates", panel)
         view.press("Release auf GitHub öffnen")
-        assertEquals("https://github.com/ssalentin/t3talk/releases/tag/v$latest",
+        assertEquals("https://github.com/ssalentin/purpleprompt/releases/tag/v$latest",
             shadowOf(activity).nextStartedActivity.dataString)
     }
 
@@ -107,7 +107,7 @@ class HandsetTest {
             val view = ShadowDialog.getLatestDialog().content()
             view.press("Nach Updates suchen")
             until { view.hasText("Erneut prüfen") }
-            assertFalse(view.hasText("Talk-Dienst"))
+            assertFalse(view.hasText("Sprachdienst"))
             assertTrue(view.hasText("Release auf GitHub öffnen"))
         }
         checkAppOnly()
@@ -209,7 +209,7 @@ class HandsetTest {
     @Test fun fallbackSignInRequiresAnExplicitMcpUrlAndBrowserApproval() {
         val a = start()
         val root = a.content()
-        root.press("T3 Talk einrichten")
+        root.press("Purple Prompt einrichten")
         val welcome = ShadowDialog.getLatestDialog()
         val menu = welcome.content()
         val clipboard = a.getSystemService(android.content.ClipboardManager::class.java)
@@ -374,7 +374,7 @@ class HandsetTest {
         Talk.call = call
         call.start()
         until { call.listening }
-        val job = api.jobs[2].copy(title = "T3 Talk · Personal Assistant", status = "running",
+        val job = api.jobs[2].copy(title = "Purple Prompt · Personal Assistant", status = "running",
             activity = listOf(ActivityLine("", "", "assistant_message", status = "running")))
         val question = dev.t3talk.direct.callHeading("Ähm, welche Bücher von Terry Pratchett habe ich noch nicht gelesen?")
         assertEquals("Welche Bücher von Terry Pratchett habe ich noch nicht gelesen?", question)
@@ -490,7 +490,7 @@ class HandsetTest {
         until { Talk.projectId == "talk" && Talk.mainId == "one" }
         assertTrue(root.hasText("Hauptthread fortsetzen"))
         assertEquals("one", api.mainThreads["talk"])
-        root.elements().filterIsInstance<TextView>().last { it.text.toString() == "T3 Talk" }.let {
+        root.elements().filterIsInstance<TextView>().last { it.text.toString() == "Purple Prompt" }.let {
             var v: View = it
             while (!v.isClickable) v = v.parent as View
             v.performClick()
@@ -603,6 +603,9 @@ class HandsetTest {
         assertFalse(prefs.contains("project"))
     }
 
+    @Test @Config(qualifiers = "en-rUS-w412dp-h892dp-xxhdpi")
+    fun recordEnglishDemo() = recordConversationDemo()
+
     @Test fun recordConversationDemo() {
         org.junit.Assume.assumeTrue(System.getenv("TALK_DEMO") == "1")
         val activity = start()
@@ -614,7 +617,10 @@ class HandsetTest {
         call.start()
         until { call.listening }
         Talk.notifyUi()
-        recordDemo(activity, activity.content(), call, api.jobs.first())
+        val job = api.jobs.first()
+        recordDemo(activity, activity.content(), call, if (!activity.english) job else job.copy(
+            title = "Check the Android build",
+            activity = listOf(ActivityLine("Running tests.", "", "assistant_message"))))
     }
 
     @Test fun renderedThreadAndContinuation() {
@@ -681,7 +687,7 @@ class HandsetTest {
     @Test @Config(qualifiers = "en-rUS-w412dp-h892dp-xxhdpi")
     fun englishConnectionAndThreadPicker() {
         val root = start().content()
-        root.press("Set up T3 Talk")
+        root.press("Set up Purple Prompt")
         val welcome = ShadowDialog.getLatestDialog()
         assertTrue(welcome.content().hasText("Paste pairing link"))
         assertTrue(welcome.content().hasText("Paste MCP URL"))
@@ -763,6 +769,8 @@ class HandsetTest {
     @Test fun portraitHomeAndActivity() {
         val a = start()
         val root = a.content()
+        assertEquals("Purple Prompt", a.getString(R.string.app_name))
+        assertTrue(root.hasText("Purple Prompt"))
         root.capture("welcome")
         withCatalog(api)
         assertNotNull(root.text("Bereit"))
@@ -856,6 +864,9 @@ class HandsetTest {
         Talk.notifyUi()
         advance(320)
         root.capture("activity-" + name)
+        val brand = root.text("Purple Prompt")
+        assertTrue("The full app name must fit", brand.layout.lineCount == 1 &&
+            brand.layout.getEllipsisCount(0) == 0 && brand.paint.measureText(brand.text.toString()) <= brand.width)
         val prompt = root.text("Rückfrage an dich")
         assertTrue("The whole step must fit", prompt.layout.getEllipsisCount(0) == 0 && prompt.layout.height <= prompt.height)
         assertTrue("Orbit must stay visible during work", root.elements().filterIsInstance<Orbit>().first().height > 0)
@@ -873,7 +884,7 @@ class HandsetTest {
     private fun View.hasText(value: String) = elements().any { it is TextView && it.text.toString() == value }
     private fun View.text(value: String) = elements().filterIsInstance<TextView>().first { it.text.toString() == value }
     private fun View.press(value: String) {
-        var v: View = text(value)
+        var v: View = elements().first { it.contentDescription == value || it is TextView && it.text.toString() == value }
         while (!v.isClickable) v = v.parent as View
         check(v.performClick())
         advance(40)

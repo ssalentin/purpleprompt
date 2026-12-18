@@ -35,7 +35,7 @@ class SettlePolicyTest {
             "An welcher Stelle steht das auf meiner Liste?",
             "Hey T3, kurze Frage: Was steht heute an?",
             "T3, was steht morgen in meinem Kalender?",
-            "T3 Talk: Welche Termine habe ich heute?",
+            "Purple Prompt: Welche Termine habe ich heute?",
             "Im Projekt Personal Assistant: Schau bitte nach meinen heutigen Terminen",
             "Für das Projekt Personal Assistant: Was steht morgen im Kalender?",
             "What's on my calendar today?",
@@ -132,7 +132,7 @@ class SettlePolicyTest {
             "Send a reply thanking them",
             "Add dentist appointment to my calendar tomorrow",
             "Please sync my calendar",
-            "Prüfe bitte die Tests in T3 Talk",
+            "Prüfe bitte die Tests in Purple Prompt",
             "Fix bitte den Login-Bug im Backend",
             "Implementiere den neuen Endpunkt für die Suche",
             "Kannst du server/src/t3.ts refaktorieren?",
@@ -466,8 +466,9 @@ class SettlePolicyTest {
     @Test
     fun inspectRetainsMainPinnedChangedFollowUpApprovalPartialUnsafeAndFailedThreads() {
         val cases = listOf<Pair<String, JSONObject>>(
-            "main thread title" to completedSnapshot(threadOverrides = mapOf("title" to "T3 Talk · Personal Assistant")),
-            "main thread bare title" to completedSnapshot(threadOverrides = mapOf("title" to "T3 Talk")),
+            "main thread title" to completedSnapshot(threadOverrides = mapOf("title" to "Purple Prompt · Personal Assistant")),
+            "legacy main thread" to completedSnapshot(threadOverrides = mapOf("title" to "T3 Talk · Personal Assistant")),
+            "main thread bare title" to completedSnapshot(threadOverrides = mapOf("title" to "Purple Prompt")),
             "main flag true" to completedSnapshot(threadOverrides = mapOf("main" to true)),
             "already settled boolean" to completedSnapshot(threadOverrides = mapOf("settled" to true)),
             "already settled timestamp" to completedSnapshot(threadOverrides = mapOf("settledAt" to "2026-12-17T15:00:06.000Z")),

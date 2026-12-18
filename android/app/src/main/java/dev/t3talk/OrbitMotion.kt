@@ -28,6 +28,7 @@ internal class OrbitMotion {
     val energy get() = low
     val accent get() = (high - low).coerceIn(-.4f, .4f)
     val colorMix get() = speech
+    val activity get() = listening
     val brightness get() = (luminosity + .17f * waiting * sin(phase * 2.5f)).coerceIn(.2f, 1f)
     val moving get() = flow > .008f || high > .003f || low > .003f
 

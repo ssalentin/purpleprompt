@@ -258,7 +258,7 @@ describe("voice lookup heuristic", () => {
       "Order more coffee beans please",
       "Clear my drafts folder",
       "Send a reply thanking them",
-      "Prüfe bitte die Tests in T3 Talk",
+      "Prüfe bitte die Tests in Purple Prompt",
       "Fix bitte den Login-Bug im Backend",
       "Implementiere den neuen Endpunkt für die Suche",
       "Kannst du server/src/t3.ts refaktorieren?",

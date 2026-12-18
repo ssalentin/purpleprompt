@@ -126,6 +126,6 @@ internal class Api31AudioBridge(
     }
 
     private companion object {
-        const val TAG = "T3TalkCallAudio"
+        const val TAG = "PurplePromptCallAudio"
     }
 }

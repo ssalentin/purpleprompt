@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# T3 Talk for Linux. Run as the user who runs T3 Code, from the extracted kit or a clone.
+# Purple Prompt for Linux. Run as the user who runs T3 Code, from the extracted kit or a clone.
 set -euo pipefail
 umask 077
 cd -- "$(dirname -- "$0")"
 case " $* " in
   *" --help "*|*" -h "*) cat <<'HELP'
-T3 Talk • GPT-Live for Android
+Purple Prompt • GPT-Live for Android
 
   ./install.sh                         Guided install or safe update
   ./install.sh --check                 Read-only diagnosis, no pairing or restart
@@ -50,7 +50,7 @@ esac
 for cmd in curl sha256sum tar xz; do
   command -v "$cmd" >/dev/null || { echo "Install $cmd or provide Node.js 22.18+, then retry." >&2; exit 1; }
 done
-echo "Setting up Node.js $node_version in your T3 Talk directory…"
+echo "Setting up Node.js $node_version in your Purple Prompt directory…"
 parent=$(dirname "$runtime")
 mkdir -p "$parent"
 tmp=$(mktemp -d "$parent/.download.XXXXXXXX")

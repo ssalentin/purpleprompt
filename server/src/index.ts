@@ -19,7 +19,7 @@ server.once("close", () => settler.stop());
 server.once("close", runtime.close);
 server.listen(config.port, "127.0.0.1", () => {
   void t3.catalog().catch(() => undefined);
-  console.log("T3 Talk listening on loopback", config.port, config.live.mode, config.mcp.access);
+  console.log("Purple Prompt listening on loopback", config.port, config.live.mode, config.mcp.access);
 });
 for (const name of ["SIGINT", "SIGTERM"]) process.on(name, () => {
   runtime.close();

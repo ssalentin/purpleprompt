@@ -1,5 +1,5 @@
 [Unit]
-Description=T3 Talk voice gateway
+Description=Purple Prompt voice gateway
 After=network.target t3code.service
 
 [Service]

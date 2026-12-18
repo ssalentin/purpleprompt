@@ -22,7 +22,7 @@ class UpdatesTest {
 
     @Test fun publicRequestIsIndependentOfThePairedDevice() {
         val request = ReleaseFeed.request()
-        assertEquals("https://api.github.com/repos/ssalentin/t3talk/releases/latest", request.url.toString())
+        assertEquals("https://api.github.com/repos/ssalentin/purpleprompt/releases/latest", request.url.toString())
         assertEquals("GET", request.method)
         assertEquals(setOf("Accept", "User-Agent"), request.headers.names())
         assertNull(request.body)

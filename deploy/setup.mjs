@@ -16,7 +16,7 @@ const root = dirname(dirname(script));
 const service = "t3talk.service";
 const localMcp = "http://127.0.0.1:3773/mcp";
 const built = "dist/src/index.js";
-const apkName = "T3-Talk.apk";
+const apkName = "Purple-Prompt.apk";
 const accessModes = ["full-access", "auto", "approval-required"];
 const servePort = 8443;
 const source = join(root, "server");
@@ -60,7 +60,7 @@ export function endpoint(raw) {
   try { parsed = new URL(url); } catch { fail("Enter a private HTTPS address, for example https://talk.example.net."); }
   if (!/^https:\/\/[a-zA-Z0-9.:[\]-]+(?:\/[A-Za-z0-9_~-][A-Za-z0-9_.~-]*)*$/.test(url) ||
       parsed.hostname === "localhost" || parsed.hostname.startsWith("127.") || parsed.hostname === "[::1]" ||
-      /\/(?:mcp|setup|healthz|t3talk\.apk)$/i.test(parsed.pathname))
+      /\/(?:mcp|setup|healthz|purpleprompt\.apk|t3talk\.apk)$/i.test(parsed.pathname))
     fail("Use the private HTTPS address of the voice service, without /mcp, query parameters or credentials.");
   return parsed.href.replace(/\/+$/, "");
 }
@@ -143,7 +143,7 @@ async function mcpTest(release, env) {
   if (!projects.projects?.length) fail("Add a project to T3 Code, then rerun ./install.sh.");
 }
 
-async function prepareRelease(releases, apk, previous) {
+async function prepareRelease(releases, apk, previous, installedName) {
   mkdirSync(releases, { recursive: true, mode: 0o700 });
   const dir = mkdtempSync(join(releases, "talk-"));
   try {
@@ -165,8 +165,8 @@ async function prepareRelease(releases, apk, previous) {
       mkdirSync(dirname(join(dir, name)), { recursive: true });
       cpSync(join(from, name), join(dir, name), { recursive: true });
     }
-    if (apk) copyFileSync(apk, join(dir, apkName), constants.COPYFILE_EXCL);
-    else if (previous && existsSync(join(previous, apkName))) copyFileSync(join(previous, apkName), join(dir, apkName));
+    if (apk) copyFileSync(apk, join(dir, installedName), constants.COPYFILE_EXCL);
+    else if (previous && existsSync(join(previous, installedName))) copyFileSync(join(previous, installedName), join(dir, installedName));
     rmSync(work, { recursive: true, force: true });
     return dir;
   } catch (e) { rmSync(dir, { recursive: true, force: true }); throw e; }
@@ -190,8 +190,8 @@ export function printPairing(url, dir, qr, print, apk = true) {
   }
   print(url);
   print("Private link · valid once for 10 minutes · do not share or post screenshots.");
-  print(apk ? "Open on Android, install the APK, return to that page and tap Open T3 Talk."
-    : "Install the APK separately, then open the link on Android and tap Open T3 Talk.");
+  print(apk ? "Open on Android, install the APK, return to that page and tap Open Purple Prompt."
+    : "Install the APK separately, then open the link on Android and tap Open Purple Prompt.");
 }
 
 
@@ -214,14 +214,14 @@ export async function setup(args, io = {}) {
     const choice = (await prompt(q + (yes ? " [Y/n]" : " [y/N]"))).toLowerCase();
     return choice === "" ? yes : ["j","y","yes","ja"].includes(choice);
   };
-  print("\nT3 Talk   /   GPT-Live on Android\n");
+  print("\nPurple Prompt   /   GPT-Live on Android\n");
   requirePrivate(dirname(conf), true);
   requirePrivate(conf);
   requirePrivate(base, true);
   requirePrivate(releases, true);
   const installed = optional(current);
   if (installed && (!installed.isSymbolicLink() || dirname(resolve(base, readlinkSync(current))) !== releases))
-    fail("The current installation is not a T3 Talk release link. Check " + current + ".");
+    fail("The current installation is not a Purple Prompt release link. Check " + current + ".");
   const previous = installed ? resolve(base, readlinkSync(current)) : null;
   if (previous) requirePrivate(previous, true);
   const existing = existsSync(conf);
@@ -259,10 +259,10 @@ export async function setup(args, io = {}) {
       fail("HTTPS did not reach this voice service. Check the private DNS name, TLS and proxy to " + localUrl + ". Then retry.");
     ok("Private HTTPS reaches this service");
     if (verifyApk) {
-      const apk = await probe(address + "/t3talk.apk", { method:"HEAD" });
+      const apk = await probe(address + "/purpleprompt.apk", { method:"HEAD" });
       const stored = optional(env.TALK_APK);
       if (!stored?.isFile() || !apk?.size || stored.size !== apk.size || apk.type !== "application/vnd.android.package-archive")
-        fail("Android download check failed. Check TALK_APK and the proxy for /t3talk.apk.");
+        fail("Android download check failed. Check TALK_APK and the proxy for /purpleprompt.apk.");
       ok("Android APK available");
     }
   };
@@ -333,7 +333,7 @@ export async function setup(args, io = {}) {
     if (!kit) check(!!find("npm"), "npm for the source build", "Use the Linux kit or install npm.");
   }
   if (options.check && previous) {
-    check(wasActive, "T3 Talk running", "Run systemctl --user start t3talk.service.");
+    check(wasActive, "Purple Prompt running", "Run systemctl --user start t3talk.service.");
     if (wasActive) await liveHealth(0, !!env.TALK_APK);
   }
   if (failures.length) fail("Fix the items marked ×, then rerun ./install.sh --check.");
@@ -369,7 +369,7 @@ export async function setup(args, io = {}) {
     for (const name of ["CODEX_HOME","T3CODE_HOME"]) if (process.env[name]) contents += envLine(name, process.env[name]);
     env = parseEnv(contents);
   }
-  print("\n" + (previous ? "Update" : "Install") + " T3 Talk · " + address);
+  print("\n" + (previous ? "Update" : "Install") + " Purple Prompt · " + address);
   print("T3 access · " + access + ". A paired phone can run tasks with these permissions.");
   if (previous) warn("Keeping your settings, pairings and project history. The voice service will restart.");
   if (!await confirm("Continue?")) { print("Cancelled. No changes made."); return; }
@@ -384,7 +384,10 @@ export async function setup(args, io = {}) {
   };
   try {
     if (!previous && optional(unit)) fail("An existing systemd unit is present. Check " + unit + " before installing.");
-    release = await stage(releases, apk, previous);
+    // An upgrade must keep the original TALK_APK path without rewriting private settings.
+    const legacy = "T3-Talk.apk";
+    const installedName = env.TALK_APK === join(current, legacy) ? legacy : apkName;
+    release = await stage(releases, apk, previous, installedName);
     ok("Prepared voice service");
     try { await testMcp(release, { ...env, TALK_STATE: env.TALK_STATE || join(home, ".local/state/t3talk") }); }
     catch (e) {
@@ -428,7 +431,7 @@ export async function setup(args, io = {}) {
     mustSystem("is-active", "--quiet", service);
     if (!previous) await pair();
     else print("\nUpdated. Open the APK over the installed app to keep pairing." +
-      (env.TALK_APK ? "\n" + address + "/t3talk.apk" : "") + "\nFor another phone run ./install.sh --pair.");
+      (env.TALK_APK ? "\n" + address + "/purpleprompt.apk" : "") + "\nFor another phone run ./install.sh --pair.");
   } catch (error) {
     if (serveCreated) {
       const routes = status();

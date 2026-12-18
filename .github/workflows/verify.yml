@@ -1,4 +1,4 @@
-name: Verify T3 Talk
+name: Verify Purple Prompt
 on:
   workflow_dispatch:
     inputs:

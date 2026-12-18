@@ -1,7 +1,7 @@
 import { normalize, type Project } from "./routing.js";
 
 const labels: Record<string, string> = {
-  "personal assistant": "Personal Assistant", "t3talk": "T3 Talk", "no project": "No Project",
+  "personal assistant": "Personal Assistant", "t3talk": "T3 Talk", "purpleprompt": "Purple Prompt", "no project": "No Project",
 };
 
 function projectLabel(project: Project, limit = 68) {

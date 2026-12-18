@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Post-build APK verifier for T3 Talk.
+"""Post-build APK verifier for Purple Prompt.
 
 Validates merged AndroidManifest.xml, voice-interaction and security XML
 resources, assistant role qualification, foreground service declarations,
@@ -1093,7 +1093,7 @@ def default_apk_path(repo_root: Path, release: bool) -> Path:
 
 def main(argv: list[str] | None = None) -> int:
     repo_root = Path(__file__).resolve().parents[1]
-    parser = argparse.ArgumentParser(description="Verify built T3 Talk Android APK.")
+    parser = argparse.ArgumentParser(description="Verify built Purple Prompt Android APK.")
     parser.add_argument("apk", nargs="?", type=Path, help="Path to APK (defaults to build output)")
     parser.add_argument("--release", action="store_true",
                         help="Enforce non-debuggable dev.t3talk package signed with a non-debug certificate")

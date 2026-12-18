@@ -6,17 +6,19 @@
 
 ### Android app (APK)
 
-No changes yet.
+- T3 Talk is now **Purple Prompt**. The speech bubble icon, typography and voice ring distinguish ready, listening and speaking. Help and update checks use the new GitHub URL. [#6](https://github.com/ssalentin/purpleprompt/issues/6)
+- Download **Purple-Prompt.apk** manually and install it over the existing app to keep settings and pairings. The 0.8.0 update checker cannot follow the repository redirect. Direct connections need only the APK.
 
 ### Server (Linux kit)
 
-No changes yet.
+- The installer, voice assistant and pairing pages use Purple Prompt. Existing private download links, device access and project history are preserved. [#6](https://github.com/ssalentin/purpleprompt/issues/6)
+- For the new service branding, run `./install.sh` from **Purple-Prompt-linux.tar.gz** between calls. The APK and service remain compatible with 0.8.0 in either update order.
 
 ## 0.8.0 · Android diagnostics and update checks
 
-- Check microphone permission, speech services and T3 access in Android Settings → Diagnostics without starting a call. [#1](https://github.com/ssalentin/t3talk/issues/1)
-- Compare the Android app and paired service with the stable GitHub release on demand in Settings → Updates. [#2](https://github.com/ssalentin/t3talk/issues/2)
-- T3 Talk is available under the MIT License, included with the Android APK and Linux kit. [#3](https://github.com/ssalentin/t3talk/issues/3)
+- Check microphone permission, speech services and T3 access in Android Settings → Diagnostics without starting a call. [#1](https://github.com/ssalentin/purpleprompt/issues/1)
+- Compare the Android app and paired service with the stable GitHub release on demand in Settings → Updates. [#2](https://github.com/ssalentin/purpleprompt/issues/2)
+- T3 Talk is available under the MIT License, included with the Android APK and Linux kit. [#3](https://github.com/ssalentin/purpleprompt/issues/3)
 
 ## 0.7.0 · Clearer headings for voice tasks
 
@@ -38,7 +40,7 @@ No changes yet.
 - The microphone can capture the first words during WebRTC negotiation. A single-use Codex helper and T3 event notifications reduce waiting. [Measurements and limitations](docs/latency.md).
 - Short metadata questions use MCP directly. T3 generates titles for new side tasks. Pending Auto-Settle checks can resume after a restart.
 
-This release includes the 0.4 development builds and 0.5.0 private preview. Install over an existing app signed with the same certificate. Run `./install.sh` from the new [Linux kit](https://github.com/ssalentin/t3talk/releases/latest) to update the service.
+This release includes the 0.4 development builds and 0.5.0 private preview. Install over an existing app signed with the same certificate. Run `./install.sh` from the new [Linux kit](https://github.com/ssalentin/purpleprompt/releases/latest) to update the service.
 
 ## 0.3.0
 

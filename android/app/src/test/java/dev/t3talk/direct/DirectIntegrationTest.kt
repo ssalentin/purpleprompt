@@ -29,7 +29,7 @@ class DirectIntegrationTest {
     private val json = "application/json".toMediaType()
 
     private fun approve(): DeviceCredentials {
-        val login = T3Login(clientName = "T3 Talk local integration test")
+        val login = T3Login(clientName = "Purple Prompt local integration test")
         try {
             val url = login.begin("$base/mcp").toHttpUrl()
             check(url.host == "127.0.0.1" && url.port == 3773 && url.encodedPath == "/oauth/mcp/authorize")
@@ -37,7 +37,7 @@ class DirectIntegrationTest {
             for (key in url.queryParameterNames) params.put(key, url.queryParameter(key))
             val permissions = listOf("orchestration:read", "orchestration:operate", "settings:write", "source-control:write")
             val cli = ProcessBuilder(listOf("t3", "auth", "pairing", "create") +
-                permissions.flatMap { listOf("--scope", it) } + listOf("--label", "T3 Talk integration",
+                permissions.flatMap { listOf("--scope", it) } + listOf("--label", "Purple Prompt integration",
                     "--ttl", "2m", "--json")).start()
             if (!cli.waitFor(25, TimeUnit.SECONDS)) { cli.destroyForcibly(); error("Local T3 CLI timed out") }
             check(cli.exitValue() == 0) { "Local T3 approval unavailable. Exit " + cli.exitValue() }

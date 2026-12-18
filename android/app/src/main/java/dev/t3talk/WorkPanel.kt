@@ -54,7 +54,7 @@ internal class WorkPanel(context: Context, private val open: () -> Unit) : Linea
         gravity = Gravity.CENTER_VERTICAL
         pad(if (narrow) 12 else 16, if (compact) 10 else 13)
         minimumHeight = context.dp(if (compact) 52 else 60)
-        background = context.press(0x0dffffff, 21, 0x1bffffff)
+        background = context.press(quiet, 22, 0x1bffffff)
         isFocusable = true
         setOnClickListener { open() }
         add(strip)

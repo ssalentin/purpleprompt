@@ -56,7 +56,7 @@ afterEach(async () => {
   }
 });
 
-async function makeTempDir(prefix = "t3talk-gateway-test-"): Promise<string> {
+async function makeTempDir(prefix = "purpleprompt-gateway-test-"): Promise<string> {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), prefix));
   tempDirs.push(dir);
   return dir;
@@ -175,7 +175,7 @@ class FakeT3Transport implements T3Transport {
     this.on("t3_project_list", () => ({
       projects: [
         { id: "proj-default", title: "Personal Assistant" },
-        { id: "proj-talk", title: "T3 Talk" },
+        { id: "proj-talk", title: "Purple Prompt" },
         { id: "proj-archived", title: "Old Project", archivedAt: "2026-01-01T00:00:00Z" },
         { id: "proj-deleted", title: "Deleted Project", deletedAt: "2026-01-02T00:00:00Z" },
       ],
@@ -418,7 +418,7 @@ describe("pairing links, setup page, handset trust, and origin gate", () => {
     assertSecurityHeaders(before.headers, before.text);
     assert.match(String(before.headers["content-type"]), /^text\/html\b/i);
     assert.doesNotMatch(before.text, /action="\.\/setup"/);
-    assert.doesNotMatch(before.text, /href="\.\/t3talk\.apk"/);
+    assert.doesNotMatch(before.text, /href="\.\/purpleprompt\.apk"/);
     assert.doesNotMatch(before.text, /#pair=/);
 
     // Pairing a device must not change the unverified setup page (no pairing-state oracle).
@@ -966,14 +966,14 @@ describe("APK download handling", () => {
   it("offers an update rather than pairing again to a linked handset", () => {
     const linked = setupPage("https://talk.example.org", true, true, true);
     assert.ok(linked.includes("Update für Android laden"));
-    assert.ok(linked.includes('href="./t3talk.apk"'));
+    assert.ok(linked.includes('href="./purpleprompt.apk"'));
     assert.doesNotMatch(linked, /Kopplungslink erstellen|<form|#pair=|t3talk:\/\/pair/);
     const fresh = setupPage("https://talk.example.org", true, true, false);
     assert.match(fresh, /Kopplungslink erstellen/);
     assert.doesNotMatch(fresh, /Update für Android laden/);
   });
 
-  it("serves HEAD and GET /t3talk.apk with exact binary content even with browser headers", async () => {
+  it("serves legacy HEAD and new GET downloads with exact binary content even with browser headers", async () => {
     const dir = await makeTempDir("t3talk-apk-");
     const apkPath = path.join(dir, "sample.apk");
     const apkBytes = Buffer.from([0x50, 0x4b, 0x03, 0x04, 0xde, 0xad, 0xbe, 0xef, 0x00, 0x01]);
@@ -983,7 +983,7 @@ describe("APK download handling", () => {
 
     const page = await httpRequest(gw.listenUrl, "GET", "/");
     assert.equal(page.status, 200);
-    assert.match(page.text, /href="\.\/t3talk\.apk"/);
+    assert.match(page.text, /href="\.\/purpleprompt\.apk"/);
 
     const head = await httpRequest(gw.listenUrl, "HEAD", "/t3talk.apk", {
       headers: { "Sec-Fetch-Site": "same-origin" },
@@ -992,10 +992,10 @@ describe("APK download handling", () => {
     assertSecurityHeaders(head.headers);
     assert.equal(head.headers["content-type"], "application/vnd.android.package-archive");
     assert.equal(head.headers["content-length"], String(apkBytes.length));
-    assert.equal(head.headers["content-disposition"], 'attachment; filename="T3-Talk.apk"');
+    assert.equal(head.headers["content-disposition"], 'attachment; filename="Purple-Prompt.apk"');
     assert.equal(head.body.length, 0);
 
-    const get = await httpRequest(gw.listenUrl, "GET", "/t3talk.apk", {
+    const get = await httpRequest(gw.listenUrl, "GET", "/purpleprompt.apk", {
       headers: { "Sec-Fetch-Site": "same-origin" },
     });
     assert.equal(get.status, 200);
@@ -1191,7 +1191,7 @@ describe("gateway API routes with fake T3 transport and fake live", () => {
       listBody.threads.map((t) => t.id),
       ["t-sub", "t-live", "t-done"],
     );
-    assert.equal(listBody.threads[0].project, "T3 Talk");
+    assert.equal(listBody.threads[0].project, "Purple Prompt");
     assert.equal(listBody.threads[0].children, 1);
     assert.equal(listBody.threads[1].children, 1);
     assert.equal(listBody.activeCount, 1);
@@ -1369,7 +1369,7 @@ describe("gateway API routes with fake T3 transport and fake live", () => {
       thread: {
         threadId: "thread-1",
         projectId: "proj-talk",
-        title: "T3 Talk",
+        title: "Purple Prompt",
         model: "gpt-5.4",
         status: "running",
         activeRunId: "run-1",
@@ -1385,12 +1385,12 @@ describe("gateway API routes with fake T3 transport and fake live", () => {
     const authA = { Authorization: `Bearer ${devA.token}` };
     const authB = { Authorization: `Bearer ${devB.token}` };
 
-    // Launch with spoken project resolution (auto -> T3 Talk) + explicit model/provider.
+    // Launch with spoken project resolution (auto -> Purple Prompt) + explicit model/provider.
     const launchPayload = {
       sessionId: "sess-1",
       requestId: "req-1",
       projectId: "auto",
-      message: "Prüfe bitte die Tests in T3 Talk",
+      message: "Prüfe bitte die Tests in Purple Prompt",
       model: "gpt-5.4",
       provider: "openai",
     };
@@ -1441,7 +1441,7 @@ describe("gateway API routes with fake T3 transport and fake live", () => {
     assert.equal(listProjects.status, 200);
     assert.equal(listProjects.json().watching, false);
     assert.match(String(listProjects.json().text), /Personal Assistant/);
-    assert.match(String(listProjects.json().text), /T3 Talk/);
+    assert.match(String(listProjects.json().text), /Purple Prompt/);
 
     // Explicit POST /v1/interrupt forwards threadId, requestId, runId, stop: true.
     const stopRes = await httpRequest(gw.listenUrl, "POST", "/v1/interrupt", {

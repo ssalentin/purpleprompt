@@ -63,7 +63,7 @@ internal class CompactBar(
         val description = top.add(context.line(false), 0, WRAP, 1f, start = 2, end = 2)
         state = description.add(context.label("Verbinde …", 17, light, true).single(), WIDE, 24)
         state.setAutoSizeTextTypeUniformWithConfiguration(11, 17, 1, TypedValue.COMPLEX_UNIT_SP)
-        subtitle = description.add(context.label("T3 Talk", 12, lilac).single(), top = 1)
+        subtitle = description.add(context.label("", 12, lilac).single().apply { ellipsize = android.text.TextUtils.TruncateAt.MIDDLE }, top = 1)
         top.add(context.circle(R.drawable.expand, "Vollbild", 21, 48, lilac, Color.TRANSPARENT, expand), 48, 48)
         mute = top.add(context.circle(R.drawable.mic_off, "Stummschalten", 21, 48) {
             if (Talk.call != null) CallService.action(context, CallService.MUTE)
@@ -104,9 +104,9 @@ internal class CompactBar(
         val voice = context.callLabel(status)
         if (state.text != voice) state.text = voice
         val elapsed = call?.began?.takeIf { it > 0L }?.let { (SystemClock.elapsedRealtime() - it) / 1000 }
-        val clock = if (elapsed == null) "T3 Talk" else String.format(Locale.ROOT, "T3 Talk  ·  %02d:%02d", elapsed / 60, elapsed % 60)
-        if (subtitle.text != clock) subtitle.text = clock
         val project = Talk.target?.title ?: Talk.catalog?.project(Talk.projectId) ?: "GPT-Live"
+        val clock = if (elapsed == null) project else String.format(Locale.ROOT, "%s · %02d:%02d", project, elapsed / 60, elapsed % 60)
+        if (subtitle.text != clock) subtitle.text = clock
         val work = call?.let { WorkStatus.current(it.jobs.entries, it.sending, Talk.catalog) }
         val visible = work?.takeUnless { call?.navigation == true || call?.buffered == true }
         val info = when {
@@ -138,7 +138,7 @@ internal class CompactBar(
             muted || call?.navigation == true -> Orbit.Mode.MUTED
             call?.finishing == true -> Orbit.Mode.SPEAKING
             call?.listening != true -> Orbit.Mode.CONNECTING
-            status == "T3 spricht" -> Orbit.Mode.SPEAKING
+            status == "Ich antworte" -> Orbit.Mode.SPEAKING
             else -> Orbit.Mode.LISTENING
         }
         val color = visible?.tone?.color ?: if (muted) pink else if (call?.listening == true) green else lilac

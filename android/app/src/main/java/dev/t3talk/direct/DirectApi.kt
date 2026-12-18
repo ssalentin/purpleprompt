@@ -129,7 +129,7 @@ internal class DirectApi(
             thread.string("deletedAt") != null || thread.string("archivedAt") != null ||
             thread.optBoolean("archived") || main && thread.string("parentThreadId") != null &&
             thread.string("relationshipToParent") != "fork") {
-            throw Problem("thread", "Wähle den Thread in T3 Talk neu aus.")
+            throw Problem("thread", "Wähle den Thread in Purple Prompt neu aus.")
         }
         return thread
     }

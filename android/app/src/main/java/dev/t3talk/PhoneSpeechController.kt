@@ -956,7 +956,7 @@ internal class PhoneSpeechController(
 
     private fun asrErrorMessage(errorCode: Int): String = when (errorCode) {
         SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS ->
-            "Der Mikrofonzugriff für die Spracherkennung fehlt. Erlaube T3 Talk und dem Android-Sprachdienst das Mikrofon in den App-Einstellungen."
+            "Der Mikrofonzugriff für die Spracherkennung fehlt. Erlaube Purple Prompt und dem Android-Sprachdienst das Mikrofon in den App-Einstellungen."
 
         SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED,
         SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE,

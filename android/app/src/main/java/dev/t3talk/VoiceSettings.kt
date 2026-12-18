@@ -129,7 +129,7 @@ internal class VoiceSettings(private val host: MainActivity) {
             val sub = when (id) {
                 "natural" -> "Kurz und passend zur gewählten Sprache."
                 "personal" -> s.salutation.ifBlank { "Gib einen Satz vor. Die Formulierung kann variieren." }
-                else -> "T3 Talk wartet, bis du etwas sagst."
+                else -> "Purple Prompt wartet, bis du etwas sagst."
             }
             p.column.add(row(0, name, sub, checked = s.greeting == id) {
                 if (id == "personal") {
@@ -188,7 +188,7 @@ internal class VoiceSettings(private val host: MainActivity) {
             result.fold({ data ->
                 val selected = if (data.account) data.selected else Talk.voice
                 if (data.account) {
-                    box.add(label("Hörproben von OpenAI. Die gewählte Stimme gilt für dein ChatGPT-Konto, auch außerhalb von T3 Talk.", 14, soft))
+                    box.add(label("Hörproben von OpenAI. Die gewählte Stimme gilt für dein ChatGPT-Konto, auch außerhalb von Purple Prompt.", 14, soft))
                     if (Talk.call != null) box.add(label("Hörproben sind nach dem Gespräch verfügbar.", 14, lilac), top = 8)
                 }
                 data.voices.sortedByDescending { it.id == selected }.forEach { voice ->
@@ -220,7 +220,7 @@ internal class VoiceSettings(private val host: MainActivity) {
     private fun chooseAccount(api: TalkApi, voice: SpokenVoice, language: String): Unit = with(host) {
         val p = open("Stimme übernehmen")
         p.column.add(label(voice.name, 24, lilac, true))
-        p.column.add(label("Ab dem nächsten Gespräch verwendet auch dein ChatGPT-Konto diese Stimme. Deine Sprache und Sprechweise bleiben Einstellungen von T3 Talk.", 15, soft), top = 12)
+        p.column.add(label("Ab dem nächsten Gespräch verwendet auch dein ChatGPT-Konto diese Stimme. Deine Sprache und Sprechweise bleiben Einstellungen von Purple Prompt.", 15, soft), top = 12)
         lateinit var accept: TextView
         accept = p.column.add(button("Im ChatGPT-Konto übernehmen") {
             if (Talk.api !== api || !accept.isEnabled) return@button

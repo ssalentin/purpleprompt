@@ -10,7 +10,7 @@ switch (cmd) {
     const code = store.issue();
     console.log("One use · expires in 10 minutes · open on your phone");
     console.log(pairingLink(config.baseUrl, code));
-    console.log("Or paste in T3 Talk");
+    console.log("Or paste in Purple Prompt");
     console.log(config.baseUrl + "/#pair=" + code);
     break;
   }

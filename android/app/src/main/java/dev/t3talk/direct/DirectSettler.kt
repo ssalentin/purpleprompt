@@ -143,7 +143,7 @@ internal class DirectSettler(
         const val MAX_AGE = 86_400_000L
         val workers by lazy {
             ScheduledThreadPoolExecutor(2) { task ->
-                Thread(task, "T3 Talk settle").apply { isDaemon = true }
+                Thread(task, "Purple Prompt settle").apply { isDaemon = true }
             }.apply {
                 setKeepAliveTime(45L, TimeUnit.SECONDS)
                 allowCoreThreadTimeOut(true)

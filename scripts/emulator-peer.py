@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Standalone offline T3 Talk + GPT-Live peer for Android emulator CI.
+"""Standalone offline Purple Prompt + GPT-Live peer for Android emulator CI.
 
 Binds HTTP and WebRTC UDP sockets strictly to 127.0.0.1 (default port 19131 for
 `adb reverse tcp:19131 tcp:19131`) and advertises `--host-candidate` (default
@@ -167,7 +167,7 @@ class EmulatorPeer:
             "activity": [{"text": "Build wird geprüft …", "time": ts, "kind": "command_execution"}],
         }
         self.counters["dispatches"] += 1
-        out = {"threadId": tid, "runId": run_id, "projectId": proj, "text": "Gestartet in T3 Talk.", "watching": True}
+        out = {"threadId": tid, "runId": run_id, "projectId": proj, "text": "Gestartet in Purple Prompt.", "watching": True}
         out["main"] = main
         if isinstance(rid, str) and rid:
             self.receipts[rid] = out
@@ -390,7 +390,7 @@ class EmulatorPeer:
 
 
 def main() -> None:
-    p = argparse.ArgumentParser(description="Offline synthetic T3 Talk peer for Android emulator CI")
+    p = argparse.ArgumentParser(description="Offline synthetic Purple Prompt peer for Android emulator CI")
     p.add_argument("--port", type=int, default=19131)
     p.add_argument("--host-candidate", default="10.0.2.2")
     args = p.parse_args()

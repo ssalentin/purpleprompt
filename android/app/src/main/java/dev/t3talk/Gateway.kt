@@ -82,6 +82,7 @@ internal data class Catalog(
 internal fun displayProject(title: String) = when (title.lowercase()) {
     "personal-assistant" -> "Personal Assistant"
     "no project" -> "No Project"
+    "purpleprompt" -> "Purple Prompt"
     "t3talk" -> "T3 Talk"
     else -> title.replaceFirstChar { it.uppercase() }
 }
@@ -100,7 +101,7 @@ internal data class Job(
     val answerId: String? = null, val answerNext: Int? = null, val subject: String? = null, val revision: String? = null,
 ) {
     // The main thread has one stable title across many different voice requests.
-    val taskTitle get() = subject?.takeIf { it.isNotBlank() } ?: title.removePrefix("T3 Talk · ").ifBlank { project }
+    val taskTitle get() = subject?.takeIf { it.isNotBlank() } ?: title.removePrefix("Purple Prompt · ").removePrefix("T3 Talk · ").ifBlank { project }
 
     // All views and counters use the same mutually exclusive category for a run.
     val phase get() = when {
@@ -324,7 +325,7 @@ internal class Gateway(internal val device: DeviceCredentials, private val cache
                         throw Problem(obj?.str("error") ?: "http", obj?.str("message")?.take(240)
                             ?: "Der Server antwortet mit HTTP " + response.code + ".")
                     }
-                    return obj ?: throw Problem("invalid", "Diese Adresse ist kein T3 Talk Server.")
+                    return obj ?: throw Problem("invalid", "Diese Adresse ist kein Purple Prompt Server.")
                 }
             } finally {
                 cancel?.setOnCancelListener(null)

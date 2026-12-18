@@ -83,7 +83,7 @@ export interface SettleOptions {
 }
 
 const LEAD_IN_RE =
-  /^(?:(?:aehm?|ähm?|mhm+|mm+|hm+|ah|ach(?: so)?|also|ja|gut|genau|na(?: gut)?|prima|danke|alles klar|super|und|dann|hey|hi|hallo|hello|guten (?:morgen|tag|abend)|servus|moin|okay|ok|du|sag mal|kurze frage|eine kurze frage|mal eine frage|quick question|excuse me|entschuldigung)(?: t3(?: talk| code)?)?[\s,.:!]+)+/iu;
+  /^(?:(?:aehm?|ähm?|mhm+|mm+|hm+|ah|ach(?: so)?|also|ja|gut|genau|na(?: gut)?|prima|danke|alles klar|super|und|dann|hey|hi|hallo|hello|guten (?:morgen|tag|abend)|servus|moin|okay|ok|du|sag mal|kurze frage|eine kurze frage|mal eine frage|quick question|excuse me|entschuldigung)(?: (?:t3(?: talk| code)?|purple prompt))?[\s,.:!]+)+/iu;
 
 const PROJECT_PREFIX_RE =
   /^(?:(?:in|im|bei|unter|fuer|for) (?:dem projekt |projekt |project )?[\p{L}\d_-]+(?: [\p{L}\d_-]+){0,2}\s*[:,]\s*)/iu;
@@ -485,7 +485,7 @@ export class AutoSettler {
       }
       prune = rows.length !== this.jobs.size;
     } catch {
-      console.warn("T3 Talk could not load pending settlements.");
+      console.warn("Purple Prompt could not load pending settlements.");
     } finally {
       this.restoring = false;
       if (prune) this.save();

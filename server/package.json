@@ -1,6 +1,6 @@
 {
-  "name": "t3talk-gateway",
-  "description": "A private voice bridge from T3 Talk to T3 Code",
+  "name": "purpleprompt-gateway",
+  "description": "A private voice bridge from Purple Prompt to T3 Code",
   "private": true,
   "type": "module",
   "version": "0.8.0",

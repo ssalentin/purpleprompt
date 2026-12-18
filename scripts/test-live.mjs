@@ -39,7 +39,7 @@ else env["TALK_TEST_" + mode.toUpperCase()] = "1";
 
 let device;
 try {
-  const credential = store.exchange(store.issue(), "T3 Talk · LiveIntegrationTest", false);
+  const credential = store.exchange(store.issue(), "Purple Prompt · LiveIntegrationTest", false);
   device = credential.device.id;
   writeFileSync(token, credential.token, { mode: 0o600, flag: "wx" });
   const test = spawn("./gradlew", ["--no-daemon", "--console=plain", ":app:testDebugUnitTest",

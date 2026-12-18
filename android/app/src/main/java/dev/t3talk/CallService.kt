@@ -78,7 +78,7 @@ class CallService : Service() {
         VoiceTiming.mark("service")
         val gateway = Talk.api
         if (gateway == null || checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-            finishCall("Bitte öffne T3 Talk und erlaube den Mikrofonzugriff.")
+            finishCall("Bitte öffne Purple Prompt und erlaube den Mikrofonzugriff.")
             return
         }
         try {
@@ -125,7 +125,7 @@ class CallService : Service() {
             overlay?.sync()
             Talk.notifyUi()
             wake = getSystemService(PowerManager::class.java)
-                .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "T3Talk:Conversation")
+                .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "PurplePrompt:Conversation")
                 .apply { setReferenceCounted(false) }
             renew.run()
         } catch (_: SecurityException) {
@@ -226,10 +226,10 @@ internal data class CallNotice(val title: String, val summary: String, val line:
         fun current(): CallNotice {
             val call = Talk.call
             val title = when {
-                call == null || call.began == 0L -> "T3 Talk verbindet …"
-                call.navigation -> "T3 Talk · Ansage läuft"
-                call.muted -> "T3 Talk · Stummgeschaltet"
-                else -> "T3 Talk · Im Gespräch"
+                call == null || call.began == 0L -> "Purple Prompt verbindet …"
+                call.navigation -> "Purple Prompt · Ansage läuft"
+                call.muted -> "Purple Prompt · Stummgeschaltet"
+                else -> "Purple Prompt · Im Gespräch"
             }
             val route = call?.route.orEmpty()
             val work = call?.let { WorkStatus.current(it.jobs.entries, it.sending, Talk.catalog) }

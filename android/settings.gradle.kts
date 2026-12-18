@@ -12,7 +12,7 @@ dependencyResolutionManagement {
         mavenCentral()
     }
 }
-rootProject.name = "T3Talk"
+rootProject.name = "PurplePrompt"
 include(":app")
 
 // The disposable-emulator helper is excluded from all normal builds.

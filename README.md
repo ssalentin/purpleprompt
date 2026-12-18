@@ -1,12 +1,14 @@
 <p align="center">
-  <img src="assets/t3talk.png" alt="T3 Talk. Talk to your T3 Code projects from Android." width="100%">
+  <img src="assets/purpleprompt.png" alt="Purple Prompt. Talk to your T3 Code projects from Android." width="100%">
 </p>
 
-# T3 Talk
+# Purple Prompt
 
-**Talk to [T3 Code](https://t3.codes/) from Android with GPT-Live.** Hold your assistant button and ask an agent to check a build. Keep your map on screen, interrupt with another question and hear the result when it’s ready. Pick up the same thread on your next call.
+**Call your coding agents.** Purple Prompt is an unofficial Android voice client for [T3 Code](https://t3.codes/). This independent project is not affiliated with, endorsed by or maintained by T3 Tools, Inc. or OpenAI.
 
-[**Download the Linux kit with Android APK**](https://github.com/ssalentin/t3talk/releases/latest/download/T3-Talk-linux.tar.gz) · [Android APK only](https://github.com/ssalentin/t3talk/releases/latest/download/T3-Talk.apk) · [Release notes and checksums](https://github.com/ssalentin/t3talk/releases/latest)
+Hold your assistant button and ask an agent to check a build. Keep your map on screen, interrupt with another question and hear the result when it’s ready. Pick up the same thread on your next call.
+
+[**Download the Linux kit with Android APK**](https://github.com/ssalentin/purpleprompt/releases/latest/download/Purple-Prompt-linux.tar.gz) · [Android APK only](https://github.com/ssalentin/purpleprompt/releases/latest/download/Purple-Prompt.apk) · [Release notes and checksums](https://github.com/ssalentin/purpleprompt/releases/latest)
 
 <p align="center">
   <img src="assets/screens/talk-en.webp" width="31%" alt="Listening while Gemini Neon checks an Android build">
@@ -30,9 +32,9 @@ You’ll need a Linux user session with systemd, [T3 Code’s built-in MCP](http
 Run this on the computer as the user who runs T3 Code.
 
 ```sh
-curl -fL https://github.com/ssalentin/t3talk/releases/latest/download/T3-Talk-linux.tar.gz -o T3-Talk-linux.tar.gz &&
-tar -xzf T3-Talk-linux.tar.gz &&
-cd T3-Talk &&
+curl -fL https://github.com/ssalentin/purpleprompt/releases/latest/download/Purple-Prompt-linux.tar.gz -o Purple-Prompt-linux.tar.gz &&
+tar -xzf Purple-Prompt-linux.tar.gz &&
+cd Purple-Prompt &&
 ./install.sh
 ```
 
@@ -41,10 +43,10 @@ The installer checks your setup, explains any fixes and asks before starting the
 ### 2. Scan once on Android
 
 1. Scan the terminal QR code with the camera on Android 8 or later. The link works once and expires in ten minutes.
-2. Tap **Download Android APK**, install it and return to the same page. Tap **Open T3 Talk**, check the server name and confirm. If your browser blocks the button, copy the link and choose **Set up T3 Talk → Paste pairing link** in the app.
+2. Tap **Download Android APK**, install it and return to the same page. Tap **Open Purple Prompt**, check the server name and confirm. If your browser blocks the button, copy the link and choose **Set up Purple Prompt → Paste pairing link** in the app.
 3. Choose a project, tap the microphone and grant microphone access. Try **“Which projects do I have in T3?”**
 
-Already paired? Install the new APK over the existing app to keep your settings. To update the service, run the installer from the new kit. To check a setup or pair another phone, use these commands in the extracted folder.
+**Upgrading from T3 Talk?** Download the APK manually from the [new release page](https://github.com/ssalentin/purpleprompt/releases/latest). The old update checker cannot follow the repository redirect. Install the new APK over the existing app to keep your settings. To update the service, run the installer from the new kit. To check a setup or pair another phone, use these commands in the extracted folder.
 
 | Command | What it does |
 | --- | --- |
@@ -56,11 +58,11 @@ Already paired? Install the new APK over the existing app to keep your settings.
 
 ### Android voice fallback
 
-**Already paired with the service?** Choose **Settings → Voice mode → Android voice** between calls. Your pairing, default project and main threads stay in place. Select **GPT-Live** to switch back. This helps if GPT-Live is unavailable and your T3 Talk service is still reachable.
+**Already paired with the service?** Choose **Settings → Voice mode → Android voice** between calls. Your pairing, default project and main threads stay in place. Select **GPT-Live** to switch back. This helps if GPT-Live is unavailable and your Purple Prompt service is still reachable.
 
-**No T3 Talk service?** Install the [standalone APK](https://github.com/ssalentin/t3talk/releases/latest/download/T3-Talk.apk). In T3 Code, open **Settings → Sharing & access** and copy the **MCP URL**. Use a phone-reachable HTTPS address ending in `/mcp`, such as a [T3 Connect or self-hosted address](https://t3.codes/docs/outside-agents). A computer’s `localhost` address won’t work on a phone.
+**No Purple Prompt service?** Install the [standalone APK](https://github.com/ssalentin/purpleprompt/releases/latest/download/Purple-Prompt.apk). In T3 Code, open **Settings → Sharing & access** and copy the **MCP URL**. Use a phone-reachable HTTPS address ending in `/mcp`, such as a [T3 Connect or self-hosted address](https://t3.codes/docs/outside-agents). A computer’s `localhost` address won’t work on a phone.
 
-In the app, tap **Set up T3 Talk → Paste MCP URL**, check the host, then approve your chosen permissions in the browser. This connects the phone directly to T3 using OAuth. It works without Codex voice access. Direct sign-in replaces the current connection on the phone and keeps separate project associations.
+In the app, tap **Set up Purple Prompt → Paste MCP URL**, check the host, then approve your chosen permissions in the browser. This connects the phone directly to T3 using OAuth. It works without Codex voice access. Direct sign-in replaces the current connection on the phone and keeps separate project associations.
 
 Android takes turns listening and speaking. It uses your phone’s speech recognition and text-to-speech services, which may process speech online. With Android voice, each spoken request goes to T3, including in No Project. The app never changes speech providers automatically.
 
@@ -69,6 +71,8 @@ Android takes turns listening and speaking. It uses your phone’s speech recogn
 Open **Settings → Diagnostics** to check microphone permission and Android speech services. Tap **Check connection** for a fresh T3 project lookup. GPT-Live via ChatGPT also checks access to the voice list. This starts no call or agent task and does not test audio, quota or API keys.
 
 In **Settings → Updates**, tap **Check for updates** to compare the Android app and paired service with the latest stable GitHub release. Direct connections only check the app. Older services may show an unknown version. Open the release to download and install updates manually.
+
+[Watch a sample call](assets/purpleprompt-demo-en.mp4) · [Deutsche Demo](assets/purpleprompt-demo.mp4)
 
 ## Pick up any thread
 
@@ -85,7 +89,7 @@ In **Settings → Updates**, tap **Check for updates** to compare the Android ap
 
 ## Use it hands-free
 
-Choose T3 Talk as your **default digital assistant** in Android settings. Some phones also need a separate gesture or power-button assignment. You can always start from the microphone button. The phone works on its own without Android Auto.
+Choose Purple Prompt as your **default digital assistant** in Android settings. Some phones also need a separate gesture or power-button assignment. You can always start from the microphone button. The phone works on its own without Android Auto.
 
 - **See what is happening.** The voice animation follows the conversation. A separate panel shows the current task, model and latest step. Questions that need your attention come first.
 - **Keep the map visible.** Switch between full screen and a draggable overlay. Allow display over other apps to keep floating controls when switching apps. Navigation prompts can pause the mic and playback when Android grants them audio focus.
@@ -99,7 +103,7 @@ The phone pairs with **one small service** running alongside T3 Code. It negotia
 
 ```mermaid
 flowchart LR
-    A["T3 Talk on Android"] <-->|"Private HTTPS · Tailscale recommended"| B["T3 Talk service"]
+    A["Purple Prompt on Android"] <-->|"Private HTTPS · Tailscale recommended"| B["Purple Prompt service"]
     subgraph Linux["Your Linux computer"]
         B <-->|"Local MCP + OAuth"| C["T3 Code · projects and threads"]
         B -->|"Session setup"| D["Signed-in Codex CLI"]
@@ -108,7 +112,7 @@ flowchart LR
     A <-->|"WebRTC audio"| E
 ```
 
-**ChatGPT through Codex** is the default. It uses an experimental Codex interface and depends on account eligibility and Codex version. Changing a ChatGPT voice affects the whole account and requires confirmation. **OpenAI API billing** is an [explicit alternative](docs/voice-service.md#choose-a-voice-provider) using a server-side key. T3 Talk never switches to paid API calls automatically.
+**ChatGPT through Codex** is the default. It uses an experimental Codex interface and depends on account eligibility and Codex version. Changing a ChatGPT voice affects the whole account and requires confirmation. **OpenAI API billing** is an [explicit alternative](docs/voice-service.md#choose-a-voice-provider) using a server-side key. Purple Prompt never switches to paid API calls automatically.
 
 ## Build from source
 
@@ -125,14 +129,12 @@ Debug builds install separately. Paste the installer’s link in the debug app, 
 
 ## Privacy
 
-Your chosen T3 environment receives the requests sent to agents. Its normal thread history and permissions apply. T3 Talk holds a short opening audio buffer in memory while connecting and saves no call recordings. Android Keystore protects stored credentials. Keep your private pairing link and QR code out of screenshots.
+Your chosen T3 environment receives the requests sent to agents. Its normal thread history and permissions apply. Purple Prompt holds a short opening audio buffer in memory while connecting and saves no call recordings. Android Keystore protects stored credentials. Keep your private pairing link and QR code out of screenshots.
 
 [Service guide](docs/voice-service.md) · [Verification](docs/testing.md) · [Security](SECURITY.md) · [Changes](CHANGELOG.md) · [Third-party notices](android/app/src/main/assets/notices/README.txt)
 
-T3 Talk is an independent community project. It is not affiliated with T3 Code or OpenAI.
-
 ## License and feedback
 
-T3 Talk is available under the [MIT License](LICENSE). Bundled dependencies retain their [own licenses](android/app/src/main/assets/notices/README.txt).
+Purple Prompt is available under the [MIT License](LICENSE). Bundled dependencies retain their [own licenses](android/app/src/main/assets/notices/README.txt).
 
-Report bugs and propose improvements in [GitHub Issues](https://github.com/ssalentin/t3talk/issues). Include your app and service versions and voice mode when relevant. Omit private links, server addresses and conversation content. See [Security](SECURITY.md) for private reports.
+Report bugs and propose improvements in [GitHub Issues](https://github.com/ssalentin/purpleprompt/issues). Include your app and service versions and voice mode when relevant. Omit private links, server addresses and conversation content. See [Security](SECURITY.md) for private reports.

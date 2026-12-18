@@ -1,16 +1,16 @@
 # Set up GPT-Live on your T3 Code computer
 
-[Back to T3 Talk](../README.md) · [Quick checks](#quick-checks) · [Android fallback](#android-voice-fallback) · [Signing](#sign-an-apk)
+[Back to Purple Prompt](../README.md) · [Quick checks](#quick-checks) · [Android fallback](#android-voice-fallback) · [Signing](#sign-an-apk)
 
 ## Guided installation
 
-Use the Linux user that runs T3 Code. The [Linux kit](https://github.com/ssalentin/t3talk/releases/latest/download/T3-Talk-linux.tar.gz) contains the installer, compiled voice service and signed Android app. The computer needs systemd user services, T3 Code with a project and the standard MCP endpoint enabled, and Codex CLI signed in with ChatGPT. Tested with T3 Code 0.1.15 and Codex CLI 0.177.1.
+Use the Linux user that runs T3 Code. The [Linux kit](https://github.com/ssalentin/purpleprompt/releases/latest/download/Purple-Prompt-linux.tar.gz) contains the installer, compiled voice service and signed Android app. The computer needs systemd user services, T3 Code with a project and the standard MCP endpoint enabled, and Codex CLI signed in with ChatGPT. Tested with T3 Code 0.1.15 and Codex CLI 0.177.1.
 
 **We recommend [Tailscale](https://tailscale.com/download)** on your phone and computer. Sign both into the same tailnet and allow the phone to reach the computer on TCP 8443. The installer offers private [Tailscale Serve](https://tailscale.com/kb/1312/serve). It checks for existing routes and leaves occupied ports alone.
 
 ```sh
-tar -xzf T3-Talk-linux.tar.gz
-cd T3-Talk
+tar -xzf Purple-Prompt-linux.tar.gz
+cd Purple-Prompt
 ./install.sh
 ```
 
@@ -18,7 +18,7 @@ Run as your regular T3 user. The installer checks the package files and the loca
 
 If needed, the installer downloads a pinned Node.js runtime into `~/.local/share/t3talk/runtime` and verifies its SHA-256 digest. The automatic runtime setup supports Linux x86-64 and arm64 with a compatible glibc and needs `curl`, `tar`, `xz` and `sha256sum`. An existing Node.js 22.18+ also works. The kit needs no system-wide npm installation.
 
-Scan the terminal QR code with Android’s camera, install the app, return to that page and tap **Open T3 Talk**. Check the displayed host and approve pairing. If your browser stays on the page, tap **Copy pairing link** and in the app choose **Set up T3 Talk → Paste pairing link**. The private link expires after ten minutes and can be used once. Keep it out of screenshots and shared terminal logs.
+Scan the terminal QR code with Android’s camera, install the app, return to that page and tap **Open Purple Prompt**. Check the displayed host and approve pairing. If your browser stays on the page, tap **Copy pairing link** and in the app choose **Set up Purple Prompt → Paste pairing link**. The private link expires after ten minutes and can be used once. Keep it out of screenshots and shared terminal logs.
 
 ## Quick checks
 
@@ -49,8 +49,8 @@ If you already operate a private HTTPS reverse proxy, route the service first an
 
 ## Choose a voice provider
 
-- **ChatGPT via Codex** is the default (`TALK_VOICE=chatgpt`). T3 Talk asks Codex to create a WebRTC session through its [experimental realtime interface](https://github.com/openai/codex/blob/rust-v0.177.1/codex-rs/app-server-protocol/src/protocol/v2/realtime.rs). Codex manages sign-in. Eligibility and model availability depend on the account and CLI version. Voice changes made through the account confirmation screen affect the ChatGPT account.
-- **OpenAI API** is an explicit alternative. Set `TALK_VOICE=api` and `OPENAI_API_KEY` in the private settings file. This uses [GPT-Live API billing](https://developers.openai.com/api/docs/models/gpt-live-1.1). The key stays on the server. T3 Talk never silently switches providers.
+- **ChatGPT via Codex** is the default (`TALK_VOICE=chatgpt`). Purple Prompt asks Codex to create a WebRTC session through its [experimental realtime interface](https://github.com/openai/codex/blob/rust-v0.177.1/codex-rs/app-server-protocol/src/protocol/v2/realtime.rs). Codex manages sign-in. Eligibility and model availability depend on the account and CLI version. Voice changes made through the account confirmation screen affect the ChatGPT account.
+- **OpenAI API** is an explicit alternative. Set `TALK_VOICE=api` and `OPENAI_API_KEY` in the private settings file. This uses [GPT-Live API billing](https://developers.openai.com/api/docs/models/gpt-live-1.1). The key stays on the server. Purple Prompt never silently switches providers.
 
 In both modes, the app exchanges audio with OpenAI over [WebRTC](https://developers.openai.com/api/docs/guides/voice-webrtc). The service handles session setup, transcribed requests, questions, results and background thread tracking.
 
@@ -58,9 +58,11 @@ In both modes, the app exchanges audio with OpenAI over [WebRTC](https://develop
 
 **With an existing pairing**, select **Settings → Voice mode → Android voice** between calls. Your phone handles speech while requests still use your paired service and its existing T3 project history. Choose **GPT-Live** to switch back. Android voice takes turns listening and speaking. Language packs and online processing depend on the installed speech provider.
 
-**Without a service**, install the [APK](https://github.com/ssalentin/t3talk/releases/latest/download/T3-Talk.apk). Copy a reachable HTTPS **MCP URL** from T3 Code’s **Settings → Sharing & access**. Use **Set up T3 Talk → Paste MCP URL → Continue in browser**. Review the T3 host and grant. This uses the [standard T3 outside-agent interface](https://t3.codes/docs/outside-agents) directly and stores separate thread associations on the device. It replaces the existing app connection. Use the voice mode selector above to preserve a service pairing. Direct mode requires the phone to be running to watch for results and settle work.
+**Without a service**, install the [APK](https://github.com/ssalentin/purpleprompt/releases/latest/download/Purple-Prompt.apk). Copy a reachable HTTPS **MCP URL** from T3 Code’s **Settings → Sharing & access**. Use **Set up Purple Prompt → Paste MCP URL → Continue in browser**. Review the T3 host and grant. This uses the [standard T3 outside-agent interface](https://t3.codes/docs/outside-agents) directly and stores separate thread associations on the device. It replaces the existing app connection. Use the voice mode selector above to preserve a service pairing. Direct mode requires the phone to be running to watch for results and settle work.
 
 ## Updates and device access
+
+Purple Prompt replaces T3 Talk. The Android package ID, pairing scheme, systemd unit and storage directories keep their existing identifiers for in-place upgrades. Version 0.8.0 does not follow GitHub redirects when checking for updates. Download the first renamed APK manually. Old private links to `/t3talk.apk` continue to work alongside `/purpleprompt.apk`.
 
 Run `./install.sh` from a freshly extracted kit. The installer keeps your settings, pairings and project history. The user service restarts, so finish the current call first. A failed startup or HTTPS check triggers a rollback to the previous service release. Open the new signed APK over the installed app on Android.
 
@@ -75,17 +77,17 @@ Service settings live in `~/.config/t3talk/env` with mode 600. See the [example]
 
 ## From a source checkout
 
-Run `./install.sh` in the repository root. This compiles the service with npm in a temporary directory. Add `--apk /path/to/T3-Talk.apk` on the initial install to offer a local APK download. Otherwise install the Android app separately. For a new API-only installation, create `~/.config/t3talk/env` from the example with mode 600 first. Configure your private HTTPS proxy, API provider and key. Use `./install.sh` without extra options to validate the existing configuration and install the service.
+Run `./install.sh` in the repository root. This compiles the service with npm in a temporary directory. Add `--apk /path/to/Purple-Prompt.apk` on the initial install to offer a local APK download. Otherwise install the Android app separately. For a new API-only installation, create `~/.config/t3talk/env` from the example with mode 600 first. Configure your private HTTPS proxy, API provider and key. Use `./install.sh` without extra options to validate the existing configuration and install the service.
 
 ## Thread titles
 
 The large heading in the call describes the current voice request. The service, or the phone in direct mode, selects a question or instruction from that request, drops common introductory phrases and shortens long sentences at a word boundary. This needs no extra model call. The same heading stays with the run in the task list and details, including side tasks and requests in a selected thread.
 
-For every new thread, Talk sends a separate fallback title to `t3_thread_launch` with `generateTitle: true`. T3 can replace it in the background. Follow-up requests preserve the existing thread name.
+For every new thread, Purple Prompt sends a separate fallback title to `t3_thread_launch` with `generateTitle: true`. T3 can replace it in the background. Follow-up requests preserve the existing thread name.
 
-On T3 Code 0.1.15, **Settings → Threads → Thread title instructions** can guide the language and format. For example, “Write the title in the language of the first request. Use three to eight words. Name the task and subject. Skip greetings and filler.” This preference may also affect other threads. Talk leaves it unchanged.
+On T3 Code 0.1.15, **Settings → Threads → Thread title instructions** can guide the language and format. For example, “Write the title in the language of the first request. Use three to eight words. Name the task and subject. Skip greetings and filler.” This preference may also affect other threads. Purple Prompt leaves it unchanged.
 
-When available, T3’s MCP event stream wakes the service on completion and questions. On older versions Talk uses `t3_thread_wait` or periodic reads. No T3 patch is required.
+When available, T3’s MCP event stream wakes the service on completion and questions. On older versions Purple Prompt uses `t3_thread_wait` or periodic reads. No T3 patch is required.
 
 ## Speed and memory
 
@@ -104,13 +106,13 @@ if [ ! -e "$TALK_KEYSTORE" ] && [ ! -e "$TALK_STORE_PASS_FILE" ]; then
     openssl rand -hex 32 > "$TALK_STORE_PASS_FILE"
     keytool -genkeypair -keystore "$TALK_KEYSTORE" -storetype PKCS12 \
         -alias t3talk -keyalg RSA -keysize 3072 -validity 10000 \
-        -dname "CN=T3 Talk Android" -storepass:file "$TALK_STORE_PASS_FILE"
+        -dname "CN=Purple Prompt Android" -storepass:file "$TALK_STORE_PASS_FILE"
 fi
 (cd android && ./gradlew :app:assembleRelease)
 scripts/sign-apk.sh
 ```
 
-The script checks the APK manifest, WebRTC libraries, alignment and signing certificate. It produces `dist/T3-Talk.apk` and `dist/T3-Talk.apk.sha256`. Omit `-PtalkServer` for a portable APK. Any server address supplied at build time is visible to anyone who downloads it.
+The script checks the APK manifest, WebRTC libraries, alignment and signing certificate. It produces `dist/Purple-Prompt.apk` and `dist/Purple-Prompt.apk.sha256`. Omit `-PtalkServer` for a portable APK. Any server address supplied at build time is visible to anyone who downloads it.
 
 
 ## Package a portable release
@@ -118,9 +120,9 @@ The script checks the APK manifest, WebRTC libraries, alignment and signing cert
 After signing the portable APK above, run these commands from the repository root. The packager verifies the signing identity, compares the payload against the unsigned release with a blank server address and checks the bundled third-party notices. It rebuilds the service with locked dependencies in a clean directory.
 
 ```sh
-python3 scripts/package-linux.py --apk dist/T3-Talk.apk
-(cd dist/public && sha256sum --check SHA256SUMS && tar -xzf T3-Talk-linux.tar.gz)
-node scripts/verify-kit.mjs dist/public/T3-Talk
+python3 scripts/package-linux.py --apk dist/Purple-Prompt.apk
+(cd dist/public && sha256sum --check SHA256SUMS && tar -xzf Purple-Prompt-linux.tar.gz)
+node scripts/verify-kit.mjs dist/public/Purple-Prompt
 ```
 
 The offline smoke test uses a temporary home and a loopback service. It exercises setup, QR generation, APK delivery, one-use pairing, update, retained access and revocation without changing the host’s services or calling a model.
