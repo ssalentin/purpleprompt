@@ -55,14 +55,6 @@ internal fun MainActivity.diagnostics() {
         }
         box.add(row(R.drawable.wave, ui("Live-Modell", "Live model"),
             listOfNotNull(settings?.model ?: model?.let(::liveName), catalog.source, report).joinToString(" · ")))
-        call?.setupMs?.let { ms ->
-            val method = when (call.startMethod) {
-                CallStart.INSTANT -> "Instant Connect"
-                CallStart.LOCAL -> ui("Auf dem Gerät vorbereitet", "Prepared on device")
-                CallStart.STANDARD -> ui("Standardstart", "Standard start")
-            }
-            box.add(row(R.drawable.timer, ui("Bis zur Live-Verbindung", "Time to live session"), "$ms ms · $method"))
-        }
         settings?.eagerness?.let {
             box.add(row(R.drawable.timer, ui("Bestätigter Antwortbeginn", "Confirmed reply timing"),
                 ui(replyTiming.getValue(it), it)))

@@ -6,13 +6,11 @@
 
 ### Android app (APK)
 
-- Install **Purple-Prompt.apk** over your current app to keep your pairing. With GPT-Live 1.2, the phone prepares WebRTC while the call screen is open. The microphone stays off until you start and the camera still requires a separate action. **Settings → Diagnostics** shows the actual start method and time to the Live session. [#14](https://github.com/ssalentin/purpleprompt/issues/14)
-- ChatGPT via Codex gets on-device preparation with service 0.9.2 or newer. OpenAI API Instant Connect needs both components at 0.9.3. Direct Android speech is unchanged.
+No changes yet.
 
 ### Server (Linux kit)
 
-- For **OpenAI API** calls, run `./install.sh` from **Purple-Prompt-linux.tar.gz** between calls, then install the APK. The paired service requests a single-use Instant Connect ticket for GPT-Live 1.2. The normal call path remains available if preparation is incomplete, expired or unavailable. Set `TALK_PREWARM=0` to disable server preparation. [#14](https://github.com/ssalentin/purpleprompt/issues/14)
-- ChatGPT continues to use the signed-in Codex account. No API key or server update is required for local preparation with a 0.9.2 service.
+No changes yet.
 
 ## 0.9.2 · GPT-Live 1.2 and camera calls
 

@@ -24,7 +24,7 @@ export async function listen(
         _meta: {
           "io.modelcontextprotocol/protocolVersion": version,
           "io.modelcontextprotocol/clientCapabilities": {},
-          "io.modelcontextprotocol/clientInfo": { name: "purpleprompt", version: "0.9.3" },
+          "io.modelcontextprotocol/clientInfo": { name: "purpleprompt", version: "0.9.2" },
         },
         // The requested thread can itself be a subagent. Only the exact id wakes the observer.
         name, arguments: { threadIds: [threadId], includeSubagentChildren: true },

@@ -7,7 +7,7 @@ import { gateway } from "./server.js";
 
 process.umask(0o077);
 const config = loadConfig();
-const runtime = createLiveRuntime(config.live, config.prewarm);
+const runtime = createLiveRuntime(config.live, process.env.TALK_PREWARM !== "0");
 mkdirSync(config.stateDir, { recursive: true, mode: 0o700 });
 const transport = new McpClient(config.mcp);
 const settler = new AutoSettler(transport, {

@@ -113,11 +113,7 @@ When available, T3’s MCP event stream wakes the service on completion and ques
 
 ## Speed and memory
 
-In ChatGPT mode the service prepares one single-use Codex helper. With APK 0.9.3 and service 0.9.2 or newer, the phone can prepare its GPT-Live 1.2 WebRTC offer locally. Codex receives the offer only when you start the call.
-
-With **OpenAI API** access, update the service to 0.9.3 first and then the phone. For [Instant Connect](https://developers.openai.com/api/docs/guides/voice-webrtc#use-instant-connect), a paired phone with microphone permission can post an offer to `/v1/connection` while the app is open. The service sends the offer, voice and session settings (including custom instructions) to `/v1/live/connections`. It returns only the SDP answer and a bounded lifetime. The phone keeps this answer in memory for up to 90 seconds and applies it to the original connection only on Start. No microphone or camera is opened by preparation.
-
-The app discards unused preparations in the background. An early tap, failed preparation, expired ticket or changed network or settings uses normal signalling. Once activation begins the app does not open a second session. Set `TALK_PREWARM=0` and restart the service to disable server preparation in either mode. This leaves local ChatGPT preparation available. Open **Settings → Diagnostics** in a call to see the startup method and elapsed time. The opening audio buffer still lets you speak as soon as the microphone opens.
+By default, the service prepares one local Codex helper in ChatGPT mode. The helper is single-use. It opens no GPT-Live audio session until you start a call. To save idle memory, set `TALK_PREWARM=0` and restart the service. On the phone, audio captured during the handshake is held in memory so you can start speaking as soon as the mic opens.
 
 ## Sign an APK
 

@@ -64,27 +64,22 @@ def arm_peer(path):
         assert json.load(response)["ok"]
 
 
-def read_timing(mode="chatgpt"):
+def read_timing():
     trace = shell("dumpsys", "activity", "service", PACKAGE + "/dev.t3talk.CallService", "timing")
     line = next((s for s in trace.splitlines() if "voiceTimingMs " in s), "")
     assert line, "Missing voiceTimingMs in CallService dump: " + trace[:300]
     timing = {k: int(v) for k, v in re.findall(r"(\w+)=(\d+)", line)}
     for stage in REQUIRED_STAGES:
-        if stage == "userEnd" and mode == "api":  # The API has no Codex turn.done.
-            continue
         assert stage in timing, "Missing " + stage + " in " + line
-    if "userEnd" in timing:
-        timing["endToDispatch"] = timing["dispatch"] - timing["userEnd"]
-    timing["pressToReady"] = timing["ready"] - timing["request"]
-    timing["pressToMic"] = timing["capture"] - timing["request"]
+    timing["endToDispatch"] = timing["dispatch"] - timing["userEnd"]
     timing["acceptedToResult"] = timing["result"] - timing["accepted"]
     return timing
 
 
-def wait_state(key, count=1, timeout=30, save=True, mode="chatgpt"):
+def wait_state(key, count=1, timeout=30, save=True):
     until(key, lambda: counters().get(key, 0) >= count, timeout)
     if key == "answered":
-        timing = read_timing(mode)
+        timing = read_timing()
         print("Timing ms", count, json.dumps(timing), flush=True)
         if save:
             (OUT / f"timing-{count}.json").write_text(json.dumps(timing, indent=2))
@@ -518,23 +513,15 @@ def install_and_prepare(target_apk, label, timeout=90):
     return info
 
 
-def run_call_cycle(label, mode, timeout=60):
+def run_call_cycle(label, delayed, timeout=60):
     x, y = until(f"{label} idle", lambda: locate("Gespräch starten"), timeout)
-    # Identical think time for both APKs, independent of ticket readiness or failure.
-    before = counters()
-    time.sleep(2.2)
     state = counters()
-    assert before["started"] == state["started"] == state["closed"], "A call started before the tap"
-    assert before["receivedAudio"] == state["receivedAudio"] and before["videoFrames"] == state["videoFrames"]
+    if delayed:
+        arm_peer("/next-delay")
     shell("input", "tap", x, y)
     wait_state("started", state["started"] + 1, timeout)
-    raw = wait_state("answered", state["answered"] + 1, timeout, save=False, mode=mode)
-    live = counters()
-    assert live["dispatches"] == state["dispatches"] + 1, f"Unexpected dispatch count in {label}"
-    assert live["receivedAudio"] > state["receivedAudio"] and live["videoFrames"] == state["videoFrames"]
-    assert live["instantStarts"] - state["instantStarts"] == int("instant" in raw)
-    assert live["sessions"] - state["sessions"] == int("instant" not in raw)
-    assert live["started"] == state["started"] + 1 and live["earlyCommands"] == 0
+    raw = wait_state("answered", state["answered"] + 1, timeout, save=False)
+    assert counters()["dispatches"] == state["dispatches"] + 1, f"Unexpected dispatch count in {label}"
     tap("Auflegen", timeout)
     wait_state("closed", state["closed"] + 1, timeout)
     until(f"{label} stopped", lambda: locate("Gespräch starten"), timeout)
@@ -542,28 +529,6 @@ def run_call_cycle(label, mode, timeout=60):
     sample = dict(raw)
     sample["captureVsAnswer"] = sample["capture"] - sample["answer"]
     return sample
-
-
-def check_instant():
-    # Exercise refusal, cancellation on backgrounding, a fresh ticket and real media.
-    for delay, counter in [("reject", "rejected"), ("0", "tickets")]:
-        shell("am", "force-stop", PACKAGE)
-        arm_peer("/benchmark/api/" + delay)
-        state = counters()
-        start_launcher()
-        wait_state(counter, state[counter] + 1)
-        if delay == "0":
-            shell("input", "keyevent", "KEYCODE_HOME")
-            until("idle app backgrounded", lambda: PACKAGE not in shell("dumpsys", "activity", "top").split("ACTIVITY ")[-1][:120])
-            count = counters()["tickets"]
-            start_launcher()
-            wait_state("tickets", count + 1)
-        assert counters()["started"] == state["started"]
-        mic = shell("cmd", "appops", "get", PACKAGE, "RECORD_AUDIO")
-        assert "running" not in mic.lower(), "Microphone opened before Start"
-        sample = run_call_cycle("ticket-" + delay, "api")
-        assert ("instant" in sample) == (delay == "0"), sample
-    print("PASS ticket refusal, foreground lifetime, silent standby and single activation", flush=True)
 
 
 def summarize_timings(samples):
@@ -587,19 +552,20 @@ def summarize_timings(samples):
     return out
 
 
-def write_comparison_evidence(meta, warmups, samples, runs, schedule, mode, delay):
+def write_comparison_evidence(meta, warmups, samples, runs, schedule):
     reports = {}
     for variant in ("before", "after"):
         reports[variant] = {
             "variant": variant,
             **meta.get(variant, {}),
-            "mode": mode, "delayMs": delay,
+            "delayMs": 1250,
             "warmupCycles": len(warmups[variant]),
             "measuredCycles": len(samples[variant]),
             "summary": summarize_timings(samples[variant]),
             "warmups": warmups[variant],
             "samples": samples[variant],
         }
+        (OUT / f"timing-{variant}.json").write_text(json.dumps(reports[variant], indent=2))
     delta = {}
     for stage, b_stat in reports["before"]["summary"].items():
         a_stat = reports["after"]["summary"].get(stage)
@@ -608,14 +574,12 @@ def write_comparison_evidence(meta, warmups, samples, runs, schedule, mode, dela
                 "beforeMedian": b_stat["median"],
                 "afterMedian": a_stat["median"],
                 "medianDeltaMs": round(a_stat["median"] - b_stat["median"], 1),
-                "medianReductionPct": round(100 * (1 - a_stat["median"] / b_stat["median"]), 2)
-                    if b_stat["median"] > 0 else None,
                 "beforeMean": b_stat["mean"],
                 "afterMean": a_stat["mean"],
                 "meanDeltaMs": round(a_stat["mean"] - b_stat["mean"], 1),
             }
     combined = {
-        "mode": mode, "delayMs": delay, "requestDelayMs": 80, "idleBeforeTapMs": 2200,
+        "delayMs": 1250,
         "warmupCyclesPerBlock": 1,
         "schedule": schedule,
         "before": reports["before"],
@@ -623,12 +587,12 @@ def write_comparison_evidence(meta, warmups, samples, runs, schedule, mode, dela
         "delta": delta,
         "runs": runs,
     }
-    (OUT / f"timing-comparison-{mode}-{delay}.json").write_text(json.dumps(combined, indent=2))
+    (OUT / "timing-comparison.json").write_text(json.dumps(combined, indent=2))
     return combined
 
 
-def compare_apks(before_apk, after_apk, mode, delay, cycles_per_block=3):
-    assert cycles_per_block >= 3, "Require at least 6 measured cycles per APK"
+def compare_apks(before_apk, after_apk, blocks_per_apk=2, cycles_per_block=3):
+    assert blocks_per_apk * cycles_per_block >= 5, "Require at least 5 measured cycles per APK"
     for candidate in (before_apk, after_apk):
         if not candidate.is_file() or candidate.stat().st_size == 0:
             raise RuntimeError(f"Comparison APK missing or empty: {candidate}")
@@ -642,9 +606,10 @@ def compare_apks(before_apk, after_apk, mode, delay, cycles_per_block=3):
     warmups = {"before": [], "after": []}
     samples = {"before": [], "after": []}
     runs = []
-    # ABBA balances monotonic drift. Reinstall and warm up even at the B/B boundary.
-    plan = [(variant, before_apk if variant == "before" else after_apk, cycles_per_block)
-            for variant in ("before", "after", "after", "before")]
+    plan = []
+    for _ in range(blocks_per_apk):
+        plan.append(("before", before_apk, cycles_per_block))
+        plan.append(("after", after_apk, cycles_per_block))
     schedule = [
         {"slot": idx + 1, "variant": variant, "measuredCycles": count}
         for idx, (variant, _, count) in enumerate(plan)
@@ -652,14 +617,12 @@ def compare_apks(before_apk, after_apk, mode, delay, cycles_per_block=3):
     report = None
     try:
         for slot, (variant, target_apk, count) in enumerate(plan, start=1):
-            shell("am", "force-stop", PACKAGE)
-            arm_peer(f"/benchmark/{mode}/{delay}")
             info = install_and_prepare(target_apk, f"{variant}-b{slot}")
             meta[variant].update(info)
-            warm = run_call_cycle(f"{variant}-b{slot}-warmup", mode)
+            warm = run_call_cycle(f"{variant}-b{slot}-warmup", delayed=False)
             warmups[variant].append(warm)
             for cycle in range(1, count + 1):
-                measured = run_call_cycle(f"{variant}-b{slot}-c{cycle}", mode)
+                measured = run_call_cycle(f"{variant}-b{slot}-c{cycle}", delayed=True)
                 samples[variant].append(measured)
                 runs.append({
                     "slot": slot,
@@ -670,11 +633,11 @@ def compare_apks(before_apk, after_apk, mode, delay, cycles_per_block=3):
                 })
     finally:
         if samples["before"] or samples["after"]:
-            report = write_comparison_evidence(meta, warmups, samples, runs, schedule, mode, delay)
-    assert all(len(group) == 2 * cycles_per_block for group in samples.values()), "Incomplete A/B sample count"
-    key_stages = ("pressToReady", "pressToMic", "offer", "answer")
+            report = write_comparison_evidence(meta, warmups, samples, runs, schedule)
+    assert len(samples["before"]) >= 5 and len(samples["after"]) >= 5, "Incomplete A/B sample count"
+    key_stages = ("offer", "capture", "answer", "ready", "endToDispatch", "acceptedToResult", "result")
     highlights = {k: report["delta"][k] for k in key_stages if report and k in report["delta"]}
-    print(f"A/B timing comparison {mode} +{delay} ms", json.dumps(highlights), flush=True)
+    print("A/B timing comparison (ms):", json.dumps(highlights), flush=True)
 
 
 def parse_args(argv=None):
@@ -689,12 +652,8 @@ if __name__ == "__main__":
     args = parse_args()
     try:
         exercise(args.apk)
-        check_instant()
         if args.comparison is not None:
-            for delay in (0, 1250):
-                for mode in ("chatgpt", "api"):
-                    compare_apks(args.comparison, args.apk, mode, delay)
-            assert "Success" in adb("install", "-r", str(args.apk))
+            compare_apks(args.comparison, args.apk)
         direct_voice(args.apk)
     except Exception:
         if OUT.exists():

@@ -32,7 +32,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env) {
   const live: LiveConfig = { mode, codex: env.CODEX_BIN || "codex", apiKey: mode === "api" ? env.OPENAI_API_KEY : undefined };
   const stateDir = resolve(env.TALK_STATE || join(homedir(), ".local", "state", "t3talk"));
   return {
-    port, baseUrl, stateDir, live, prewarm: env.TALK_PREWARM !== "0",
+    port, baseUrl, stateDir, live,
     mcp: { url: env.T3_MCP_URL || "http://127.0.0.1:3773/mcp", token: env.T3_MCP_TOKEN || undefined,
       t3Path: env.T3_BIN || "t3", stateDir, access: access as Access },
     defaultProject: env.T3_PROJECT || "personal-assistant",

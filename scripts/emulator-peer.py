@@ -81,15 +81,11 @@ class EmulatorPeer:
         self.tokens: set[str] = set()
         self.next_farewell = False
         self.next_delay = False
-        self.mode = "chatgpt"
-        self.setup_ms = 0
-        self.reject_ticket = False
         self.counters_order = []
         self.channel = None
         self.main: str | None = None
         self.counters = {k: 0 for k in ("paired", "started", "receivedAudio", "dispatches", "answered", "muted", "resumed", "closed")}
         self.counters.update(videoFrames=0, videoOffers=0, snapshots=0, mainLaunches=0, mainResumes=0, goodbyeTailMs=0, openingLow=0, openingHigh=0)
-        self.counters.update(tickets=0, sessions=0, rejected=0, earlyCommands=0, instantStarts=0)
         self.threads: dict[str, dict[str, Any]] = {}
         self.receipts: dict[str, dict[str, Any]] = {}
         self.pcs: set[RTCPeerConnection] = set()
@@ -128,9 +124,8 @@ class EmulatorPeer:
             "defaultProjectId": "proj-server",
             "models": [{"provider": "codex", "model": MODEL_ID, "label": MODEL_LABEL,
                         "options": [{"id": "effort", "values": ["medium", "high"], "default": "medium"}]}],
-            "liveModels": ["gpt-live-1.2"], "liveVideo": "h264", "frameCheck": self.mode == "chatgpt",
-            "mode": self.mode, "voices": ["marin" if self.mode == "api" else "default"],
-            "instantConnect": self.mode == "api", "access": "full-access", "version": 1,
+            "liveModels": ["gpt-live-1.2"], "liveVideo": "h264", "frameCheck": True,
+            "mode": "chatgpt", "voices": ["default"], "access": "full-access", "version": 1,
             "mainThreads": [{"projectId": PROJECT_ID, "threadId": self.main}] if self.main else [],
         })
 
@@ -219,8 +214,7 @@ class EmulatorPeer:
             self.threads[tid].update(status="interrupted", updatedAt=now_iso())
         return jresp({"status": "interrupt_requested"})
 
-    def _attach_channel(self, pc: RTCPeerConnection, ch: Any, tone: ToneTrack, farewell: bool,
-                        api: bool, instant: bool) -> None:
+    def _attach_channel(self, pc: RTCPeerConnection, ch: Any, tone: ToneTrack, farewell: bool) -> None:
         if ch.label != "oai-events":
             return
         started = closing = False
@@ -235,17 +229,10 @@ class EmulatorPeer:
             self.channel = ch
             send({"type": "session.started", "event_id": self._id("evt"), "session": {"id": self._id("live")}})
             self.counters["started"] += 1
-            if instant:
-                self.counters["instantStarts"] += 1
             await asyncio.sleep(0.2)
             if closing or ch.readyState != "open":
                 return
             turn_id = self._id("turn")
-            if api:
-                send({"type": "session.input_transcript.delta", "event_id": self._id("evt"), "delta": USER_ORDER})
-                send({"type": "session.delegation.created", "event_id": self._id("evt"),
-                      "delegation": {"type": "delegation", "id": self._id("del"), "target": "client"}})
-                return
             if farewell:
                 send({"type": "input_transcript.added", "item": {"text": "Danke, tschüss!"}})
                 await asyncio.sleep(.2)
@@ -279,13 +266,7 @@ class EmulatorPeer:
             if not isinstance(msg, dict):
                 return
             typ = msg.get("type")
-            if typ == "session.start" or not started:
-                self.counters["earlyCommands"] += 1
-            if api and typ == "session.commentary.append" and msg.get("delegation_id"):
-                if ANSWER_TEXT in msg.get("content", ""):
-                    self.counters["answered"] += 1
-                    send({"type": "session.output_transcript.delta", "event_id": self._id("evt"), "delta": ANSWER_TEXT})
-            elif typ == "delegation.context.append" and msg.get("channel") == "speakable" and msg.get("delegation_item_id"):
+            if typ == "delegation.context.append" and msg.get("channel") == "speakable" and msg.get("delegation_item_id"):
                 text = " ".join(p.get("text", "") for p in (msg.get("content") or []) if isinstance(p, dict))
                 if ANSWER_TEXT in text:
                     self.counters["answered"] += 1
@@ -310,21 +291,9 @@ class EmulatorPeer:
 
     async def session(self, req: web.Request) -> web.Response:
         data = await jbody(req)
-        instant = req.path == "/v1/connection"
-        mode, setup_ms = self.mode, self.setup_ms
         sdp = data.get("sdp") if data else None
         if not isinstance(sdp, str) or not sdp.startswith("v=0"):
             return jresp({"error": "invalid", "message": "Ungültiges WebRTC-Audioangebot."}, 400)
-        if data.get("mode", mode) != mode or (instant and mode != "api"):
-            return jresp({"error": "voice_mode"}, 409)
-        if instant:
-            if self.reject_ticket:
-                self.counters["rejected"] += 1
-                return jresp({"error": "unavailable"}, 503)
-            if "a=candidate:" not in sdp or "a=sendrecv" not in sdp or data.get("voice") != "marin":
-                return jresp({"error": "incomplete_offer"}, 400)
-        else:
-            self.counters["sessions"] += 1
         if "m=video " in sdp:
             # Exercise the actual gateway validator without logging the SDP.
             checker = await asyncio.create_subprocess_exec("node", "--input-type=module", "-e",
@@ -339,8 +308,6 @@ class EmulatorPeer:
         if probe:
             # Both test tones finish on the phone long before the SDP answer exists.
             await asyncio.sleep(1.25)
-        if setup_ms:
-            await asyncio.sleep(setup_ms / 1000)
         pc = RTCPeerConnection(RTCConfiguration(iceServers=[]))
         self.pcs.add(pc)
 
@@ -379,11 +346,10 @@ class EmulatorPeer:
         farewell, self.next_farewell = self.next_farewell, False
         tone = ToneTrack()
         tone.silent = farewell
-        pc.on("datachannel", lambda ch: self._attach_channel(pc, ch, tone, farewell, mode == "api", instant))
-        # AVD candidates are behind NAT. Accept connectivity checks from the phone only,
-        # as a passive server would. Both APKs use this identical local WebRTC peer.
-        offer = "".join(line for line in sdp.splitlines(keepends=True)
-                        if not line.startswith(("a=candidate:", "a=end-of-candidates")))
+        pc.on("datachannel", lambda ch: self._attach_channel(pc, ch, tone, farewell))
+        offer = sdp if "a=candidate:" in sdp else "".join(
+            l for l in sdp.splitlines(keepends=True) if not l.startswith("a=end-of-candidates")
+        )
         try:
             await pc.setRemoteDescription(RTCSessionDescription(offer, "offer"))
             pc.addTrack(tone)
@@ -392,11 +358,7 @@ class EmulatorPeer:
             self.pcs.discard(pc)
             await pc.close()
             return jresp({"error": "invalid", "message": "Ungültiges WebRTC-Audioangebot."}, 400)
-        answer = rewrite_sdp(pc.localDescription.sdp, self.host_candidate)
-        if instant:
-            self.counters["tickets"] += 1
-            return jresp({"validForMs": 60000, "sdp": answer}, 201)
-        return jresp({"mode": mode, "sdp": answer}, 201)
+        return jresp({"mode": "chatgpt", "sdp": rewrite_sdp(pc.localDescription.sdp, self.host_candidate)}, 201)
 
     async def shutdown(self, _: web.Application) -> None:
         for t in list(self.tasks):
@@ -432,15 +394,6 @@ class EmulatorPeer:
         async def delayed(_: web.Request) -> web.Response:
             self.next_delay = True
             return jresp({"ok": True})
-        async def benchmark(req: web.Request) -> web.Response:
-            self.mode = req.match_info["mode"]
-            delay = req.match_info["delay"]
-            self.reject_ticket = delay == "reject"
-            self.setup_ms = 0 if self.reject_ticket else int(delay)
-            for pc in tuple(self.pcs):
-                if pc.connectionState != "connected":
-                    await pc.close()
-            return jresp({"ok": True})
         async def farewell(_: web.Request) -> web.Response:
             self.next_farewell = True
             return jresp({"ok": True})
@@ -472,10 +425,9 @@ class EmulatorPeer:
         app = web.Application(middlewares=[require_token])
         app.add_routes([
             web.get("/healthz", healthz), web.get("/state", state), web.post("/next-farewell", farewell), web.post("/next-delay", delayed),
-            web.post("/benchmark/{mode:api|chatgpt}/{delay:0|1250|reject}", benchmark),
             web.post("/camera/{command}", camera_command), web.post("/v1/camera/describe", describe),
             web.post("/v1/pair", self.pair), web.delete("/v1/device", revoke),
-            web.get("/v1/bootstrap", self.bootstrap), web.post("/v1/session", self.session), web.post("/v1/connection", self.session),
+            web.get("/v1/bootstrap", self.bootstrap), web.post("/v1/session", self.session),
             web.get("/v1/threads", self.threads_list), web.post("/v1/dispatch", self.dispatch),
             web.get("/v1/thread", self.thread_detail), web.get("/v1/messages", self.messages), web.post("/v1/interrupt", self.interrupt),
         ])
