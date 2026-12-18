@@ -538,12 +538,12 @@ internal class LiveCall(
         VoiceTiming.mark("dispatch")
         dispatching++
         hint = "Übergabe an T3 …"
-        Talk.notifyUi()
         val context = if (direct || camera.used || target.threadMode != null) "" else words.context()
         if (target.threadMode == "side" && session == conversation) {
             Talk.sideNext = false
             if (Talk.free) modeChanged()
         }
+        Talk.notifyUi()
         async({ api.dispatch(conversation, key, target, message, context, direct) }) { result ->
             if (ended || finishing) return@async
             VoiceTiming.mark("accepted")

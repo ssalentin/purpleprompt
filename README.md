@@ -83,9 +83,10 @@ In **Settings → Updates**, tap **Check for updates** to compare the Android ap
   &nbsp;&nbsp;&nbsp;<img src="assets/screens/open-threads-en.webp" width="32%" alt="Open threads across all projects, with a microphone next to each conversation">
 </p>
 
-- **Open threads** lists unsettled conversations across projects. Tap a title to select it or its microphone to start talking immediately. The project’s main thread stays in place.
+- **Project & thread** shows the destination above the voice ring. Tap it to choose a project or a thread for the current call. Settings controls the default for future calls.
+- **Open threads** starts with the current project. Select **All projects** to see open conversations elsewhere. Tap a title to select it or its microphone to start talking immediately. The project’s main thread stays in place.
 - **Project memory** keeps one main thread per phone and project. T3 runs the agent in the project directory with its usual repository access and instructions, including `AGENTS.md` where supported. Choose a default project in Settings or start fresh without deleting your old thread.
-- **Side tasks** run independently. Say “In parallel, look up my next train.” T3 generates thread titles. Auto-Settle puts completed one-off lookups away while keeping their history. Main threads, errors and open questions stay visible.
+- **Side tasks** run independently. Select **Open threads → Side task** to send just the next request to a separate thread in the displayed project. Say “In parallel, look up my next train.” T3 generates thread titles. Auto-Settle puts completed one-off lookups away while keeping their history. Main threads, errors and open questions stay visible.
 - **Quick status checks** such as “How many threads are running in T3?” go straight to MCP without creating a thread. The live task panel counts the work in this conversation.
 - **No Project** lets you talk about general topics without a persistent project thread. In GPT-Live, ordinary conversation stays in the voice session until a task needs T3.
 
@@ -94,6 +95,7 @@ In **Settings → Updates**, tap **Check for updates** to compare the Android ap
 Choose Purple Prompt as your **default digital assistant** in Android settings. Some phones also need a separate gesture or power-button assignment. You can always start from the microphone button. The phone works on its own without Android Auto.
 
 - **See what is happening.** The voice animation follows the conversation. A separate panel shows the current task, model and latest step. Questions that need your attention come first.
+- **Share a camera.** With GPT-Live 1.2, tap the video button beside mute, choose voice or touch controls and grant camera access. Say “Camera on”, “Switch camera” or “Camera off”. Leaving the call screen stops video. The OpenAI API charges for video while sharing. Codex live vision is experimental. **Check image** uses your paired service for a separate, one-frame Codex check. [Camera and privacy details](docs/voice-service.md#share-the-camera)
 - **Keep the map visible.** Switch between full screen and a draggable overlay. Allow display over other apps to keep floating controls when switching apps. Navigation prompts can pause the mic and playback when Android grants them audio focus.
 - **Read the details.** Open a task for its answer, activity and conversation history. Markdown includes headings, links, lists, tables and code blocks with a copy action.
 - **Tune the sound.** Adjust language, style, pace and greetings. Speaker boost adds up to 6 dB on the phone speaker.

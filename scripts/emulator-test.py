@@ -90,6 +90,7 @@ ALTERNATES = {"Bereit": "Ready", "Hauptthread fortsetzen": "Continue main thread
               "Frontkamera einschalten": "Turn on front camera", "Mit Sprache und Taste": "Voice and touch",
               "Frontkamera · Live": "Front camera · Live", "Rückkamera · Live": "Rear camera · Live",
               "Kamera wechseln": "Switch camera", "Kamera aus": "Camera off",
+              "Projekt und Thread wählen": "Choose project and thread",
               "Offene Threads": "Open threads", "Alle Projekte": "All projects",
               "Zurück zu " + PROJECT: "Return to " + PROJECT,
               "Kopplungslink einfügen": "Paste pairing link",
@@ -384,12 +385,13 @@ def exercise(apk):
     until("copyable code block", lambda: locate("Code kopieren"))
     shot("thread-history")
     tap("Schließen")
-    # Switch destination without opening the project menu, writing to T3 or starting a call.
+    # Switch the destination from the single project/thread selector without starting a call.
+    tap("Projekt und Thread wählen")
     tap("Offene Threads")
     until("global thread picker", lambda: locate("Alle Projekte"))
     shot("open-threads")
     tap("Android-Build prüfen")
-    tap("Offene Threads")
+    tap("Projekt und Thread wählen")
     tap("Zurück zu " + PROJECT)
     until("main thread still selected", lambda: locate("Hauptthread fortsetzen"))
     assert counters()["started"] == 7 and counters()["dispatches"] == 6, "Picker started work"

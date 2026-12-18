@@ -34,14 +34,6 @@ internal class Jobs(private val host: MainActivity) {
                 it.background = press(if (selected) lilac else quiet)
             }
         }
-        if (Talk.hasMainSupport && Talk.mainId != null) {
-            box.add(row(R.drawable.thread, ui("Hauptthread", "Main thread"), Talk.catalog?.project(Talk.projectId)) { projectHistory() })
-        }
-        box.add(button(if (Talk.hasMainSupport) ui("Separater Sprachauftrag", "Start a side task") else ui("Neuer Sprachauftrag", "New voice task"), false) {
-            if (Talk.hasMainSupport) Talk.newSideJob() else Talk.selectThread(null)
-            p.dismiss()
-            if (Talk.call == null) nextCall() else toast("Der nächste Auftrag bekommt einen eigenen Thread.")
-        }, top = 14)
         var page = 0
         var fetching = false
         var change = 0
@@ -129,10 +121,9 @@ internal class Jobs(private val host: MainActivity) {
         p.setOnDismissListener { main.removeCallbacks(refresh) }
     }
 
-    fun projectHistory(): Unit = with(host) {
+    fun projectHistory(id: String): Unit = with(host) {
         val c = Talk.catalog ?: return
-        val id = Talk.projectId
-        val thread = Talk.mainId
+        val thread = c.mainThreads?.get(id)
         val p = open("Projektverlauf")
         val box = p.column
         val auto = id == "auto"
@@ -163,7 +154,7 @@ internal class Jobs(private val host: MainActivity) {
                 chooseExisting(id)
             }, top = 8)
         }
-        box.add(label("Für einen eigenen Auftrag sage „Mach das parallel“ oder wähle „Separater Sprachauftrag“ in den Aufträgen.", 14, soft), top = 16)
+        box.add(label("Für einen eigenen Auftrag sage „Mach das parallel“ oder wähle „Separater Auftrag“ unter „Offene Threads“.", 14, soft), top = 16)
         p.show()
     }
 

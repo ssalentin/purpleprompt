@@ -331,8 +331,13 @@ class HandsetTest {
         root.capture("camera-on")
         root.press("Kamera wechseln")
         assertEquals(Lens.BACK, peer.video.started)
+        root.capture("camera-back")
         root.press("Kamera aus")
         assertNull(peer.video.started)
+        val mic = root.elements().single { it.contentDescription == "Stummschalten" }
+        val camera = root.elements().single { it.contentDescription == "Frontkamera einschalten" }
+        assertSame(mic.parent, camera.parent)
+        assertEquals(mic.top + mic.height / 2, camera.top + camera.height / 2)
         assertTrue(live.listening)
         root.press("Frontkamera einschalten")
         assertTrue(live.camera.sending)
@@ -459,9 +464,17 @@ class HandsetTest {
             else JobPage(listOf(archived, api.jobs.first(), extra), null, 2)
         }
         fun panel() = ShadowDialog.getLatestDialog().content()
-        root.press("Offene Threads")
+        assertFalse(root.elements().any { it.contentDescription == "Offene Threads" })
+        root.press("Projekt und Thread wählen")
+        assertTrue(panel().hasText("Projekte"))
+        panel().press("Offene Threads")
         until { panel().hasText("Weitere Threads") }
-        assertEquals(Triple(null, 0, false), requests.first())
+        assertEquals(Triple("personal", 0, false), requests.first())
+        assertFalse(panel().hasText(api.jobs.first().title))
+        assertTrue(panel().hasText(api.jobs[2].title))
+        root.capture("project-threads", ShadowDialog.getLatestDialog())
+        panel().press("Alle Projekte")
+        until { panel().hasText("Weitere Threads") && panel().hasText(api.jobs.first().title) }
         assertFalse(panel().hasText(archived.title))
         assertTrue(panel().hasText(api.jobs[2].title)) // Completed runs remain selectable.
         root.capture("open-threads", ShadowDialog.getLatestDialog())
@@ -480,11 +493,43 @@ class HandsetTest {
         assertFalse(Talk.starting)
         assertNull(Talk.call)
         assertTrue(root.hasText(api.jobs[1].title))
-        root.press("Offene Threads")
+        root.capture("selected-thread")
+        root.press("Projekt und Thread wählen")
         panel().press("Zurück zu Personal Assistant")
         assertNull(Talk.current.threadId)
         assertEquals("three", Talk.mainId)
         assertTrue(api.submitted.isEmpty())
+    }
+
+    @Test fun crossProjectSideTaskReturnsToThePreviouslySelectedThread() {
+        val root = start().content()
+        api.mainThreads["personal"] = "three"
+        withCatalog(api)
+        Talk.selectThread(api.jobs[1])
+        val call = DemoPeer().newCall(api)
+        Talk.call = call
+        call.start()
+        until { call.listening }
+        root.press("Projekt und Thread wählen")
+        val picker = ShadowDialog.getLatestDialog().content()
+        picker.press("Purple Prompt")
+        picker.press("Separater Auftrag")
+        assertTrue(Talk.sideNext)
+        assertEquals("talk", Talk.current.projectId)
+        assertNull(Talk.current.threadId)
+        assertEquals("side", Talk.current.threadMode)
+        assertTrue(root.hasText("Separater Auftrag"))
+        assertTrue(api.submitted.isEmpty())
+        call.submit("Bitte teste den neuen Build.")
+        until { api.submitted.size == 1 }
+        assertEquals("talk", api.submitted.first().first.projectId)
+        assertEquals("side", api.submitted.first().first.threadMode)
+        assertEquals("shop", Talk.current.projectId)
+        assertEquals("two", Talk.current.threadId)
+        assertEquals("personal", Talk.projectId)
+        assertEquals("three", Talk.mainId)
+        assertTrue(root.hasText(api.jobs[1].title))
+        assertTrue(call.listening)
     }
 
     @Test fun switchThreadWhileTalkingAndIgnoreStaleResults() {
@@ -497,14 +542,15 @@ class HandsetTest {
         val release = java.util.concurrent.CountDownLatch(1)
         val fetching = java.util.concurrent.CountDownLatch(1)
         api.listPage = { project, _, _ ->
-            if (project == null) {
+            if (project == "personal") {
                 fetching.countDown()
                 release.await(5, java.util.concurrent.TimeUnit.SECONDS)
                 JobPage(listOf(api.jobs.first()), null, 1)
             } else JobPage(listOf(api.jobs[1].copy(title = "Frischer Treffer")), null, 1)
         }
-        root.press("Offene Threads")
+        root.press("Projekt und Thread wählen")
         val panel = ShadowDialog.getLatestDialog().content()
+        panel.press("Offene Threads")
         assertTrue(fetching.await(5, java.util.concurrent.TimeUnit.SECONDS))
         panel.press("Webshop")
         until { panel.hasText("Frischer Treffer") }
@@ -537,6 +583,7 @@ class HandsetTest {
             while (!v.isClickable) v = v.parent as View
             v.performClick()
         }
+        panel().press("Offene Threads")
         panel().press("Hauptthread")
         root.capture("history", ShadowDialog.getLatestDialog())
         panel().press("Neuen Hauptthread beginnen")
@@ -758,8 +805,10 @@ class HandsetTest {
         })
         Talk.jobs = emptyList()
         Talk.notifyUi()
-        root.press("Open threads")
+        root.press("Choose project and thread")
         val picker = ShadowDialog.getLatestDialog()
+        picker.content().press("Open threads")
+        picker.content().press("All projects")
         until { picker.content().hasText(titles[0]) }
         assertTrue(picker.content().elements().filterIsInstance<TextView>().any { it.text.contains("Main thread") })
         assertFalse(picker.content().elements().filterIsInstance<TextView>().any { it.text.contains("Läuft") })

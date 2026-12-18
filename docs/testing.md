@@ -37,13 +37,16 @@ Zum Nachstellen eine **frische, entbehrliche x86-64-Linux-VM** mit Android-SDK, 
 python3.13 -m venv .venv
 . .venv/bin/activate
 python -m pip install --only-binary=:all: aiortc==1.17.2 numpy==2.5.5 aiohttp
+(cd server && npm ci --ignore-scripts && npm run build)
 (cd android && ./gradlew -PtalkUiProbe :app:assembleDebug :probe:assembleDebug)
 scripts/run-emulator.sh
 ```
 
 [Der Ablauf](../scripts/emulator-test.py) koppelt die App, wählt ein vom Serverstandard abweichendes Projekt, startet per Mikrofon und wiederholt den Start über die Android-Tastenfunktion. Er prüft das Umschalten zwischen Vollbild und schwebender Karte, die Zahl der Android-Instanzen, Stummschalten, die Empfangsverstärkung, die Zuordnung zum Hauptthread und eine erneute APK-Installation mit derselben Signatur. Bei der Verabschiedung wird die Wiedergabe absichtlich verzögert. Der Test misst die Zeit zwischen dem Ende des Tons und dem Auflegen. Ergebnisse liegen unter `android/app/build/emulator/`. Nur der Debug-Build mit `-PtalkUiProbe` stellt dem Test den Signalpegel bereit.
 
-Das Skript prüft außerdem die Auswahl offener Threads sowie die formatierte Antwort und den Verlauf. Für die Android-Stimme übernimmt die getrennte Test-App die Rollen des Browsers, der Erkennung und der Sprachausgabe. Die MCP-Gegenstelle und alle Inhalte sind simuliert. Die App verbindet sich über Androids echte Dienstschnittstellen.
+Der Emulator nutzt eine simulierte Front- und Rückkamera. Die Gegenstelle prüft, dass vor der Freigabe keine Bilder ankommen, decodiert anschließend die H.264-Bilder und prüft ein ausdrücklich angefordertes JPEG mit derselben Funktion wie der Sprachdienst. Die Sprachbefehle kommen als synthetische Transkripte an. Nach dem Ausschalten muss das Video enden und Audio weiterlaufen.
+
+Das Skript prüft außerdem die gemeinsame Projekt- und Threadauswahl sowie die formatierte Antwort und den Verlauf. Für die Android-Stimme übernimmt die getrennte Test-App die Rollen des Browsers, der Erkennung und der Sprachausgabe. Die MCP-Gegenstelle und alle Inhalte sind simuliert. Die App verbindet sich über Androids echte Dienstschnittstellen.
 
 ## Optional mit lokalem T3
 
@@ -102,6 +105,7 @@ Für die englische Version ersetze `demo-frames` durch `demo-frames-en`. Das erg
 
 ## Auf einem echten Gerät prüfen
 
+- Ein Kameragespräch mit einem Testmotiv beginnen. Die Freigabe erst ablehnen, dann erlauben. Die Kamera per Taste und Sprache wechseln und schließen. Beim Sperren, Stummschalten und Minimieren muss die Kamera ausgehen. Nach dem Zurückkehren bleibt sie aus. Die Live-Anzeige und die tatsächliche Erkennung des Motivs getrennt prüfen.
 - Einen Anruf per App starten. Während der Wiedergabe dazwischenreden, die Lautstärke mit den Tasten ändern und die Sprachqualität bei normaler Lautstärke sowie mit Audio-Boost vergleichen.
 - Die Assistenzrolle einstellen. Aus einer anderen App, aus Purple Prompt selbst und nach dem Auflegen erneut über die Hardwaretaste starten. Prüfen, ob die App nur einmal in der Übersicht steht.
 - Zwischen Vollbild und Kompaktansicht wechseln. Prüfen, ob ein Appwechsel das Gespräch offen lässt und eine Navigationsansage die Stimme pausiert. Das Verhalten hängt davon ab, wie die andere App Audiofokus anfordert.

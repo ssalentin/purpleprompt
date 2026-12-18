@@ -39,6 +39,12 @@ Aktualisiere zuerst den Sprachdienst und dann die App. Wähle **GPT-Live 1.2**. 
 - Bei aktiver Kamera beginnen Projektaufträge mit **„T3, …“**. Private Bildfragen bleiben so im Gespräch. Nach dem Einschalten übermittelt die App für den restlichen Anruf keine Gesprächsauszüge als zusätzlichen Projektkontext.
 - Stummschalten, Navigationsansagen, Verbindungsabbrüche, App-Wechsel, Kompaktansicht und Auflegen beenden die Übertragung. Sie startet nie selbstständig neu. Bereits übertragene Bilder können im laufenden Gespräch berücksichtigt werden. Ein neuer Anruf beginnt ohne diese Bilder.
 
+<p align="center">
+  <img src="../assets/screens/camera-off.webp" width="31%" alt="Kamerataste neben dem Mikrofon im Gespräch">
+  &nbsp;&nbsp;<img src="../assets/screens/camera-consent.webp" width="31%" alt="Freigabe für Sprache oder Tastenbedienung">
+  &nbsp;&nbsp;<img src="../assets/screens/camera-on.webp" width="31%" alt="Vorschau mit simuliertem Testbild und Kamerawechsel">
+</p>
+
 ## Android-Stimme als Alternative
 
 **Mit bestehender Kopplung** wählst du zwischen Gesprächen **Einstellungen → Sprachmodus → Android-Stimme**. Damit übernimmt Android das Hören und Sprechen, während der erreichbare Sprachdienst weiterhin die Aufträge an T3 übergibt. Die Kopplung und die gespeicherten Hauptthreads bleiben erhalten. Im selben Menü wechselst du zu **GPT-Live** zurück.
@@ -189,7 +195,9 @@ Bei einer manuellen Installation baust du für ein Update den Dienst erneut, fü
 
 ## Projekte und Gesprächsverlauf
 
-Über **Offene Threads** oben auf der Startseite siehst du die offenen Verläufe aller Projekte. Der Projektfilter ist optional. Tippe auf den Titel zum Auswählen oder rechts auf das Mikrofon, um direkt weiterzusprechen. Die Auswahl ändert deinen Hauptthread nicht. Während eines Gesprächs öffnest du über das Symbol rechts den Verlauf.
+Tippe oben auf den Projektnamen, um **Projekt & Thread** zu öffnen. Unter **Projekte** wählst du das Projekt für diesen Anruf. **Offene Threads** zeigt zuerst die offenen Verläufe des aktuellen Projekts. Über die Projektleiste kannst du ein anderes Projekt oder **Alle Projekte** anzeigen. Ein Filter ändert das Gesprächsziel erst, wenn du einen Thread oder einen separaten Auftrag auswählst.
+
+Tippe auf einen Titel zum Auswählen oder auf das Mikrofon daneben, um direkt weiterzusprechen. Während eines Gesprächs öffnet das Symbol rechts den Verlauf. Die Auswahl eines Threads gilt bis zum Auflegen. Der gespeicherte Hauptthread bleibt bestehen. Die Karte unten zeigt die Aufträge und ihren Fortschritt.
 
 <p align="center">
   <img src="../assets/screens/default.webp" width="31%" alt="Ein Standardprojekt wählen">
@@ -221,11 +229,11 @@ Beim nächsten Anruf im gleichen Projekt sendet Purple Prompt neue Beiträge mit
 
 | Ziel | Bedienung |
 | --- | --- |
-| Den aktuellen Verlauf ansehen | Wähle oben ein konkretes Projekt, dann **Einstellungen → Projektverlauf → Hauptthread öffnen**. |
-| Einen bereits vorhandenen Verlauf nutzen | **Projektverlauf → Anderen Thread auswählen**. Öffne den gewünschten Auftrag und tippe auf **Als Hauptthread verwenden**. Ein vorhandener Thread behält seinen Arbeitsbereich und sein Modell. |
-| Mit frischem Kontext starten | **Projektverlauf → Neuen Hauptthread beginnen**. Erst der nächste Auftrag erstellt den neuen Thread. Der bisherige bleibt in T3 erhalten. |
+| Den aktuellen Verlauf ansehen | Tippe oben auf den Projektnamen, dann **Offene Threads → Hauptthread → Hauptthread öffnen**. |
+| Einen bereits vorhandenen Verlauf nutzen | **Offene Threads → Hauptthread → Anderen Thread auswählen**. Öffne den gewünschten Auftrag und tippe auf **Als Hauptthread verwenden**. Ein vorhandener Thread behält seinen Arbeitsbereich und sein Modell. |
+| Mit frischem Kontext starten | **Offene Threads → Hauptthread → Neuen Hauptthread beginnen**. Erst der nächste Auftrag erstellt den neuen Thread. Der bisherige bleibt in T3 erhalten. |
 | Für diesen Anruf in einem fremden Thread sprechen | Öffne den Auftrag und tippe **Hier weitersprechen**. Mit dem Auflegen endet die vorübergehende Auswahl. |
-| Einen separaten Auftrag starten | Sage „Schau parallel nach, was heute im Kalender steht“ oder wähle **Separater Sprachauftrag** in der Auftragsliste. Der nächste Auftrag läuft in einem eigenen Thread. |
+| Einen separaten Auftrag starten | Sage „Schau parallel nach, was heute im Kalender steht“ oder wähle **Offene Threads → Separater Auftrag** im gewünschten Projekt. Nach diesem Auftrag gilt dein bisheriges Gesprächsziel wieder. |
 | Frei sprechen | Wähle das T3-Projekt **No Project**. Für allgemeine Fragen antwortet GPT-Live. Konkrete Aufträge kann es weitergeben. Es entsteht kein fester Hauptthread. |
 
 Wenn die Zuordnung auf einen inzwischen archivierten, gelöschten oder verschobenen Thread zeigt, öffne **Projektverlauf** und wähle einen anderen oder beginne neu. Nach einer neuen Gerätekopplung kannst du einen früheren Thread wieder auswählen.

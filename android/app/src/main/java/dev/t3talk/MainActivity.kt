@@ -378,48 +378,6 @@ class MainActivity : Activity() {
         ui("Freies Gespräch · Kein Hauptthread", "Open conversation · No main thread")
         else ui("Freies Gespräch mit GPT-Live", "Talk freely with GPT-Live")
 
-    private fun projects() {
-        val c = Talk.catalog ?: return connect()
-        val p = open("Projekt wählen")
-        Talk.target?.let { job ->
-            p.column.add(row(R.drawable.thread, job.title, "Nur in diesem Gespräch · " + job.project, checked = true) { p.dismiss() })
-        }
-        if (Talk.target != null || Talk.sideNext) {
-            p.column.add(row(R.drawable.refresh, "Zurück zu " + c.project(Talk.projectId), "Temporäre Auswahl lösen") {
-                Talk.selectThread(null)
-                p.dismiss()
-            })
-        }
-        if (Talk.hasMainSupport && Talk.projectId != "auto" && !c.isFree(Talk.projectId)) {
-            p.column.add(row(R.drawable.thread, "Hauptthread", c.project(Talk.projectId) +
-                if (Talk.mainId != null) " · Fortsetzen" else " · Beginnt beim ersten Auftrag") {
-                feed.projectHistory()
-            })
-        }
-        p.column.add(row(R.drawable.auto, "Automatisch", "Projektnamen erkennen · Standard " + c.project(Talk.fallbackProject),
-            checked = Talk.projectId == "auto" && Talk.target == null && !Talk.sideNext) { Talk.chooseProject("auto"); p.dismiss() })
-        c.projects.sortedWith(compareBy<Project> { it.id != Talk.fallbackProject }.thenBy { !it.free }.thenBy { it.title }).forEach { project ->
-            val linked = c.mainThreads?.contains(project.id) == true
-            val note = when {
-                project.free -> freeDescription()
-                linked -> ui("Hauptthread fortsetzen", "Continue main thread")
-                project.id == Talk.startProject -> "Standard"
-                else -> null
-            }
-            p.column.add(row(when {
-                project.free -> R.drawable.wave
-                linked -> R.drawable.thread
-                project.id == c.defaultProject -> R.drawable.person
-                else -> R.drawable.folder
-            }, displayProject(project.title), note,
-                checked = project.id == Talk.projectId && Talk.target == null && !Talk.sideNext) {
-                Talk.chooseProject(project.id)
-                p.dismiss()
-            })
-        }
-        p.show()
-    }
-
     private fun isDefault(): Boolean = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q)
         getSystemService(RoleManager::class.java).isRoleHeld(RoleManager.ROLE_ASSISTANT)
     else VoiceInteractionService.isActiveService(this, ComponentName(this, TalkAssistant::class.java))
@@ -625,13 +583,7 @@ class MainActivity : Activity() {
         }
         if (c != null) {
             box.add(row(R.drawable.auto, "Modell für neue Threads", Talk.agent?.display ?: "Standard") { agents(c) })
-            if (Talk.hasMainSupport) {
-                box.add(row(R.drawable.thread, "Projektverlauf", when {
-                    Talk.free -> "No Project · Freies Gespräch"
-                    Talk.projectId == "auto" -> "Eigener Hauptthread je Projekt"
-                    else -> c.project(Talk.projectId) + " · Hauptthread"
-                }) { feed.projectHistory() })
-            } else if (c.mode == "chatgpt") {
+            if (!Talk.hasMainSupport && c.mode == "chatgpt") {
                 box.add(row(R.drawable.thread, "Übergabe an T3",
                     if (Talk.forwardAll) "Jeden Redebeitrag direkt senden" else "Im Gespräch bei Bedarf") {
                     val choice = open("Übergabe an T3")
@@ -684,7 +636,8 @@ class MainActivity : Activity() {
         val camera = CameraStage(this@MainActivity, orbit)
         private val back = Backdrop(this@MainActivity)
         private val project = label("", 15, light, true).single()
-        private val projectIcon = image(R.drawable.person)
+        private val destination = label("", 13, lilac).single()
+        private val projectIcon = image(R.drawable.person, lilac)
         private val status = label("", 29, light, true).single()
         private val sub = label("", 15, soft).single()
         private val power: ImageView
@@ -695,7 +648,6 @@ class MainActivity : Activity() {
         private var wideControls = false
         private val shrink = circle(R.drawable.minimize, "Kompakt anzeigen", 23, 48, lilac, Color.TRANSPARENT, ::minimize)
         private val projectButton = line()
-        private val threadsButton = line()
         private val listButton = WorkPanel(this@MainActivity) { feed.listJobs() }
         private val buttons = line()
         private val beginSetup = button("Handy koppeln") {
@@ -734,15 +686,6 @@ class MainActivity : Activity() {
                 fontVariationSettings = "'wght' 800"
                 setAutoSizeTextTypeUniformWithConfiguration(11, 21, 1, TypedValue.COMPLEX_UNIT_DIP)
             }, 0, 46, 1f, end = 4)
-            threadsButton.apply {
-                contentDescription = ui("Offene Threads", "Open threads")
-                isFocusable = true
-                background = press(0, 24)
-                gravity = Gravity.CENTER
-                add(image(R.drawable.thread, light), 22, 22)
-                setOnClickListener { OpenThreads(this@MainActivity, feed).show() }
-            }
-            top.add(threadsButton, 48, 48)
             top.add(shrink, 48, 48)
             top.add(circle(R.drawable.gear, "Einstellungen", 24, 48, light, Color.TRANSPARENT, ::settings), 48, 48)
 
@@ -750,17 +693,23 @@ class MainActivity : Activity() {
             val upper = if (horizontal) row.add(line(false), 0, WIDE, 1f).apply { gravity = Gravity.CENTER_HORIZONTAL } else root
             val lower = if (horizontal) row.add(line(false), 0, WIDE, 1.08f).apply { gravity = Gravity.CENTER } else root
             projectButton.apply {
-                background = press(0x0dffffff, 30, 0x20ffffff)
+                background = press(0x0dffffff, 26, 0x20ffffff)
                 pad(16, 8)
                 isFocusable = true
-                minimumHeight = dp(46)
-                setOnClickListener { projects() }
+                minimumHeight = dp(48)
+                contentDescription = ui("Projekt und Thread wählen", "Choose project and thread")
+                setOnClickListener { Destinations(this@MainActivity, feed).show() }
             }
-            projectButton.add(projectIcon, 18, 18, end = 10)
-            project.maxWidth = dp(min(if (horizontal) 210 else 270, (resources.configuration.screenWidthDp * .55f).toInt()))
-            projectButton.add(project, WRAP)
-            projectButton.add(image(R.drawable.down, soft), 17, 17, start = 10)
-            upper.add(projectButton, WRAP, WRAP, top = if (compact) 5 else 22)
+            projectButton.add(projectIcon, 20, 20, end = 12)
+            val fields = projectButton.add(line(false), WRAP)
+            fields.add(project, WRAP)
+            fields.add(destination, WRAP, top = 1)
+            val max = dp(min(if (horizontal) 210 else 270, (resources.configuration.screenWidthDp *
+                (if (horizontal) .29f else .56f)).toInt()))
+            project.maxWidth = max
+            destination.maxWidth = max
+            projectButton.add(image(R.drawable.down, soft), 17, 17, start = 14)
+            upper.add(projectButton, WRAP, WRAP, top = if (compact) 3 else 15)
             upper.add(camera, WIDE, 0, 1f)
             orbit.contentDescription = "Gespräch starten"
             orbit.setOnClickListener { if (Talk.call == null) startConversation() }
@@ -871,23 +820,17 @@ class MainActivity : Activity() {
             if (status.text != state) status.text = state
             val subtitle = when {
                 Talk.awaitingBrowser -> ui("Im Browser bestätigen", "Approve in your browser")
-                call != null && call.began != 0L -> callLabel(when {
-                    Talk.sideNext -> "Separater Auftrag"
-                    Talk.target != null -> Talk.target?.project ?: "Ausgewählter Thread"
-                    Talk.free -> "Freies Gespräch"
-                    Talk.hasMainSupport && Talk.projectId != "auto" -> "Hauptthread"
-                    Talk.hasMainSupport -> "Automatisch"
-                    call.directMode -> "Direkt an T3"
-                    else -> "GPT-Live"
-                }) + "  ·  $duration" +
+                call != null && call.began != 0L -> (if (Talk.androidVoice) ui("Android-Stimme", "Android voice")
+                    else (Talk.speech.model ?: catalog?.liveModels?.firstOrNull())?.let(::liveName) ?: "GPT-Live") + "  ·  $duration" +
                     if (call.boosted) "  ·  " + Talk.boost.title else ""
                 call?.buffered == true -> ui("GPT-Live wird verbunden …", "Connecting to GPT-Live…")
                 call != null && Talk.androidVoice -> ui("Android-Sprachdienste", "Android speech")
                 call != null -> "GPT-Live  ·  " + catalog?.source
+                connected && Talk.sideNext -> ui("Der nächste Auftrag läuft separat", "Your next task runs separately")
                 connected && Talk.androidVoice && Talk.target == null ->
                     ui("Android-Stimme", "Android voice") + "  ·  " + (if (Talk.directConnection) "T3 MCP" else "Purple Prompt")
                 connected && Talk.free -> freeDescription()
-                connected && Talk.target != null -> Talk.target?.project.orEmpty() + "  ·  " + ui("Hier weitersprechen", "Continue in this thread")
+                connected && Talk.target != null -> ui("Hier weitersprechen", "Continue in this thread")
                 connected && Talk.mainId != null -> ui("Hauptthread fortsetzen", "Continue main thread")
                 connected -> ui("Tippe auf das Mikrofon", "Tap the microphone")
                 Talk.loading || Talk.pairing -> "Purple Prompt"
@@ -927,7 +870,6 @@ class MainActivity : Activity() {
             }
             val waiting = Talk.loading || Talk.pairing
             projectButton.visibility = if (connected) View.VISIBLE else View.GONE
-            threadsButton.visibility = projectButton.visibility
             listButton.visibility = projectButton.visibility
             buttons.visibility = projectButton.visibility
             beginSetup.visibility = if (Talk.awaitingBrowser || !connected && !waiting) View.VISIBLE else View.GONE
@@ -939,9 +881,23 @@ class MainActivity : Activity() {
             }
             setupError.text = Talk.error.orEmpty()
             setupError.visibility = if (!connected && !waiting && Talk.error != null) View.VISIBLE else View.GONE
-            val dest = Talk.target
-            project.text = dest?.title ?: catalog?.project(Talk.projectId) ?: if (Talk.loading) "Verbindung …" else "Server verbinden"
+            val dest = Talk.target?.takeUnless { Talk.sideNext }
+            val selected = dest?.project ?: catalog?.project(Talk.destinationProject).orEmpty()
+            project.text = if (dest == null && Talk.destinationProject == "auto") callLabel(selected) else selected
+            destination.text = when {
+                dest != null -> dest.title
+                Talk.sideNext -> ui("Separater Auftrag", "Side task")
+                Talk.free -> ui("Freies Gespräch", "Open conversation")
+                Talk.projectId == "auto" -> ui("Projekterkennung", "Project detection")
+                Talk.hasMainSupport -> {
+                    val thread = Talk.jobs.firstOrNull { it.id == Talk.mainId }?.title
+                    ui("Hauptthread", "Main thread") + (thread?.let { " · $it" } ?: "")
+                }
+                else -> ui("Projekt & Thread", "Project & thread")
+            }
+            if (Build.VERSION.SDK_INT >= 30) projectButton.stateDescription = project.text.toString() + " · " + destination.text
             projectIcon.setImageResource(when {
+                Talk.sideNext -> R.drawable.plus
                 dest != null -> R.drawable.thread
                 !connected -> R.drawable.link
                 Talk.projectId == "auto" -> R.drawable.auto

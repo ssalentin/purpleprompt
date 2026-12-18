@@ -103,17 +103,22 @@ internal object Talk {
     private var refreshing = false
     private var afterCall: Catalog? = null
     private var catalogRequest = 0
-    var sideNext = false
+    // A one-off task may target another project without overwriting the ongoing conversation.
+    private var sideProject: String? = null
+    var sideNext: Boolean
+        get() = sideProject != null
+        set(value) { sideProject = if (value) target?.projectId ?: projectId else null }
+    val destinationProject get() = sideProject ?: target?.projectId ?: projectId
     val hasMainSupport get() = catalog?.mainThreads != null
     val mainId get() = catalog?.mainThreads?.get(projectId)
     val free get() = target == null && !sideNext && catalog?.isFree(projectId) == true
     val projectConversation get() = if (hasMainSupport) !free else forwardAll
-    val current get() = Selection(target?.projectId ?: projectId, agent, target?.id, autoSettle,
+    val current get() = Selection(destinationProject, agent, target?.id?.takeUnless { sideNext }, autoSettle,
         when {
             !hasMainSupport -> null
             sideNext -> "side"
             else -> "project"
-        }, fallbackProject.takeIf { projectId == "auto" && it.isNotBlank() && it != catalog?.defaultProject })
+        }, fallbackProject.takeIf { destinationProject == "auto" && it.isNotBlank() && it != catalog?.defaultProject })
     fun rememberMain(project: String, thread: String?) {
         val c = catalog ?: return
         val ids = c.mainThreads ?: return
@@ -134,9 +139,8 @@ internal object Talk {
             done(result.exceptionOrNull())
         }
     }
-    fun newSideJob() {
-        target = null
-        sideNext = true
+    fun newSideJob(project: String = destinationProject) {
+        sideProject = project
         call?.targetChanged()
         notifyUi()
     }

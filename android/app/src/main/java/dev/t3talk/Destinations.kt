@@ -5,15 +5,85 @@ import android.view.Gravity
 import android.widget.HorizontalScrollView
 import android.widget.TextView
 
-/**
- * Choose a temporary destination without changing the project's saved main. A finished
- * run is still an open conversation until the thread itself has been settled in T3.
- */
-internal class OpenThreads(private val host: MainActivity, private val jobs: Jobs) {
+/** One destination chooser. Project changes and one-call thread overrides are separate actions. */
+internal class Destinations(private val host: MainActivity, private val jobs: Jobs) {
+    private var revision = 0
+
     fun show() = with(host) {
-        val api = Talk.api ?: return@with
         val catalog = Talk.catalog ?: return@with
-        val panel = open(ui("Offene Threads", "Open threads"))
+        val panel = open(ui("Projekt & Thread", "Project & thread"))
+        val tabs = line().apply { background = rounded(quiet, 26); pad(4) }
+        panel.pin(tabs)
+        fun tab(title: String) = tabs.add(label(title, 14, light, true), 0, 44, 1f).apply {
+            isFocusable = true
+            gravity = Gravity.CENTER
+        }
+        val projectTab = tab(ui("Projekte", "Projects"))
+        val threadTab = tab(ui("Offene Threads", "Open threads"))
+        fun select(threads: Boolean) {
+            revision++
+            for (button in listOf(projectTab, threadTab)) {
+                val selected = (button === threadTab) == threads
+                button.isSelected = selected
+                button.background = press(if (selected) lilac else 0, 23)
+                button.setTextColor(if (selected) ink else soft)
+            }
+            panel.column.removeAllViews()
+            if (Talk.target != null || Talk.sideNext) {
+                val previous = Talk.target?.takeIf { Talk.sideNext }
+                val name = previous?.title ?: catalog.project(Talk.projectId).let { if (Talk.projectId == "auto") callLabel(it) else it }
+                panel.column.add(row(R.drawable.refresh, ui("Zurück zu ", "Return to ") + name,
+                    ui("Temporäre Auswahl aufheben", "Clear temporary selection")) {
+                    Talk.selectThread(previous)
+                    panel.dismiss()
+                })
+            }
+            if (threads) threads(panel, catalog) else projects(panel, catalog)
+            panel.column.getChildAt(0)?.let(panel::scrollToMessage)
+        }
+        projectTab.setOnClickListener { if (!it.isSelected) select(false) }
+        threadTab.setOnClickListener { if (!it.isSelected) select(true) }
+        panel.show()
+        select(Talk.target != null || Talk.sideNext)
+    }
+
+    private fun projects(panel: Panel, catalog: Catalog) = with(host) {
+        val box = panel.column
+        val base = Talk.target == null && !Talk.sideNext
+        box.add(label(ui("Wähle ein Projekt für dieses Gespräch. Dein Standard bleibt erhalten.",
+            "Choose a project for this call. Your default stays the same."), 14, soft))
+        fun choose(id: String) {
+            if (Talk.catalog === catalog || Talk.catalog?.projects?.any { it.id == id } == true || id == "auto")
+                Talk.chooseProject(id)
+            panel.dismiss()
+        }
+        val fallback = catalog.project(Talk.fallbackProject)
+        box.add(row(R.drawable.auto, ui("Automatisch", "Automatic"),
+            ui("Projekt erkennen · sonst $fallback", "Detect project · otherwise $fallback"),
+            checked = base && Talk.projectId == "auto") { choose("auto") }, top = 8)
+        catalog.projects.sortedWith(compareBy<Project> { it.id != Talk.projectId }
+            .thenBy { it.id != Talk.fallbackProject }.thenBy { !it.free }.thenBy { it.title.lowercase() }).forEach { project ->
+            val linked = catalog.mainThreads?.get(project.id)
+            val note = when {
+                project.free -> ui("Freies Gespräch ohne Hauptthread", "Open conversation without a main thread")
+                linked != null -> ui("Hauptthread fortsetzen", "Continue main thread")
+                project.id == Talk.startProject -> ui("Standardprojekt", "Default project")
+                else -> null
+            }
+            val icon = when {
+                project.free -> R.drawable.wave
+                project.id == catalog.defaultProject -> R.drawable.person
+                else -> R.drawable.folder
+            }
+            val active = base && project.id == Talk.projectId
+            box.add(row(icon, displayProject(project.title), note, checked = active) { choose(project.id) })
+        }
+    }
+
+    private fun threads(panel: Panel, catalog: Catalog) = with(host) {
+        val api = Talk.api ?: return@with
+        val current = Talk.target?.takeUnless { Talk.sideNext }
+        val selectedProject = Talk.destinationProject.takeIf { id -> catalog.projects.any { it.id == id } }
         val filterBar = line()
         val chips = mutableMapOf<String?, TextView>()
         val scroll = HorizontalScrollView(host).apply {
@@ -22,35 +92,26 @@ internal class OpenThreads(private val host: MainActivity, private val jobs: Job
             setFadingEdgeLength(dp(14))
             addView(filterBar)
         }
-        panel.pin(scroll)
         val column = panel.column
-        val current = Talk.target
-        if (current != null || Talk.sideNext) {
-            val name = catalog.project(Talk.projectId).let { if (Talk.projectId == "auto") callLabel(it) else it }
-            column.add(row(R.drawable.refresh, ui("Zurück zu ", "Return to ") + name, current?.title) {
-                Talk.selectThread(null)
-                panel.dismiss()
-            })
-        }
-        column.add(label(if (Talk.call == null)
-            ui("Wähle einen Thread für dein nächstes Gespräch.", "Choose a thread for your next call.")
-            else ui("Wechsle den Thread für dieses Gespräch.", "Switch threads for this call."), 14, soft))
+        column.add(scroll)
+        val actions = column.add(line(false), top = 6)
+        column.add(label(ui("Die Auswahl gilt nur für dieses Gespräch.", "A selection applies to this call only."), 14, soft), top = 12)
         val results = column.add(line(false), top = 8)
         val footer = column.add(line(false))
-        var revision = 0
-        var filter: String? = null
+        var filter: String? = selectedProject
         var busy = false
         val seen = mutableSetOf<String>()
         fun choose(job: Job, speak: Boolean) {
             if (!panel.isShowing || api !== Talk.api) return
-            Talk.selectThread(job)
+            if (job.id == Talk.mainId && job.projectId == Talk.projectId) Talk.selectThread(null)
+            else Talk.selectThread(job)
             panel.dismiss()
             if (speak && Talk.call == null) nextCall()
         }
         fun render(data: List<Job>) {
             for (j in data) {
                 if (j.settled || (filter != null && j.projectId != filter) || !seen.add(j.id)) continue
-                val selected = j.id == current?.id
+                val selected = j.id == (current?.id ?: if (Talk.sideNext) null else Talk.mainId)
                 val onAir = Talk.call != null
                 val work = WorkStatus.of(j, catalog)
                 val entry = results.add(line(), top = 4)
@@ -131,6 +192,32 @@ internal class OpenThreads(private val host: MainActivity, private val jobs: Job
             }
         }
         fun paint() {
+            actions.removeAllViews()
+            val id = filter ?: Talk.projectId.takeIf { it == "auto" }
+            if (id != null) {
+                val tools = actions.add(line())
+                fun tool(icon: Int, title: String, onTap: () -> Unit) {
+                    val button = tools.add(line(), 0, 48, 1f)
+                    button.apply {
+                        gravity = Gravity.CENTER
+                        isFocusable = true
+                        background = press(0, 16)
+                        add(image(icon, lilac), 18, 18, end = 7)
+                        add(label(title, 14, lilac, true).single(), WRAP)
+                        setOnClickListener { onTap() }
+                    }
+                }
+                if (id != "auto" && !catalog.isFree(id) && catalog.mainThreads != null)
+                    tool(R.drawable.sliders, ui("Hauptthread", "Main thread")) { jobs.projectHistory(id) }
+                if (catalog.mainThreads != null) tool(R.drawable.plus, ui("Separater Auftrag", "Side task")) {
+                    Talk.newSideJob(id)
+                    panel.dismiss()
+                } else tool(R.drawable.mic, ui("Neuer Sprachauftrag", "New voice task")) {
+                    Talk.chooseProject(id)
+                    panel.dismiss()
+                    if (Talk.call == null) nextCall()
+                }
+            }
             chips.forEach { (id, chip) ->
                 val selected = id == filter
                 chip.isSelected = selected
@@ -156,13 +243,12 @@ internal class OpenThreads(private val host: MainActivity, private val jobs: Job
                 }
             }
         }
+        selectedProject?.let { chip(it, catalog.project(it)) }
         chip(null, ui("Alle Projekte", "All projects"))
-        val selectedProject = current?.projectId ?: Talk.projectId
-        catalog.projects.sortedWith(compareBy<Project> { it.id != selectedProject }.thenBy {
+        catalog.projects.filter { it.id != selectedProject }.sortedWith(compareBy<Project> {
             Talk.jobs.indexOfFirst { item -> item.projectId == it.id && !item.settled }.takeIf { n -> n >= 0 } ?: Int.MAX_VALUE
         }.thenBy { it.title.lowercase() }).forEach { chip(it.id, displayProject(it.title)) }
         paint()
-        panel.show()
         load()
     }
 }
