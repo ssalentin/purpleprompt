@@ -2,7 +2,14 @@
 
 Track bugs and feature work in GitHub Issues. Check for an existing issue before opening one, link the implementation to it and keep private setup details out of public reports.
 
-When working for the project maintainer, test, commit and push each finished feature. Record user-visible changes under **Unreleased** in [CHANGELOG.md](CHANGELOG.md).
+When working for the project maintainer, test, commit and push each finished feature. Record user-visible changes under **Unreleased** in [CHANGELOG.md](CHANGELOG.md). Replace “No changes yet.” in the affected section. If a feature spans both components, describe each component’s part in its own section.
+
+For each release, use the same two headings in the changelog and GitHub release notes.
+
+- **Android app (APK)** covers changes on the phone, including direct connections to T3 Code.
+- **Server (Linux kit)** covers changes to the Talk service and installer.
+
+State which updates users need. For a component unchanged since the previous release, write “No changes. No update needed.” Include minimum compatible versions and update order when relevant. Then restore both headings with “No changes yet.” under **Unreleased**.
 
 Review the changes since the latest release after each push. When enough finished features have accumulated to justify an update, publish a new version using the [signing and packaging instructions](docs/voice-service.md#sign-an-apk). Include the signed Android APK, Linux kit and checksums.
 

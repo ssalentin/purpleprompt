@@ -4,6 +4,14 @@
 
 ## Unreleased
 
+### Android app (APK)
+
+No changes yet.
+
+### Server (Linux kit)
+
+No changes yet.
+
 ## 0.8.0 · Android diagnostics and update checks
 
 - Check microphone permission, speech services and T3 access in Android Settings → Diagnostics without starting a call. [#1](https://github.com/ssalentin/t3talk/issues/1)
