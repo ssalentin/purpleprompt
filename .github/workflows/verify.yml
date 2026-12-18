@@ -90,7 +90,7 @@ jobs:
           cp .comparison/android/app/build/outputs/apk/debug/app-debug.apk "$comparison_apk"
           rm -rf -- .comparison/android/app/build .comparison/android/build .comparison/android/.gradle
           export AAPT2="$ANDROID_HOME/build-tools/36.0.0/aapt2" APKSIGNER="$ANDROID_HOME/build-tools/36.0.0/apksigner"
-          python scripts/verify-apk.py --no-source-check "$comparison_apk"
+          python .comparison/scripts/verify-apk.py --no-source-check "$comparison_apk"
           cert_of() {
             "$APKSIGNER" verify --print-certs "$1" | awk -F': ' '/^Signer #1 certificate SHA-256 digest:/ { print $2; exit }'
           }

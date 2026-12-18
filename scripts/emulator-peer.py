@@ -82,9 +82,10 @@ class EmulatorPeer:
         self.next_farewell = False
         self.next_delay = False
         self.counters_order = []
+        self.channel = None
         self.main: str | None = None
         self.counters = {k: 0 for k in ("paired", "started", "receivedAudio", "dispatches", "answered", "muted", "resumed", "closed")}
-        self.counters.update(mainLaunches=0, mainResumes=0, goodbyeTailMs=0, openingLow=0, openingHigh=0)
+        self.counters.update(videoFrames=0, videoOffers=0, snapshots=0, mainLaunches=0, mainResumes=0, goodbyeTailMs=0, openingLow=0, openingHigh=0)
         self.threads: dict[str, dict[str, Any]] = {}
         self.receipts: dict[str, dict[str, Any]] = {}
         self.pcs: set[RTCPeerConnection] = set()
@@ -123,6 +124,7 @@ class EmulatorPeer:
             "defaultProjectId": "proj-server",
             "models": [{"provider": "codex", "model": MODEL_ID, "label": MODEL_LABEL,
                         "options": [{"id": "effort", "values": ["medium", "high"], "default": "medium"}]}],
+            "liveModels": ["gpt-live-1.2"], "liveVideo": "h264", "frameCheck": True,
             "mode": "chatgpt", "voices": ["default"], "access": "full-access", "version": 1,
             "mainThreads": [{"projectId": PROJECT_ID, "threadId": self.main}] if self.main else [],
         })
@@ -219,6 +221,7 @@ class EmulatorPeer:
             if started or closing or ch.readyState != "open":
                 return
             started = True
+            self.channel = ch
             send({"type": "session.started", "event_id": self._id("evt"), "session": {"id": self._id("live")}})
             self.counters["started"] += 1
             await asyncio.sleep(0.2)
@@ -286,6 +289,16 @@ class EmulatorPeer:
         sdp = data.get("sdp") if data else None
         if not isinstance(sdp, str) or not sdp.startswith("v=0"):
             return jresp({"error": "invalid", "message": "Ungültiges WebRTC-Audioangebot."}, 400)
+        if "m=video " in sdp:
+            # Exercise the actual gateway validator without logging the SDP.
+            checker = await asyncio.create_subprocess_exec("node", "--input-type=module", "-e",
+                "import {videoOffer} from './server/dist/src/video.js';"
+                "import {readFileSync} from 'node:fs';videoOffer(readFileSync(0,'utf8'),'gpt-live-1.2')",
+                stdin=asyncio.subprocess.PIPE)
+            await checker.communicate(sdp.encode())
+            if checker.returncode:
+                return jresp({"error": "invalid"}, 400)
+            self.counters["videoOffers"] += 1
         probe, self.next_delay = self.next_delay, False
         if probe:
             # Both test tones finish on the phone long before the SDP answer exists.
@@ -305,6 +318,9 @@ class EmulatorPeer:
                 try:
                     while True:
                         frame = await track.recv()
+                        if track.kind == "video":
+                            self.counters["videoFrames"] += 1
+                            continue
                         if probe:
                             import numpy as np
                             signal = frame.to_ndarray().reshape(-1)[::len(frame.layout.channels)]
@@ -320,8 +336,7 @@ class EmulatorPeer:
                         self.counters["receivedAudio"] += 1
                 except (MediaStreamError, asyncio.CancelledError):
                     return
-            if track.kind == "audio":
-                self._spawn(consume())
+            self._spawn(consume())
 
         farewell, self.next_farewell = self.next_farewell, False
         tone = ToneTrack()
@@ -371,6 +386,26 @@ class EmulatorPeer:
             self.next_farewell = True
             return jresp({"ok": True})
 
+        async def camera_command(req: web.Request) -> web.Response:
+            command = {"off": "Kamera aus.", "flip": "Kamera wechseln.", "on": "Frontkamera an.",
+                       "check": "Bild prüfen."}.get(req.match_info["command"])
+            if self.channel is None or self.channel.readyState != "open" or command is None:
+                return jresp({"ok": False}, 409)
+            self.channel.send(json.dumps({"type": "turn.done", "turn": {"role": "user", "id": self._id("camera"),
+                                                  "transcript": command, "end_ms": 400}}))
+            return jresp({"ok": True})
+
+        async def describe(req: web.Request) -> web.Response:
+            checker = await asyncio.create_subprocess_exec("node", "--input-type=module", "-e",
+                "import {cameraFrame} from './server/dist/src/video.js';"
+                "import {readFileSync} from 'node:fs';cameraFrame(JSON.parse(readFileSync(0,'utf8')))",
+                stdin=asyncio.subprocess.PIPE)
+            await checker.communicate(await req.read())
+            if checker.returncode:
+                return jresp({"error": "invalid"}, 400)
+            self.counters["snapshots"] += 1
+            return jresp({"description": "Emulator-Testbild."})
+
         async def revoke(req: web.Request) -> web.Response:
             self.tokens.discard(req["token"])
             return jresp({"ok": True})
@@ -378,6 +413,7 @@ class EmulatorPeer:
         app = web.Application(middlewares=[require_token])
         app.add_routes([
             web.get("/healthz", healthz), web.get("/state", state), web.post("/next-farewell", farewell), web.post("/next-delay", delayed),
+            web.post("/camera/{command}", camera_command), web.post("/v1/camera/describe", describe),
             web.post("/v1/pair", self.pair), web.delete("/v1/device", revoke),
             web.get("/v1/bootstrap", self.bootstrap), web.post("/v1/session", self.session),
             web.get("/v1/threads", self.threads_list), web.post("/v1/dispatch", self.dispatch),

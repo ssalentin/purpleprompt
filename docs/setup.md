@@ -29,6 +29,16 @@ cd Purple-Prompt &&
 
 Damit ist die Einrichtung abgeschlossen. Die folgenden Abschnitte erklären die Optionen und die manuelle Installation. [Projekte und Gesprächsverlauf](#projekte-und-gesprächsverlauf) · [Fehlersuche](#wenn-etwas-hakt)
 
+## Kamera im Gespräch
+
+Aktualisiere zuerst den Sprachdienst und dann die App. Wähle **GPT-Live 1.2**. Tippe im laufenden Gespräch unten neben dem Mikrofon auf die Kamera und wähle **Mit Sprache und Taste** oder **Nur per Taste**. Android fragt beim ersten Einschalten nach der Berechtigung. Die Auswahl lässt sich unter **Stimme & Gespräch → Kamera** ändern.
+
+- **„Kamera an“** öffnet die Frontkamera. Mit **„Rückkamera an“**, **„Frontkamera an“**, **„Kamera wechseln“** oder dem Pfeilsymbol wechselst du die Seite. **„Kamera aus“** oder die Kamerataste beendet die Übertragung.
+- Das Video geht direkt an OpenAI. Bei der API gilt während der Übertragung der Videotarif. Die Live-Anzeige bestätigt die Übertragung. Das Modell kann Bewegungen oder kleine Schrift übersehen. Über Codex ist die fortlaufende Bilderkennung experimentell.
+- **„Bild prüfen“** sendet im ChatGPT-Modus gezielt ein einzelnes Bild über den gekoppelten Server an eine separate, temporäre Codex-Anfrage. Das nutzt dein Abo. Purple Prompt speichert das Bild nicht und übergibt es keinem Projekt. Es sind höchstens sechs Prüfungen pro Minute möglich.
+- Bei aktiver Kamera beginnen Projektaufträge mit **„T3, …“**. Private Bildfragen bleiben so im Gespräch. Nach dem Einschalten übermittelt die App für den restlichen Anruf keine Gesprächsauszüge als zusätzlichen Projektkontext.
+- Stummschalten, Navigationsansagen, Verbindungsabbrüche, App-Wechsel, Kompaktansicht und Auflegen beenden die Übertragung. Sie startet nie selbstständig neu. Bereits übertragene Bilder können im laufenden Gespräch berücksichtigt werden. Ein neuer Anruf beginnt ohne diese Bilder.
+
 ## Android-Stimme als Alternative
 
 **Mit bestehender Kopplung** wählst du zwischen Gesprächen **Einstellungen → Sprachmodus → Android-Stimme**. Damit übernimmt Android das Hören und Sprechen, während der erreichbare Sprachdienst weiterhin die Aufträge an T3 übergibt. Die Kopplung und die gespeicherten Hauptthreads bleiben erhalten. Im selben Menü wechselst du zu **GPT-Live** zurück.

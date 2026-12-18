@@ -87,6 +87,9 @@ def wait_state(key, count=1, timeout=30, save=True):
 
 
 ALTERNATES = {"Bereit": "Ready", "Hauptthread fortsetzen": "Continue main thread", "1 fertig": "1 done",
+              "Frontkamera einschalten": "Turn on front camera", "Mit Sprache und Taste": "Voice and touch",
+              "Frontkamera · Live": "Front camera · Live", "Rückkamera · Live": "Rear camera · Live",
+              "Kamera wechseln": "Switch camera", "Kamera aus": "Camera off",
               "Offene Threads": "Open threads", "Alle Projekte": "All projects",
               "Zurück zu " + PROJECT: "Return to " + PROJECT,
               "Kopplungslink einfügen": "Paste pairing link",
@@ -181,6 +184,41 @@ def measure():
     return statistics.median(samples)
 
 
+def test_camera():
+    before = counters()
+    assert before["videoOffers"] == 1, "The emulator did not negotiate H.264"
+    assert before["videoFrames"] == before["snapshots"] == 0, "Frames sent before consent"
+    shell("pm", "grant", PACKAGE, "android.permission.CAMERA")
+    tap("Frontkamera einschalten")
+    until("camera consent", lambda: locate("Mit Sprache und Taste"))
+    shot("camera-consent")
+    assert counters()["videoFrames"] == 0, "OS permission alone must not start capture"
+    tap("Mit Sprache und Taste")
+    until("front camera transmitting", lambda: locate("Frontkamera · Live"), 25)
+    wait_state("videoFrames", 3)
+    shot("camera-active")
+    assert counters()["snapshots"] == 0
+    arm_peer("/camera/check")
+    wait_state("snapshots", 1, 15)
+    arm_peer("/camera/flip")
+    until("rear camera transmitting", lambda: locate("Rückkamera · Live"), 25)
+    wait_state("videoFrames", counters()["videoFrames"] + 3)
+    tap("Kamera wechseln")
+    until("front camera resumed", lambda: locate("Frontkamera · Live"), 25)
+    arm_peer("/camera/off")
+    until("voice stopped video", lambda: locate("Frontkamera einschalten"))
+    time.sleep(.8)
+    stopped = counters()
+    time.sleep(1.0)
+    summary = counters()
+    assert summary["videoFrames"] == stopped["videoFrames"], "Camera did not stop"
+    assert summary["receivedAudio"] > stopped["receivedAudio"], "Audio stopped with camera"
+    assert summary["started"] == summary["dispatches"] == summary["snapshots"] == 1
+    arm_peer("/camera/on")
+    until("voice restarted video", lambda: locate("Frontkamera · Live"), 25)
+    print("PASS video, JPEG validation, switch and hands-free stop", summary["videoFrames"], flush=True)
+
+
 def test_gain():
     reference = measure()
     for db in (6, 3, 0):
@@ -237,10 +275,12 @@ def exercise(apk):
         shot("gain-error")
         if locate("Schließen"):
             shell("input", "keyevent", "KEYCODE_BACK")
+    test_camera()
     tap("Stummschalten")
     wait_state("muted")
     tap("Mikrofon einschalten")
     wait_state("resumed")
+    until("unmute keeps camera off", lambda: locate("Frontkamera einschalten"))
     tap("Auflegen")
     wait_state("closed")
     until("stopped", lambda: locate("Gespräch starten"))

@@ -37,6 +37,7 @@ REQUIRED_PERMISSIONS: dict[str, int | None] = {
     "android.permission.INTERNET": None,
     "android.permission.ACCESS_NETWORK_STATE": None,
     "android.permission.RECORD_AUDIO": None,
+    "android.permission.CAMERA": None,
     "android.permission.MODIFY_AUDIO_SETTINGS": None,
     "android.permission.FOREGROUND_SERVICE": None,
     "android.permission.FOREGROUND_SERVICE_MICROPHONE": None,
@@ -49,7 +50,7 @@ REQUIRED_PERMISSIONS: dict[str, int | None] = {
 }
 
 FORBIDDEN_PERMISSIONS = {
-    "android.permission.CAMERA",
+    "android.permission.FOREGROUND_SERVICE_CAMERA",
     "android.permission.DISABLE_KEYGUARD",
     "android.permission.READ_EXTERNAL_STORAGE",
     "android.permission.WRITE_EXTERNAL_STORAGE",
@@ -86,6 +87,11 @@ REQUIRED_WEBRTC_JNI_SYMBOLS = (
     "Java_org_webrtc_PeerConnectionFactory_nativeCreatePeerConnection",
     "Java_org_webrtc_PeerConnectionFactory_nativeCreateAudioSource",
     "Java_org_webrtc_PeerConnectionFactory_nativeCreateAudioTrack",
+    "Java_org_webrtc_PeerConnectionFactory_nativeCreateVideoSource",
+    "Java_org_webrtc_PeerConnectionFactory_nativeCreateVideoTrack",
+    "Java_org_webrtc_PeerConnection_nativeAddTransceiverOfType",
+    "Java_org_webrtc_RtpSender_nativeSetTrack",
+    "Java_org_webrtc_VideoTrack_nativeAddSink",
     "Java_org_webrtc_PeerConnection_nativeCreateDataChannel",
     "Java_org_webrtc_PeerConnection_nativeCreateOffer",
     "Java_org_webrtc_PeerConnection_nativeSetLocalDescription",
@@ -107,6 +113,9 @@ REQUIRED_DEX_DESCRIPTORS = (
     "Ldev/t3talk/TalkSessions;",
     "Ldev/t3talk/LegacyRecognition;",
     "Lorg/webrtc/PeerConnectionFactory;",
+    "Lorg/webrtc/Camera2Enumerator;",
+    "Lorg/webrtc/SurfaceViewRenderer;",
+    "Lorg/webrtc/VideoTrack;",
     "Lorg/webrtc/PeerConnection;",
     "Lorg/webrtc/DataChannel;",
     "Lorg/webrtc/audio/JavaAudioDeviceModule;",
@@ -449,6 +458,11 @@ def verify_manifest_and_xml(
 
     for bad_perm in sorted(FORBIDDEN_PERMISSIONS & perms.keys()):
         rep.check(False, f"Forbidden permission present in merged manifest: {bad_perm}")
+
+    for feature in ("android.hardware.camera", "android.hardware.camera.front", "android.hardware.camera.autofocus"):
+        entries = [f for f in manifest.find_all("uses-feature") if f.attrs.get("android:name") == feature]
+        rep.check(len(entries) == 1 and entries[0].attrs.get("android:required") is False,
+                  f"Camera hardware must stay optional: {feature}")
 
     mic_features = [
         f for f in manifest.find_all("uses-feature")

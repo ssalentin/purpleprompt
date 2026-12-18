@@ -5,6 +5,7 @@ import { pipeline } from "node:stream/promises";
 import { type Config } from "./config.js";
 import { Devices } from "./devices.js";
 import { invalid, PublicError, value } from "./errors.js";
+import { cameraFrame, describeFrame } from "./video.js";
 import { createCall, voiceList, voices } from "./live.js";
 import { liveModels, speechOptions, spokenLanguage } from "./speech.js";
 import { McpClient, McpError } from "./mcp.js";
@@ -19,13 +20,13 @@ function json(res: ServerResponse, body: unknown, status = 200) {
   res.writeHead(status, { "Content-Type": "application/json; charset=utf-8" });
   res.end(JSON.stringify(body));
 }
-async function body(req: IncomingMessage) {
+async function body(req: IncomingMessage, maxBytes = 100 * 1024) {
   if (!/^application\/json\b/i.test(String(req.headers["content-type"]))) invalid();
   const data = [];
   let size = 0;
   for await (const chunk of req) {
     size += chunk.length;
-    if (size > 100 * 1024) throw new PublicError(413, "size", "Die Anfrage ist zu lang.");
+    if (size > maxBytes) throw new PublicError(413, "size", "Die Anfrage ist zu lang.");
     data.push(chunk);
   }
   let obj;
@@ -59,12 +60,13 @@ function endpointError(e: unknown) {
   return new PublicError(500, "internal", "Auf dem Server ist ein Fehler aufgetreten.");
 }
 
-export function gateway(config: Config, t3 = new T3(new McpClient(config.mcp), config), live = createCall) {
+export function gateway(config: Config, t3 = new T3(new McpClient(config.mcp), config), live = createCall, describe = describeFrame) {
   const devices = new Devices(config.stateDir);
   // Public, per-process identifier. The installer uses it to detect a misrouted HTTPS proxy.
   const instance = randomBytes(16).toString("hex");
   const throttle = new Throttle();
   const starting = new Set<string>();
+  const inspecting = new Set<string>();
   const origin = new URL(config.baseUrl).origin;
   const setupForms = new Map<string, number>();
   function formCode() {
@@ -145,7 +147,8 @@ export function gateway(config: Config, t3 = new T3(new McpClient(config.mcp), c
       const { projects, models, defaultProject } = await t3.catalog(url.searchParams.get("fresh") === "1");
       return json(res, { projects, models, defaultProjectId: defaultProject.id,
         mainThreads: t3.mainThreads(device.id).filter(m => projects.some(p => p.id === m.projectId)),
-        mode: config.live.mode, liveModels: liveModels[config.live.mode], voices: voices[config.live.mode], access: config.mcp.access, version: 1 });
+        mode: config.live.mode, liveModels: liveModels[config.live.mode], liveVideo: "h264", frameCheck: config.live.mode === "chatgpt",
+        voices: voices[config.live.mode], access: config.mcp.access, version: 1 });
     }
     if (route === "GET /v1/voices") {
       throttle.check("voices:" + device.id, 30);
@@ -157,6 +160,18 @@ export function gateway(config: Config, t3 = new T3(new McpClient(config.mcp), c
       const data = await body(req);
       if (data.scope !== "chatgpt-account" || config.live.mode !== "chatgpt") invalid("Keine Kontoauswahl.");
       return json(res, await voiceList(config.live, spokenLanguage(data.language), abort.signal, value(data.voice, 64)));
+    }
+    if (route === "POST /v1/camera/describe") {
+      if (config.live.mode !== "chatgpt") invalid("Für diesen Zugang ist keine Einzelbildprüfung verfügbar.");
+      throttle.check("frame:" + device.id, 6);
+      if (inspecting.has(device.id)) throw new PublicError(409, "inspecting", "Ein Bild wird bereits geprüft.");
+      inspecting.add(device.id);
+      try {
+        const image = cameraFrame(await body(req, 700 * 1024));
+        const description = await describe(config.live.codex, image, abort.signal);
+        res.setHeader("Cache-Control", "no-store");
+        return json(res, { description });
+      } finally { inspecting.delete(device.id); }
     }
     if (route === "POST /v1/session") {
       throttle.check("call:" + device.id, 12);

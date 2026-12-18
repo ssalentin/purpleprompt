@@ -27,7 +27,8 @@ internal class DemoApi(val subscription: Boolean = true) : TalkApi {
             Project("infra", "Infrastruktur"), Project("docs", "Dokumentation"), Project("free", "No project")),
         "personal", listOf(Agent("codex", "gpt", "GPT-6.3 Astra"), Agent("gemini", "neon", "Gemini Neon")),
         if (subscription) "chatgpt" else "api", listOf(if (subscription) "default" else "marin"), "full-access",
-        if (subscription) listOf("gpt-live-1.1-codex") else listOf("gpt-live-1.1", "gpt-live-1"), mainThreads.toMap(),
+        if (subscription) listOf(LIVE_12, "gpt-live-1.1-codex") else listOf(LIVE_12, "gpt-live-1.1", "gpt-live-1"),
+        mainThreads.toMap(), liveVideo = true, frameCheck = subscription,
     )
     private fun job(id: String, title: String, project: String, model: String, status: String) = Job(
         id, title, status, if (project == "Webshop") "shop" else if (project == "Purple Prompt") "talk" else "personal",
@@ -58,7 +59,7 @@ internal class DemoApi(val subscription: Boolean = true) : TalkApi {
     override fun revoke() { revoked = true }
 }
 
-internal class DemoPeer : VoicePeer {
+internal class DemoPeer(override val video: DemoCamera = DemoCamera()) : VoicePeer {
     lateinit var listener: VoiceListener
     val outbound = mutableListOf<JSONObject>()
     var mic = false

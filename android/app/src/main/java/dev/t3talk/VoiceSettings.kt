@@ -34,6 +34,16 @@ internal class VoiceSettings(private val host: MainActivity) {
             action = if (models.size < 2) null else ({
                 select("Live-Modell", models, model.orEmpty()) { s.copy(model = it) }
             })))
+        if (model == LIVE_12 && catalog.liveVideo) {
+            val label = when (Talk.cameraControl(catalog.mode)) {
+                CameraControl.VOICE -> ui("Mit Sprache und Taste", "Voice and touch")
+                CameraControl.TOUCH -> ui("Nur per Taste", "Touch only")
+                CameraControl.ASK -> ui("Beim ersten Mal fragen", "Ask on first use")
+            }
+            box.add(row(R.drawable.video, ui("Kamera", "Camera"), label) {
+                cameraChoices(catalog.mode, catalog.frameCheck, dismiss = { show() })
+            })
+        }
         box.add(row(R.drawable.chat, "Begrüßung", if (s.greeting == "personal") s.salutation else greetings[s.greeting]) {
             welcome()
         })

@@ -62,6 +62,15 @@ The [API voice list](https://developers.openai.com/api/reference/resources/live/
 
 In both modes, the app exchanges audio with OpenAI over [WebRTC](https://developers.openai.com/api/docs/guides/voice-webrtc). The service handles session setup, transcribed requests, questions, results and background thread tracking.
 
+## Share the camera
+
+Update the service before installing the matching APK. With GPT-Live 1.2, the phone offers an optional [send-only H.264 track](https://developers.openai.com/api/docs/guides/voice-webrtc?api=live#share-video). It opens no camera during negotiation. Calls on older models and Android voice remain audio-only.
+
+1. In a full-screen call, tap the video button beside mute. Choose **Voice and touch** or **Touch only** and grant Android camera access. You can revise that choice in the voice settings.
+2. Say **Camera on**, **Rear camera on**, **Switch camera**, **Camera off** or use the controls. The app listens for whole commands in English and German. The preview mirrors only the front camera on the phone. Headphones help prevent other speech from triggering commands.
+3. Video goes directly to OpenAI. The API charges its video rate while sharing. The Live indicator confirms outgoing data. The model samples frames and may miss details or movements. In ChatGPT mode, live image understanding via Codex is experimental. Use **Check image** on request to send one JPEG through the paired service to a separate, temporary Codex request using your ChatGPT allowance. Purple Prompt does not save that frame or add it to T3. The server limits checks to six per minute per device.
+4. While sharing, address spoken project requests explicitly to **T3**. The app excludes conversation excerpts from project submissions for the rest of that call. Muting, navigation interruptions, leaving the full screen, losing the connection or hanging up stops capture. No automatic restart. Previously supplied frames may remain in the Live conversation. End the call for a fresh context.
+
 ## Android voice fallback
 
 **With an existing pairing**, select **Settings → Voice mode → Android voice** between calls. Your phone handles speech while requests still use your paired service and its existing T3 project history. Choose **GPT-Live** to switch back. Android voice takes turns listening and speaking. Language packs and online processing depend on the installed speech provider.

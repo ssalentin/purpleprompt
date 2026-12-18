@@ -36,7 +36,7 @@ adb start-server
 python scripts/emulator-peer.py >android/app/build/emulator/peer.log 2>&1 &
 peer=$!
 emulator -avd PurplePrompt_CI -port 5554 -no-boot-anim -no-window -partition-size 2048 -no-snapshot -no-audio \
-  -gpu swiftshader_indirect -camera-front none -camera-back none -cores 2 -memory 2048 \
+  -gpu swiftshader_indirect -camera-front emulated -camera-back emulated -cores 2 -memory 2048 \
   >android/app/build/emulator/avd.log 2>&1 &
 avd=$!
 trap 'kill "$avd" "$peer" 2>/dev/null || true' EXIT

@@ -38,6 +38,8 @@ class MainActivity : Activity() {
     private var compactStart = false
     private val speech by lazy { VoiceSettings(this) }
     private var resumed = false
+    internal val cameraVisible get() = resumed && !isFinishing && !isDestroyed &&
+        hasWindowFocus() && panel?.isShowing != true && Talk.foreground
     private var asking = false
     private var permissionAction = false
     private var pendingPair: PairingData? = null
@@ -134,9 +136,14 @@ class MainActivity : Activity() {
         if (Talk.api != null && !Talk.loading && !Talk.starting && Talk.call == null && Talk.catalog == null) Talk.refresh()
     }
 
-    override fun onPause() { resumed = false; super.onPause() }
+    override fun onPause() {
+        resumed = false
+        screen.camera.obscure()
+        super.onPause()
+    }
 
     override fun onStop() {
+        screen.camera.detach()
         if (Talk.changed === updateUi) {
             if (!isChangingConfigurations) Talk.foreground = false
             Talk.changed = null
@@ -189,7 +196,8 @@ class MainActivity : Activity() {
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
-        if (hasFocus && ::screen.isInitialized) render()
+        if (!::screen.isInitialized) return
+        if (hasFocus) render() else screen.camera.obscure()
     }
 
     private fun startConversation() {
@@ -219,6 +227,7 @@ class MainActivity : Activity() {
 
     override fun onRequestPermissionsResult(code: Int, permissions: Array<out String>, results: IntArray) {
         super.onRequestPermissionsResult(code, permissions, results)
+        if (code == REQUEST_CAMERA) return screen.camera.permissionResult()
         asking = false
         if (code == REQ_AUDIO && permissionAction) {
             permissionAction = false
@@ -238,6 +247,7 @@ class MainActivity : Activity() {
     }
 
     internal fun open(title: String): Panel {
+        screen.camera.obscure()
         panel?.dismiss()
         return Panel(this, title).also { panel = it }
     }
@@ -671,6 +681,7 @@ class MainActivity : Activity() {
 
     private inner class Home {
         val orbit = Orbit(this@MainActivity)
+        val camera = CameraStage(this@MainActivity, orbit)
         private val back = Backdrop(this@MainActivity)
         private val project = label("", 15, light, true).single()
         private val projectIcon = image(R.drawable.person)
@@ -679,6 +690,9 @@ class MainActivity : Activity() {
         private val power: ImageView
         private val left: ImageView
         private val right: ImageView
+        private val cameraButton: ImageView
+        private val compactButton: ImageView
+        private var wideControls = false
         private val shrink = circle(R.drawable.minimize, "Kompakt anzeigen", 23, 48, lilac, Color.TRANSPARENT, ::minimize)
         private val projectButton = line()
         private val threadsButton = line()
@@ -747,7 +761,7 @@ class MainActivity : Activity() {
             projectButton.add(project, WRAP)
             projectButton.add(image(R.drawable.down, soft), 17, 17, start = 10)
             upper.add(projectButton, WRAP, WRAP, top = if (compact) 5 else 22)
-            upper.add(orbit, WIDE, 0, 1f)
+            upper.add(camera, WIDE, 0, 1f)
             orbit.contentDescription = "Gespräch starten"
             orbit.setOnClickListener { if (Talk.call == null) startConversation() }
             status.gravity = Gravity.CENTER
@@ -764,12 +778,23 @@ class MainActivity : Activity() {
             lower.add(setupError, top = 12)
             lower.add(beginSetup, top = if (horizontal) 18 else 8)
             buttons.gravity = Gravity.CENTER
-            val mainSize = if (compact) 66 else 78
-            val sideSize = if (compact) 50 else 58
+            val panelWidth = (min(resources.configuration.screenWidthDp, if (horizontal) 910 else 520) -
+                2 * gutter) * (if (horizontal) .51f else 1f)
+            val mainSize = if (compact || panelWidth < 300) 66 else 78
+            val sideSize = min(if (compact) 50 else 56, ((panelWidth - mainSize - 16) / 4).toInt().coerceAtLeast(48))
             left = buttons.add(circle(R.drawable.wave, "Stimme und Gespräch", 24, sideSize) {
                 if (Talk.call != null) CallService.action(this@MainActivity, CallService.MUTE)
                 else if (Talk.catalog != null) speech.show() else connect()
             }, sideSize, sideSize)
+            cameraButton = buttons.add(circle(R.drawable.video, "", 24, sideSize) {
+                val live = Talk.call?.camera ?: return@circle
+                live.command(when {
+                    live.active -> CameraCommand.OFF
+                    Lens.FRONT in live.lenses -> CameraCommand.FRONT
+                    else -> CameraCommand.BACK
+                }, voice = false)
+            }, sideSize, sideSize)
+            cameraButton.visibility = View.GONE
             power = buttons.add(circle(R.drawable.mic, "Gespräch starten", 32, mainSize, ink, lilac) {
                 if (Talk.call != null) CallService.action(this@MainActivity, CallService.END)
                 else startConversation()
@@ -781,7 +806,49 @@ class MainActivity : Activity() {
                     else toast("Audio über $route")
                 }
             }, sideSize, sideSize)
+            compactButton = buttons.add(circle(R.drawable.minimize, "Kompakt anzeigen", 23, sideSize, action = ::minimize),
+                sideSize, sideSize)
+            compactButton.visibility = View.GONE
+            buttons.addOnLayoutChangeListener { _, l, _, r, _, oldL, _, oldR, _ ->
+                if (r - l != oldR - oldL) spaceControls(r - l)
+            }
             setContentView(back)
+        }
+
+        private fun spaceControls(width: Int) {
+            val spare = width - power.layoutParams.width - left.layoutParams.width * 4
+            val gap = if (wideControls) (spare / 4).coerceIn(0, dp(20)) else dp(22)
+            for (button in listOf(cameraButton, power, compactButton)) {
+                val params = button.layoutParams as LinearLayout.LayoutParams
+                params.marginStart = gap
+                params.marginEnd = if (button === power) gap else 0
+                button.layoutParams = params
+            }
+        }
+
+        private fun renderCamera(call: LiveCall?) {
+            val video = call?.camera
+            val show = video?.enabled == true
+            shrink.visibility = if (call != null && !show) View.VISIBLE else View.GONE
+            if (show != wideControls) {
+                wideControls = show
+                compactButton.visibility = if (show) View.VISIBLE else View.GONE
+                cameraButton.visibility = compactButton.visibility
+                spaceControls(buttons.width)
+            }
+            if (!show) return
+            val live = video.active
+            cameraButton.setImageResource(if (live) R.drawable.video_off else R.drawable.video)
+            cameraButton.background = press(if (live) lilac else quiet, 99)
+            cameraButton.setColorFilter(if (live) ink else light)
+            cameraButton.isEnabled = video.available || live
+            cameraButton.alpha = if (cameraButton.isEnabled) 1f else .42f
+            cameraButton.contentDescription = when {
+                live -> ui("Kamera aus", "Camera off")
+                !video.available -> ui("Kamera nicht verfügbar", "Camera unavailable")
+                Lens.FRONT in video.lenses -> ui("Frontkamera einschalten", "Turn on front camera")
+                else -> ui("Rückkamera einschalten", "Turn on rear camera")
+            }
         }
 
         // A ticking clock should never rebind the project, jobs and control row.
@@ -846,11 +913,12 @@ class MainActivity : Activity() {
 
         fun render() {
             val call = Talk.call
+            camera.render(call?.camera)
             val stream = if (call == null) android.media.AudioManager.USE_DEFAULT_STREAM_TYPE else android.media.AudioManager.STREAM_VOICE_CALL
             if (volumeControlStream != stream) volumeControlStream = stream
             val catalog = Talk.catalog
             val connected = catalog != null
-            shrink.visibility = if (call == null) View.GONE else View.VISIBLE
+            renderCamera(call)
             val mode = when {
                 call != null && call.muted -> "muted"
                 call != null -> "live"

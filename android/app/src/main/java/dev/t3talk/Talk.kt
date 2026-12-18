@@ -61,6 +61,13 @@ internal object Talk {
         error = null
         notifyUi()
     }
+    fun cameraControl(mode: String?): CameraControl =
+        CameraControl.entries.find { it.name == prefs.getString("camera-$mode", null) } ?: CameraControl.ASK
+
+    fun cameraControl(mode: String?, control: CameraControl) {
+        prefs.edit().putString("camera-$mode", control.name).apply()
+    }
+
     var speech = Speech()
         private set
     var voiceName: String? = null

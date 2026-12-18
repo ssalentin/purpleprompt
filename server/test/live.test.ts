@@ -189,6 +189,15 @@ rl.on("line", (line) => {
     return;
   }
 
+  if (m.id === 4 && m.method === "turn/start") {
+    const turnId = "image-turn", threadId = m.params.threadId;
+    send({id: 4, result: {turn: {id: turnId}}});
+    const item = {type: "agentMessage", text: JSON.stringify({description: "A card showing 7248."})};
+    send({method:"item/completed", params: {threadId, turnId, item}});
+    send({method:"item/completed", params: {threadId: "other", turnId, item: {...item, text:"ignored"}}});
+    send({method:"turn/completed", params: {threadId, turn: {id:turnId, status:"completed"}}});
+    return;
+  }
   if (m.id === 4 && m.method === "thread/realtime/start") {
     if (cfg.behavior === "rpc_error_429") {
       send({ id: 4, error: { code: -32000, message: "HTTP 429 usage limit reached" } });
@@ -289,7 +298,7 @@ function httpPostJson(
 }
 
 describe("createCall SDP and voice validation", () => {
-  it("rejects malformed, oversized, video, or incomplete SDP offers before touching upstream", async () => {
+  it("rejects malformed, oversized or incomplete SDP offers before touching upstream", async () => {
     let touched = false;
     const neverFetch: typeof fetch = async () => {
       touched = true;
@@ -322,6 +331,39 @@ describe("createCall SDP and voice validation", () => {
       );
     }
     assert.equal(touched, false);
+  });
+
+  it("negotiates a single optional send-only AVC transceiver only for 1.2", async () => {
+    const video = "m=video 9 UDP/TLS/RTP/SAVPF 102\r\na=mid:2\r\na=sendonly\r\na=rtpmap:102 H264/90000\r\n";
+    const controller = new AbortController();
+    const settings: LiveConfig = { mode: "api", apiKey: SECRET_API_KEY, codex: "" };
+    const offer = VALID_OFFER_SDP + video;
+    let called = 0;
+    const upstream: typeof fetch = async (_, init) => {
+      called++;
+      const { session, transport } = JSON.parse(String(init?.body));
+      assert.equal(session.model, "gpt-live-1.2");
+      assert.match(session.instructions, /Kameraregeln/);
+      assert.equal(transport.sdp, offer);
+      assert.deepEqual(session.delegation, { type: "client" });
+      return new Response(JSON.stringify({ transport: { sdp: VALID_ANSWER_SDP } }));
+    };
+    await createCall(settings, offer, "marin", controller.signal, upstream);
+    for (const bad of [video + video, video.replace("sendonly", "recvonly"), video.replace("H264", "VP8"),
+      video.replace("map:102", "map:97"), video + "a=inactive\r\n", video.replace("9 UDP", "0 UDP"),
+      "m=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\n", "m=data 4 a\r\n"]) {
+      await assert.rejects(createCall(settings, VALID_OFFER_SDP + bad, "marin", controller.signal, upstream), PublicError);
+    }
+    await assert.rejects(createCall({ ...settings, speech: speechOptions({model:"gpt-live-1.1"}, "api") },
+      offer, "marin", controller.signal, upstream), PublicError);
+    assert.equal(called, 1);
+    const fake = await createFakeCodex({behavior:"ok"});
+    await createCall({ mode:"chatgpt", codex: fake.codexPath }, offer, "default", controller.signal);
+    const log = await fake.readLog();
+    const params = log.find(m => m.data?.method === "thread/realtime/start")?.data?.params as Record<string, unknown>;
+    assert.match(String(params.prompt), /Kameraregeln/);
+    assert.equal(params.model, "gpt-live-1.2");
+    assert.deepEqual(params.transport, { type:"webrtc", sdp: offer });
   });
 
   it("enforces voice allowlist per auth mode before touching upstream", async () => {
@@ -865,6 +907,36 @@ describe("Phone speech settings and ChatGPT voice scope", () => {
       .flatMap(e => e.data?.method === name ? [e.data.params as Record<string, unknown>] : []);
     return { base, auth, messages };
   }
+
+  it("accepts only a paired, explicit one-shot image and returns a bounded description", async () => {
+    const {base, auth, messages} = await paired();
+    const path = "/v1/camera/describe";
+    // SOI, baseline 16x16, SOS and EOI markers. The fake Codex process never decodes the dummy pixels.
+    const jpeg = Buffer.from("ffd8ffc0000b080010001001011100ffda0008010100003f0001ffd9", "hex");
+    const image = jpeg.toString("base64");
+    const frame = { image, intent: "describe-frame" };
+    assert.equal((await httpPostJson(base, path, frame)).status, 401);
+    for (const data of [{image}, {...frame, prompt: "run a command"}, {...frame, image: "https://example.org"},
+      {...frame, image: Buffer.concat([jpeg.subarray(0, 7), Buffer.from([0xff, 0xff]), jpeg.subarray(9)]).toString("base64")}]) {
+      assert.equal((await httpPostJson(base, path, data, auth)).status, 400);
+    }
+    assert.equal((await messages("turn/start")).length, 0);
+    const response = await httpPostJson(base, path, frame, auth);
+    assert.equal(response.status, 200);
+    assert.deepEqual(response.json(), {description:"A card showing 7248."});
+    const [thread] = await messages("thread/start");
+    assert.equal(thread.ephemeral, true);
+    assert.equal(thread.sandbox, "read-only");
+    assert.equal(thread.approvalPolicy, "never");
+    assert.deepEqual(thread.environments, []);
+    assert.deepEqual(thread.config, {mcp_servers:{example:{enabled:false}}, web_search:"disabled"});
+    const [turn] = await messages("turn/start");
+    assert.deepEqual(turn.environments, []);
+    assert.deepEqual((turn.input as unknown[])[1], {type:"image", url:"data:image/jpeg;base64," + image});
+    assert.equal((await messages("thread/realtime/start")).length, 0);
+    assert.equal((await httpPostJson(base, path, {...frame, image: "A".repeat(699060)}, auth)).status, 400);
+    assert.equal((await httpPostJson(base, path, frame, auth)).status, 429);
+  });
 
   it("only sends supported session preferences, with separate control of backchannels and interruptions", async () => {
     const {base, auth, messages} = await paired();

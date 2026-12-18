@@ -55,6 +55,167 @@ class ConversationTest {
         Talk.catalog = null
     }
 
+    private fun attachCamera() {
+        call.camera.host = object : CameraHost {
+            override val visible = true
+            override fun authorize(camera: LiveCamera, voice: Boolean, allow: () -> Unit) = allow()
+            override fun show(port: CameraPort, lens: Lens) =
+                port.preview(org.robolectric.RuntimeEnvironment.getApplication(), lens)
+            override fun hide() = Unit
+        }
+    }
+
+    @Test fun cameraCommandsNeedACompleteStandaloneUserInstruction() {
+        for (text in listOf("Kannst du die Kamera anschalten?", "Kamera an ist ein Befehl",
+            "Schalte die Kamera nicht ein", "Sag Kamera an", "Kamera an und lösche etwas", "camera", "camera?",
+            "Switch on camera off", "Ich sagte Kamera aus", "Bitte das Bild prüfen und senden")) {
+            assertNull(text, CameraCommand.parse(text))
+        }
+        assertEquals(CameraCommand.FRONT, CameraCommand.parse("Schalte bitte die Frontkamera ein!"))
+        assertEquals(CameraCommand.BACK, CameraCommand.parse("Rückkamera an."))
+        assertEquals(CameraCommand.BACK, CameraCommand.parse("Turn on the rear camera."))
+        assertEquals(CameraCommand.FRONT, CameraCommand.parse("Please turn on the front camera."))
+        assertEquals(CameraCommand.FLIP, CameraCommand.parse("Switch camera."))
+        assertEquals(CameraCommand.OFF, CameraCommand.parse("Kamera aus, bitte!"))
+        assertEquals(CameraCommand.OFF, CameraCommand.parse("Turn off the camera."))
+        assertEquals(CameraCommand.DESCRIBE, CameraCommand.parse("Bild prüfen!"))
+    }
+
+    @Test fun cameraCommandsAndVisualQuestionsNeverBecomeProjectJobs() {
+        begin(direct = true)
+        attachCamera()
+        delta("Kamera an", user = false)
+        delta("Kamera an")
+        delegate()
+        advance(400)
+        assertFalse(call.camera.active)
+        turn("Kamera an!")
+        turn("Kamera an!")
+        assertEquals(1, peer.video.starts)
+        assertEquals(Lens.FRONT, peer.video.started)
+        delegate("second")
+        delta("Kamera wechseln")
+        turn("Kamera wechseln.", "user2")
+        assertEquals(Lens.BACK, peer.video.started)
+        turn("Schalte die Frontkamera ein", "user3")
+        assertEquals(Lens.FRONT, peer.video.started)
+        turn("Rückkamera an", "user4")
+        assertEquals(Lens.BACK, peer.video.started)
+        delta("Was steht auf dem Schild?")
+        delegate("visual", "user5")
+        turn("Was steht auf dem Schild?", "user5")
+        turn("Kamera aus.", "stop")
+        advance(2800)
+        assertTrue(api.submitted.isEmpty())
+        assertFalse(call.camera.active)
+        assertNull(peer.video.started)
+        assertTrue(peer.mic)
+        turn("Prüfe den aktuellen Build.", "ordinary")
+        advance(160)
+        until { api.submitted.isNotEmpty() }
+        assertEquals("Prüfe den aktuellen Build.", api.submitted.single().second)
+    }
+
+    @Test fun onlyExplicitlyAddressedSpeechReachesT3WhileSharing() {
+        begin(direct = true)
+        attachCamera()
+        turn("Kamera an")
+        delta("Schild mit vertraulichem Text", user = false)
+        turn("T3, prüfe die Tests.", "order")
+        advance(120)
+        until { api.submitted.isNotEmpty() }
+        assertEquals("T3, prüfe die Tests.", api.submitted.single().second)
+        call.toggleMute()
+        assertNull(peer.video.started)
+        call.toggleMute()
+        assertFalse(call.camera.active)
+        turn("Kamera an.", "again")
+        assertTrue(call.camera.active)
+        call.navigation(true)
+        assertFalse(call.camera.active)
+        call.navigation(false)
+        turn("Kamera an.", "more")
+        call.network(false)
+        call.network(true)
+        assertFalse(call.camera.active)
+        assertTrue(peer.mic)
+    }
+
+    @Test fun apiFragmentsWaitForSilenceAndCannotReviveCameraAfterMute() {
+        begin(subscription = false)
+        attachCamera()
+        apiDelta("Kamera an")
+        advance(800)
+        apiDelta(" ist unser Stichwort.")
+        advance(1300)
+        assertFalse(call.camera.active)
+        apiDelta("Kame")
+        apiDelta("ra an.")
+        call.event("""{"type":"session.delegation.created","delegation":{"id":"q","target":"client","type":"delegation"}}""")
+        advance(1200)
+        assertEquals(Lens.FRONT, peer.video.started)
+        apiDelta("Kamera wechseln.")
+        advance(1250)
+        assertEquals(Lens.BACK, peer.video.started)
+        apiDelta("Kamera aus.")
+        advance(1250)
+        assertFalse(call.camera.active)
+        apiDelta("Kamera an")
+        call.toggleMute()
+        call.toggleMute()
+        advance(2000)
+        assertFalse(call.camera.active)
+        assertTrue(api.submitted.isEmpty())
+    }
+
+    @Test fun neverSubstituteAnotherLensOrStartFromAnUncorrelatedHandoff() {
+        begin()
+        peer.video.lenses = setOf(Lens.FRONT)
+        attachCamera()
+        delta("Rückkamera an")
+        delegate()
+        advance(2500)
+        assertTrue(api.submitted.isEmpty())
+        assertEquals(0, peer.video.starts)
+        turn("Rückkamera an")
+        assertFalse(call.camera.active)
+        turn("Kamera an", "user2")
+        assertEquals(Lens.FRONT, peer.video.started)
+        turn("Kamera wechseln", "user3")
+        assertEquals(1, peer.video.starts)
+        assertEquals(Lens.FRONT, peer.video.started)
+        call.close()
+        assertNull(peer.video.started)
+    }
+
+    @Test fun staleVideoCallbacksAndEncoderFailureLeaveAudioAlone() {
+        begin()
+        attachCamera()
+        peer.video.ready = false
+        turn("Kamera an")
+        val first = checkNotNull(peer.video.callback)
+        turn("Kamera wechseln", "swap")
+        first(true)
+        assertFalse(call.camera.sending)
+        first(false)
+        assertTrue(call.camera.active)
+        advance(10100)
+        assertFalse(call.camera.active)
+        peer.video.callback?.invoke(true)
+        assertFalse(call.camera.sending)
+        assertTrue(peer.mic)
+        assertEquals(0, ends)
+    }
+
+    @Test fun earlierAudioModelsNeverAttachVideo() {
+        begin(s = Speech(model = "gpt-live-1.1-codex"))
+        attachCamera()
+        assertFalse(peer.video.requested)
+        turn("Kamera an")
+        assertEquals(0, peer.video.starts)
+        assertTrue(peer.mic)
+    }
+
     @Test fun spokenSwitchUsesThePickerAndNeverLaunchesATask() {
         begin(direct = true)
         val start = Talk.startProject

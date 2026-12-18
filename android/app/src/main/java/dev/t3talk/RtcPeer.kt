@@ -21,6 +21,7 @@ import java.nio.ByteBuffer
 import java.util.concurrent.Executors
 
 internal interface VoicePeer {
+    val video: CameraPort? get() = null
     fun connect()
     fun answer(sdp: String)
     fun send(text: String)
@@ -35,6 +36,7 @@ internal interface VoiceListener {
     fun offer(sdp: String)
     fun event(payload: String)
     fun network(connected: Boolean)
+    fun videoReady() = Unit
     fun capturing()
     fun level(value: Float)
     fun playback(value: Float)
@@ -48,6 +50,7 @@ internal class RtcPeer private constructor(context: Context) : VoicePeer {
     private var localSet = false
     private var remote: String? = null
     private val app = context.applicationContext
+    override val video = RtcVideo(app, engine)
     @Volatile private var closed = false
     private var pc: PeerConnection? = null
     private var channel: DataChannel? = null
@@ -115,7 +118,8 @@ internal class RtcPeer private constructor(context: Context) : VoicePeer {
         adm = module
         module.setMicrophoneMute(true)
         try {
-            factory = PeerConnectionFactory.builder().setAudioDeviceModule(module).createPeerConnectionFactory()
+            factory = PeerConnectionFactory.builder().setAudioDeviceModule(module)
+                .also(video::configure).createPeerConnectionFactory()
         } finally {
             if (factory == null) {
                 adm = null
@@ -145,6 +149,7 @@ internal class RtcPeer private constructor(context: Context) : VoicePeer {
         mic = track
         track.setEnabled(false)
         peer.addTrack(track, listOf("t3talk"))
+        video.offer(f, peer)
         channel = peer.createDataChannel("oai-events", DataChannel.Init()).also { it.registerObserver(dataEvents) }
         peer.createOffer(object : Signals() {
             override fun onCreateSuccess(description: SessionDescription) = rtc {
@@ -175,6 +180,8 @@ internal class RtcPeer private constructor(context: Context) : VoicePeer {
                 // getReceivers() again would dispose the wrappers returned by the first call.
                 incoming = pc?.receivers?.firstNotNullOfOrNull { it.track() as? AudioTrack }
                 incoming?.setVolume(receiveGain)
+                video.negotiated()
+                if (video.available) ui { videoReady() }
             }
         }, SessionDescription(SessionDescription.Type.ANSWER, sdp))
     }
@@ -235,6 +242,7 @@ internal class RtcPeer private constructor(context: Context) : VoicePeer {
     override fun shutdown(closeFrame: String?) {
         if (closed) return
         closed = true
+        video.stop()
         listener = null
         gate.discard()
         engine.execute {
@@ -264,6 +272,7 @@ internal class RtcPeer private constructor(context: Context) : VoicePeer {
             runCatching { mic?.dispose() }
             runCatching { source?.dispose() }
             runCatching { factory?.dispose() }
+            video.release()
             runCatching { adm?.release() }
             channel = null
             pc = null

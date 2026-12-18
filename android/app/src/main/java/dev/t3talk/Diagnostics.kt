@@ -43,6 +43,22 @@ internal fun MainActivity.diagnostics() {
             .onFailure { toast(ui("Öffne die Android-App-Einstellungen.", "Open Android app settings.")) }
     })
 
+    if (!phone && Talk.catalog != null) {
+        val catalog = checkNotNull(Talk.catalog)
+        val model = Talk.speech.model ?: catalog.liveModels.firstOrNull()
+        box.add(row(R.drawable.wave, ui("Live-Modell", "Live model"),
+            listOfNotNull(model?.let(::liveName), catalog.source).joinToString(" · ")))
+        val permission = checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+        val video = when {
+            !catalog.liveVideo -> ui("Sprachdienst für Video aktualisieren", "Update the voice service for video")
+            model != LIVE_12 -> ui("GPT-Live 1.2 auswählen", "Select GPT-Live 1.2")
+            !packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY) -> ui("Keine Kamera gefunden", "No camera found")
+            permission -> ui("Zugriff erlaubt · Start im Gespräch", "Permission granted · Start during a call")
+            else -> ui("Optional · Freigabe beim Einschalten", "Optional · Allow when switching on")
+        }
+        box.add(row(R.drawable.video, ui("Kamera", "Camera"), video))
+    }
+
     if (phone) {
         val asr = AndroidPhoneSpeechPlatform(this).isAsrAvailable()
         val tts = packageManager.queryIntentServices(Intent(TextToSpeech.Engine.INTENT_ACTION_TTS_SERVICE), 0).isNotEmpty()

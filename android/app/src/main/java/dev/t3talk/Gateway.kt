@@ -67,6 +67,8 @@ internal data class Catalog(
     val access: String,
     val liveModels: List<String> = emptyList(),
     val mainThreads: Map<String, String>? = null,
+    val liveVideo: Boolean = false,
+    val frameCheck: Boolean = false,
 ) {
     fun project(id: String) = if (id == "auto") "Automatisch" else
         projects.firstOrNull { it.id == id }?.title?.let(::displayProject) ?: "Projekt wählen"
@@ -159,6 +161,7 @@ internal interface TalkApi {
     fun freshCatalog(): Catalog = catalog()
     fun checkAccess(): String = freshCatalog().mode
     fun serviceVersion(): String? = null
+    fun describe(jpeg: ByteArray, cancel: CancellationSignal): String = error("No image service")
     fun createSession(sdp: String, voice: String, direct: Boolean, speech: Speech): Answer
     fun connect(sdp: String, voice: String, direct: Boolean, speech: Speech, cancel: CancellationSignal, expectedMode: String?): Answer =
         createSession(sdp, voice, direct, speech)
@@ -199,7 +202,7 @@ internal class Gateway(internal val device: DeviceCredentials, private val cache
         val data = get("bootstrap", options)
         val catalog = parseCatalog(data)
         cache?.store(JSONObject(data, arrayOf("projects", "defaultProjectId", "models", "mode", "voices",
-            "access", "liveModels", "mainThreads")).toString())
+            "access", "liveModels", "liveVideo", "frameCheck", "mainThreads")).toString())
         return catalog
     }
 
@@ -220,6 +223,7 @@ internal class Gateway(internal val device: DeviceCredentials, private val cache
             r.getString("mode"), List(voices.length()) { voices.getString(it) }, r.getString("access"),
             r.optJSONArray("liveModels")?.let { values -> List(values.length()) { values.getString(it) } }.orEmpty(),
             r.optJSONArray("mainThreads")?.items { it.getString("projectId") to it.getString("threadId") }?.toMap(),
+            r.optString("liveVideo") == "h264", r.optBoolean("frameCheck"),
         )
     }
 
@@ -232,6 +236,14 @@ internal class Gateway(internal val device: DeviceCredentials, private val cache
                 SpokenVoice(it.getString("id"), it.getString("name"), it.optString("accent"),
                     it.str("preview")?.takeIf { url -> previewUrl.matches(url) })
             })
+    }
+
+    override fun describe(jpeg: ByteArray, cancel: CancellationSignal): String {
+        cancel.throwIfCanceled()
+        val image = android.util.Base64.encodeToString(jpeg, android.util.Base64.NO_WRAP)
+        return request(address, "camera/describe", device.token,
+            JSONObject().put("intent", "describe-frame").put("image", image), cancel = cancel)
+            .getString("description").trim().also { require(it.length in 1..900) }
     }
 
     override fun createSession(sdp: String, voice: String, direct: Boolean, speech: Speech): Answer =

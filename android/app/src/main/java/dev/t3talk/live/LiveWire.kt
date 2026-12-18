@@ -151,7 +151,7 @@ class LiveWire(private val subscription: Boolean) {
             EVENT_SUB_DELEGATION_CREATED -> parseSubscriptionDelegation(json)
             "turn.done" -> {
                 val turn = json.optJSONObject("turn") ?: return null
-                if (turn.stringOrNull("role") != "user" || !turn.has("end_ms")) return null
+                if (turn.stringOrNull("role") != "user" || turn.optLong("end_ms", -1L) < 0) return null
                 val id = turn.stringOrNull("id")?.takeIf(String::isNotBlank) ?: return null
                 val text = turn.stringOrNull("transcript")?.trim()?.takeIf(String::isNotBlank) ?: return null
                 LiveEvent.UserTurn(id, text)

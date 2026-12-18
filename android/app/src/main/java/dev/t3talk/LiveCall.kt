@@ -54,6 +54,11 @@ internal class LiveCall(
         private set
     private val finishedTurns = linkedMapOf<String, String>()
     private val delegatedTurns = linkedSetOf<String>()
+    private val cameraTurns = linkedSetOf<String>()
+    private var cameraUtterance = ""
+    private var visualTurn = false
+    private var cameraEpoch = -1L
+    private var localReceipt = -1
     private var latestTurn: String? = null
     private var anonymousReceipt = -1
     private var subscription = false
@@ -99,6 +104,14 @@ internal class LiveCall(
     val busy get() = dispatching + watches.size
     val sending get() = dispatching > 0
     private val canRecord get() = !muted && !navigation && !disconnected && !finishing && !ended
+    val camera = LiveCamera(rtc?.video, expectedMode, expectedMode == "chatgpt" && Talk.catalog?.frameCheck == true,
+        api, { callReady && canRecord }, { text ->
+            words.takeRequest()
+            if (!ended && !finishing && !disconnected) wire?.guidance(text)?.forEach(peer::send)
+        }, { text -> feedback(null, text, true) })
+
+    override fun videoReady() { if (!ended) Talk.notifyUi() }
+
     val listening get() = canRecord && (if (phone == null) callReady || localCapture else phoneListening && !phoneSpeaking)
     val status get() = when {
         disconnected -> "Verbinde erneut"
@@ -121,6 +134,8 @@ internal class LiveCall(
             return
         }
         later(34000) { if (!callReady) failed("GPT-Live antwortet nicht. Bitte das Netz prüfen.") }
+        peer.video?.requested = Talk.catalog?.liveVideo == true &&
+            (speech.model ?: Talk.catalog?.liveModels?.firstOrNull()) == LIVE_12
         peer.connect()
         syncMic()
     }
@@ -140,6 +155,10 @@ internal class LiveCall(
         if (!canRecord || !callReady || text.isBlank()) return
         VoiceTiming.mark("userEnd")
         if (hangUp(text)) return sayGoodbye(text)
+        if (CameraCommand.parse(text) != null) {
+            phone?.speak("Die Kamera benötigt ein Gespräch mit GPT-Live 1.2.")
+            return
+        }
         val selection = questionTarget ?: Talk.current
         questionTarget = null
         submit(text, selection.copy(autoSettle = Talk.autoSettle), direct = true)
@@ -182,6 +201,7 @@ internal class LiveCall(
         }
         when {
             !canRecord -> {
+                camera.stop()
                 localCapture = false
                 peer.microphone(false)
             }
@@ -279,13 +299,32 @@ internal class LiveCall(
                     farewell?.words(now)
                 }
                 if (finishing) return
+                if (e.user && (lastSpeech == 0L || latestTurn != null || !subscription && now - lastSpeech >= COMMAND_PAUSE)) {
+                    if (visualTurn) words.takeRequest()
+                    cameraUtterance = ""
+                    visualTurn = false
+                    cameraEpoch = camera.epoch
+                }
                 words.append(e.user, e.delta)
                 if (e.user) {
+                    visualTurn = visualTurn || camera.active
+                    if (cameraUtterance.length <= 84) cameraUtterance += e.delta.take(85)
                     lastSpeech = now
                     latestTurn = null
                     speakingUntil = 0
                     val version = ++signalCount
-                    // The API protocol provides fragments instead of turn.done.
+                    // On the API protocol, wait for a complete interruption-free utterance.
+                    // Never start from a partial "Kamera an ... ist kein Befehl".
+                    if (!subscription) CameraCommand.parse(cameraUtterance)?.let { command ->
+                        later(COMMAND_PAUSE) {
+                            if (version == signalCount && !finishing) {
+                                localReceipt = version
+                                words.takeRequest()
+                                if (command == CameraCommand.OFF || cameraEpoch == camera.epoch && canRecord)
+                                    camera.command(command)
+                            }
+                        }
+                    }
                     if (!subscription && hangUp(words.tail())) later(1150) {
                         if (version == signalCount && hangUp(words.tail())) sayGoodbye(words.tail())
                     }
@@ -304,6 +343,14 @@ internal class LiveCall(
                 latestTurn = e.id
                 finishedTurns[e.id] = e.text
                 if (finishedTurns.size > 12) finishedTurns.remove(finishedTurns.keys.first())
+                val command = CameraCommand.parse(e.text)
+                val local = command != null || ((camera.active || visualTurn) && !addressesT3.containsMatchIn(e.text))
+                if (local) {
+                    rememberDelegation(e.id)
+                    cameraTurns.add(e.id)
+                    if (cameraTurns.size > 80) cameraTurns.remove(cameraTurns.first())
+                    words.takeRequest()
+                }
                 if (anonymousReceipt == signalCount) {
                     // A client handoff without a turn id already consumed these very fragments.
                     anonymousReceipt = -1
@@ -311,6 +358,14 @@ internal class LiveCall(
                 }
                 pendingTurns.remove(e.id)?.invoke()
                 pendingTurns.remove("")?.invoke()
+                val eligible = cameraUtterance.isEmpty() || cameraEpoch == camera.epoch
+                cameraUtterance = ""
+                visualTurn = false
+                if (local) {
+                    if (command != null && (command == CameraCommand.OFF || eligible && canRecord))
+                        camera.command(command)
+                    return
+                }
                 val selection = questionTarget ?: Talk.current
                 val conversation = session
                 if (e.id !in delegatedTurns && (directMode || awaitingProject || ProjectSwitch.requested(e.text, Talk.catalog) != null)) later(65) {
@@ -351,6 +406,7 @@ internal class LiveCall(
                     consumed = true
                     pendingTurns.remove(key)
                     queued--
+                    if (turnId in cameraTurns || !subscription && localReceipt == signalCount) return
                     if (e.turnId == null && turnId != null && !rememberDelegation(turnId)) return
                     val fragments = if (turnId == null || latestTurn == null || latestTurn == turnId) words.takeRequest() else null
                     val request = complete ?: fragments
@@ -358,6 +414,11 @@ internal class LiveCall(
                         if (queued == 0 && busy == 0) feedback(e.id, "Die Bitte kam nicht vollständig an. Bitte kurz nachfragen.", true)
                         return
                     }
+                    // Missing finals cannot authorize a camera start. Any local action or
+                    // visual question stays out of project dispatch, even with a late handoff.
+                    if (CameraCommand.parse(request) != null ||
+                        !subscription && CameraCommand.parse(cameraUtterance) != null ||
+                        (camera.active || visualTurn) && !addressesT3.containsMatchIn(request)) return
                     if (hangUp(request)) { sayGoodbye(request); return }
                     if (subscription && turnId == null) anonymousReceipt = signalCount
                     questionTarget = null
@@ -478,7 +539,7 @@ internal class LiveCall(
         dispatching++
         hint = "Übergabe an T3 …"
         Talk.notifyUi()
-        val context = if (direct || target.threadMode != null) "" else words.context()
+        val context = if (direct || camera.used || target.threadMode != null) "" else words.context()
         if (target.threadMode == "side" && session == conversation) {
             Talk.sideNext = false
             if (Talk.free) modeChanged()
@@ -638,6 +699,8 @@ internal class LiveCall(
     fun close() {
         if (ended) return
         ended = true
+        camera.stop(notify = false)
+        camera.host = null
         join.cancel()
         main.removeCallbacksAndMessages(this)
         watches.values.forEach { it.cancel.cancel() }
@@ -645,12 +708,15 @@ internal class LiveCall(
         pendingTurns.clear()
         finishedTurns.clear()
         delegatedTurns.clear()
+        cameraTurns.clear()
         pendingSpeech.clear()
         phone?.close()
         rtc?.shutdown(if (callReady) wire?.close() else null)
     }
 
     private companion object {
+        const val COMMAND_PAUSE = 1150L
+        val addressesT3 = Regex("""^\s*(?:t\s*(?:3|drei|three))\b[\s,.:!-]+\S""", RegexOption.IGNORE_CASE)
         val immediateEnd = Regex("\\b(?:auflegen|leg(?:e)? (?:jetzt |sofort |bitte )*auf|beenden|beende|stoppe|hang up|end (?:this |the )?call|sofort)\\b")
         val hangUpPattern = Regex("(?:(?:t3 talk|bitte|okay|ok|danke(?:schön| schoen| schön)?|vielen dank|alles klar|super|perfekt|gut|so|ja|jetzt|sofort|dann|also|und|das war s|das wars|bis dann) )*" +
             "(?:(?:leg(?:e)? (?:jetzt |sofort |bitte )*auf|auflegen|(?:beende|stoppe) (?:bitte )?(?:das |unser |dieses )?" +
