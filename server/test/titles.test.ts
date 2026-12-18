@@ -160,6 +160,19 @@ describe("T3 dispatch title generation and verbatim forwarding", () => {
     ]);
   });
 
+  it("uses a provisional subject only for display on main, selected and side requests", async () => {
+    const { calls, t3 } = setup();
+    const message = "Wurden schon die, ähm, der Bericht von Mond-Falten erstellt? Für den Export.";
+    const base = { sessionId: "call", projectId: SHOP.id, threadMode: "project" as const, direct: true, message };
+    const main = await t3.dispatch("phone", { ...base, requestId: "main" });
+    const selected = await t3.dispatch("phone", { ...base, threadId: main.threadId, requestId: "selected" });
+    const side = await t3.dispatch("phone", { ...base, requestId: "side", threadMode: "side" });
+    assert.deepEqual([main.subject, selected.subject, side.subject], Array(3).fill("Bericht prüfen"));
+    const writes = calls.filter(c => c.name === "t3_thread_launch" || c.name === "t3_thread_send");
+    assert.deepEqual(writes.map(c => c.args.message), [message, message, message]);
+    assert.deepEqual(writes.map(c => c.args.title), ["Bericht prüfen", undefined, "Bericht prüfen"]);
+  });
+
   it("requests generated titles with content-based fallbacks, keeping messages verbatim", async () => {
     const { calls, t3 } = setup();
     const germanQuestion = "Gut, was habe ich morgen für Termine?";

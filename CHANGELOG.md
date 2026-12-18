@@ -6,11 +6,11 @@
 
 ### Android app (APK)
 
-No changes yet.
+- A restarted question can get a clearer heading from the matching T3 progress update. The call card, task list, details, notification and spoken status use that same heading. [#11](https://github.com/ssalentin/purpleprompt/issues/11)
 
 ### Server (Linux kit)
 
-No changes yet.
+- Remove hesitations from voice headings and use a short subject for disrupted status questions. A new thread gets the same fallback. The full request still reaches T3. [#11](https://github.com/ssalentin/purpleprompt/issues/11)
 
 ## 0.9.0 · Purple Prompt
 

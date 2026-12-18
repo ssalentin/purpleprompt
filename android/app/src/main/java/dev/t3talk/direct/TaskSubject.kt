@@ -1,5 +1,7 @@
 package dev.t3talk.direct
 
+import dev.t3talk.VoiceCheck
+
 private val days = listOf("heute", "morgen", "übermorgen", "diese Woche", "nächste Woche", "Montag", "Dienstag", "Mittwoch",
     "Donnerstag", "Freitag", "Samstag", "Sonntag", "Wochenende").associateBy { it.comparableWords() }
 private val periods = listOf("früh", "Vormittag", "Mittag", "Nachmittag", "Abend", "Nacht").associateBy { it.comparableWords() }
@@ -25,11 +27,36 @@ private val polite = Regex("""^(?:(?:kannst|könntest|würdest) du |(?:can|could
     """(?:(?:mir|uns|bitte|doch|einmal|mal|kurz|please|just|quickly) )*""", RegexOption.IGNORE_CASE)
 private val requestStart = Regex("""^(?:wie|was|wer|wo|wann|warum|wieso|welche\w*|kannst|könntest|würdest|""" +
     """prüfe?|ändere?|zeige?|suche?|erstelle?|schreibe?|erkläre?|vergleiche?|what|how|why|where|when|who|can|could|would) """, RegexOption.IGNORE_CASE)
+private val restart = Regex("""\b(?:der|die|das|den|dem|ein|eine|einen|einem),? (?:ähm?|aehm?|öhm?|also),? (?=(?:der|die|das|den|dem|ein|eine|einen|einem)[, ])""" +
+    """|\b(?:the|an?),? (?:uh|um),? (?=(?:the|an?)[, ])""", RegexOption.IGNORE_CASE)
+private val repeatedStart = Regex("""^(\p{L}{1,15} \p{L}{1,15}),? (?:ähm?|aehm?|öhm?|uh|um),? \1 """, RegexOption.IGNORE_CASE)
+private val hesitation = Regex(""",? (?:ähm?|aehm?|öhm?|uh),?(?= |$)""", RegexOption.IGNORE_CASE)
+private val germanCheck = Regex("""^(?:wurden?|wird|werden|ist|sind|war|waren|hat|haben|ob) (?:(?:schon|bereits|denn|eigentlich|jetzt|heute) ){0,3}""" +
+    """(?:der|die|das|ein|eine) (\p{L}[\p{L}-]{2,23})(?= |[?,!]|$)""", RegexOption.IGNORE_CASE)
+private val englishCheck = Regex("""^(?:has|have|is|are|was|were|did|whether|if) (?:the|an?) ([a-z][a-z-]{2,23})(?= |[?,!]|$)""", RegexOption.IGNORE_CASE)
+private val preserve = Regex("""\d|\b(?:nicht|nichts|nie|niemals|kein(?:e[nrms]?|s)?|ohne|weder|not|never|no|without)\b""", RegexOption.IGNORE_CASE)
+private val acronym = Regex("""(?:^| )[A-Z]{2,}(?=[ ,.!?-]|$)""")
+private val qualifier = Regex("""^(?:für|bei|von|vom|zur|zum|for|from|about|ich meine|ich meinte|i mean) """, RegexOption.IGNORE_CASE)
+private val correction = Regex("""^(?:ich meine|ich meinte|i mean) (?:(?:der|die|das|den|the) )?(\p{L}[\p{L}\d-]{1,22})$""", RegexOption.IGNORE_CASE)
+private val namedQualifier = Regex("""^(?:für|bei|von|vom|zur|zum|for|from|about) (?:(?:der|die|das|den|the) )?(\p{L}{2,12}\d{1,4})(?:-\p{L}+)?$""", RegexOption.IGNORE_CASE)
+private val sentenceEnd = Regex("""[?.!]\s""")
+private val questionLead = Regex("""^(?:sagen|prüfen|nachsehen|schauen|check|tell me),? """, RegexOption.IGNORE_CASE)
+private val finalVerb = Regex(""" ([a-zäöüß]{3,24})(?: (?:wurde|wurden|ist|sind))?\??$""")
 
-/** The call card describes one run. Keep an intact question or instruction, including
- * negation, names and numbers, even when the thread has a different native title. */
-internal fun callHeading(message: String): String {
-    if (credentials.containsMatchIn(message.comparableWords())) return "Zugangsdaten"
+private data class SpokenRequest(val text: String, val check: VoiceCheck? = null)
+
+private fun checkTitle(text: String, next: String): VoiceCheck? {
+    if (preserve.containsMatchIn(text) || acronym.containsMatchIn(text)) return null
+    val question = text.replaceFirst(polite, "").replaceFirst(questionLead, "")
+    val noun = germanCheck.find(question)?.groupValues?.get(1)?.takeIf { it.first().isUpperCase() }
+    val subject = noun ?: englishCheck.find(question)?.groupValues?.get(1) ?: return null
+    val name = correction.matchEntire(next)?.groupValues?.get(1)?.takeIf { it.first().isUpperCase() || it.any(Char::isDigit) }
+        ?: namedQualifier.matchEntire(next)?.groupValues?.get(1)
+    val verb = finalVerb.find(question)?.groupValues?.get(1)
+    return VoiceCheck(subject, verb, english = noun == null, name = name)
+}
+
+private fun spokenRequest(message: String): SpokenRequest {
     val sentences = safeRequest(message.replace(groupedNumber, "·")).replace(Regex("""\s+"""), " ").trim()
         .split(Regex("""(?<=[!?]|[^\d]\.) """))
         .map { sentence ->
@@ -38,10 +65,31 @@ internal fun callHeading(message: String): String {
             text.trimEnd('.', '!')
         }.filter { it.any(Char::isLetter) }
     // A follow-up like "Kannst du das beheben?" refers to the preceding problem.
-    var text = sentences.firstOrNull {
+    val selected = sentences.firstOrNull {
         (requestStart.containsMatchIn(it) || it.endsWith('?')) &&
             !reference.containsMatchIn(it.replaceFirst(polite, ""))
-    } ?: sentences.firstOrNull() ?: return "Sprachauftrag"
+    } ?: sentences.firstOrNull() ?: return SpokenRequest("")
+    val next = sentences.getOrNull(sentences.indexOf(selected) + 1).orEmpty()
+    val repaired = selected.replace(restart, "")
+    val text = repaired.replaceFirst(repeatedStart, "$1 ").replace(hesitation, "")
+    val disrupted = repaired != selected || text != selected && text.length > HEADING_LIMIT || qualifier.containsMatchIn(next)
+    val check = if (disrupted) checkTitle(text, next) else null
+    return SpokenRequest(text, check)
+}
+
+/** Re-evaluate the original utterance for older paired services as well. */
+internal fun provisionalCheck(message: String): VoiceCheck? {
+    if (!hesitation.containsMatchIn(message) && !restart.containsMatchIn(message) && !sentenceEnd.containsMatchIn(message)) return null
+    if (credentials.containsMatchIn(message.comparableWords())) return null
+    return spokenRequest(message).check
+}
+
+/** The call card describes one run, even when the thread has a different native title. */
+internal fun callHeading(message: String): String {
+    if (credentials.containsMatchIn(message.comparableWords())) return "Zugangsdaten"
+    val request = spokenRequest(message)
+    request.check?.let { return it.title }
+    var text = request.text
     if (polite.containsMatchIn(text)) {
         text = text.replaceFirst(polite, "").replaceFirst(Regex("""(?i)^sagen,? """), "").removeSuffix("?")
     }
@@ -56,6 +104,7 @@ internal fun callHeading(message: String): String {
 
 /** Temporary thread name while T3 generates its own title. */
 internal fun taskSubject(message: String, project: String): String {
+    provisionalCheck(message)?.let { return it.title }
     val safe = safeRequest(message)
     val text = safe.comparableWords()
     if (credentials.containsMatchIn(text)) return "Zugangsdaten"

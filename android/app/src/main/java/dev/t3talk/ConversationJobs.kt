@@ -1,15 +1,18 @@
 package dev.t3talk
 
+import dev.t3talk.direct.provisionalCheck
+
 /** Only accepted jobs belong here. The global list can refresh matching runs, never add other work. */
 internal class ConversationJobs {
     data class Key(val thread: String, val run: String?)
     private val byRun = linkedMapOf<Key, Job>()
+    private val checks = mutableMapOf<Key, VoiceCheck>()
     val entries get() = byRun.values.toList().asReversed()
     val size get() = byRun.size
     var revision = 0
         private set
 
-    fun accepted(result: Dispatch, title: String, target: Selection): Key {
+    fun accepted(result: Dispatch, title: String, target: Selection, request: String? = null): Key {
         val thread = requireNotNull(result.id)
         val active = byRun.keys.lastOrNull { it.thread == thread && byRun[it]?.live == true }
         val key = when {
@@ -18,9 +21,14 @@ internal class ConversationJobs {
         }
         val project = result.projectId ?: target.projectId
         val old = byRun[key]
+        // The paired service may still return the old, clipped transcript. A
+        // pending-question response has no subject and must not rename a task.
+        val check = if (old == null && result.subject != null && result.subject != "Zugangsdaten")
+            request?.let(::provisionalCheck) else null
+        if (check != null && check.name == null) checks[key] = check
         val job = Job(thread, result.title ?: title.takeIf { it.isNotBlank() && it.length <= 60 } ?: "Sprachauftrag", "starting", project, Talk.catalog?.project(project) ?: project,
             target.agent?.display.orEmpty(), result.runId, "", result.text, "", false, emptyList(), null, 0, null,
-            subject = result.subject)
+            subject = check?.title ?: result.subject)
         // A brief confirmation or steering message belongs to the existing task.
         byRun[key] = old?.copy(status = "running", waiting = false, blocked = false,
             subject = old.subject ?: result.subject) ?: job
@@ -34,13 +42,27 @@ internal class ConversationJobs {
         if (key.thread != job.id || key.run != null && job.runId != null && key.run != job.runId) return key
         val actual = if (key.run == null && job.runId != null) Key(key.thread, job.runId) else key
         if (actual != key) byRun.remove(key)
-        val entry = if (old.subject != null && job.subject == null) job.copy(subject = old.subject) else job
+        val subject = refineHeading(key, actual, job) ?: old.subject ?: job.subject
+        val entry = if (subject != job.subject) job.copy(subject = subject) else job
         if (old != entry || actual != key) {
             byRun[actual] = entry
             revision++
         }
         return actual
     }
+
+    private fun refineHeading(key: Key, actual: Key, job: Job): String? {
+        val check = checks.remove(key) ?: return null
+        // The per-run observers already filter activity by run. A thread-wide
+        // snapshot without that identity is never evidence for a new subject.
+        if (job.runId != null && job.runId == actual.run) {
+            check.clarifiedBy(job.activity)?.let { return it }
+        }
+        if (job.live) checks[actual] = check
+        return null
+    }
+
+    fun subjectOf(job: Job): String? = byRun[Key(job.id, job.runId)]?.subject
 
     fun unavailable(key: Key) {
         byRun[key]?.let { observed(key, it.copy(status = "unknown", waiting = false, blocked = false)) }

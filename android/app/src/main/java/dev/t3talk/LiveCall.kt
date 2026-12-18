@@ -492,7 +492,7 @@ internal class LiveCall(
                 hint = if (it.watching) "" else it.text
                 feedback(delegation, it.text, !it.watching)
                 if (it.watching && it.id != null) {
-                    val run = jobs.accepted(it, it.title ?: "Sprachauftrag", target)
+                    val run = jobs.accepted(it, it.title ?: "Sprachauftrag", target, message)
                     val watch = Watch(run, delegation, conversation)
                     watches[run] = watch
                     poll(watch)

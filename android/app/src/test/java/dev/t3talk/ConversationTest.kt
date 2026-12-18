@@ -362,6 +362,33 @@ class ConversationTest {
         assertEquals(1,peer.outbound.count { it.optString("channel") == "speakable" })
     }
 
+    @Test fun bothLiveTransportsKeepTheWholeRequestWhileTheTaskGetsAClarifiedHeading() {
+        val request = "Wurde das, äh, der Bericht von Mond-Falten erstellt? Für den Export."
+        for (subscription in listOf(true, false)) {
+            begin(subscription, direct = true)
+            // A paired service from before this fix can return the raw first sentence.
+            api.receiptSubject = request.substringBefore('?') + "?"
+            val plan = ActivityLine("Ich prüfe, ob der PDF-Bericht erstellt wurde.", "",
+                "assistant_message", status = "completed")
+            api.result = api.jobs.first().copy(activity = listOf(plan))
+            if (subscription) {
+                delta("Wurde das")
+                delegate()
+                turn(request)
+                delegate("replay")
+            } else {
+                apiDelta(request.substringBefore('?'))
+                apiDelta("?" + request.substringAfter('?'))
+                call.event("""{"type":"session.delegation.created","delegation":{"id":"d","target":"client"}}""")
+            }
+            advance(1000)
+            until { call.jobs.entries.singleOrNull()?.taskTitle == "Wurde der PDF-Bericht erstellt?" }
+            assertEquals(listOf(request), api.submitted.map { it.second })
+            assertFalse(CallNotice.current().details.contains("Mond-Falten"))
+            call.close()
+        }
+    }
+
     @Test fun aHandoffWithoutTurnIdAndDirectFallbackCannotDuplicateWork() {
         for (lag in listOf(25L, 560L, 2250L)) {
             begin(direct = true)
