@@ -25,4 +25,6 @@ For updates, run `./install.sh` from the new kit and install the signed APK over
 
 [Full guide and troubleshooting](https://github.com/ssalentin/purpleprompt/blob/main/docs/voice-service.md) · [Android releases](https://github.com/ssalentin/purpleprompt/releases) · [Privacy](https://github.com/ssalentin/purpleprompt/blob/main/SECURITY.md)
 
-The ChatGPT integration depends on an experimental Codex feature and account availability. API billing requires separate server configuration. The service uses T3’s built-in MCP on loopback. The phone sends audio to OpenAI over WebRTC.
+The ChatGPT integration depends on an experimental Codex feature and account availability. API billing requires separate server configuration. The service uses T3’s built-in MCP on loopback. The phone sends audio and, when explicitly enabled, camera video to OpenAI over WebRTC.
+
+For GPT-Live 1.2 and camera support, update the service to 0.9.1 or later and then install the matching APK. ChatGPT live vision via Codex is experimental. **Check image** sends a still image through your service to a separate Codex request. **Watch for changes** sends up to five images over one minute. [Camera settings and data flow](https://github.com/ssalentin/purpleprompt/blob/main/docs/voice-service.md#share-the-camera)

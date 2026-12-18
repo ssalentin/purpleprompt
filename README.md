@@ -110,10 +110,12 @@ flowchart LR
     A["Purple Prompt on Android"] <-->|"Private HTTPS · Tailscale recommended"| B["Purple Prompt service"]
     subgraph Linux["Your Linux computer"]
         B <-->|"Local MCP + OAuth"| C["T3 Code · projects and threads"]
-        B -->|"Session setup"| D["Signed-in Codex CLI"]
+        B -->|"Session setup · optional image checks"| D["Signed-in Codex CLI"]
     end
     D --> E["OpenAI GPT-Live"]
     A <-->|"WebRTC audio"| E
+    A -->|"Optional H.264 video"| E
+    D -->|"Requested still images"| F["OpenAI image analysis"]
 ```
 
 **ChatGPT through Codex** is the default. It uses an experimental Codex interface and depends on account eligibility and Codex version. Changing a ChatGPT voice affects the whole account and requires confirmation. **OpenAI API billing** is an [explicit alternative](docs/voice-service.md#choose-a-voice-provider) using a server-side key. Purple Prompt never switches to paid API calls automatically.
