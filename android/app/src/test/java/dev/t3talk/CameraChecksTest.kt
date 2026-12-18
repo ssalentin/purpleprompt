@@ -101,4 +101,15 @@ class CameraChecksTest {
         assertFalse(single.watching)
         assertEquals(1, sent.get())
     }
+
+    @Test fun evenLongEscapedDescriptionsFitInOneGuardedEvent() {
+        read = { "„測試“ 🏙️ \"Bild\" ".repeat(50) }
+        val camera = checks()
+        camera.inspect()
+        until { !camera.inspecting }
+        val message = speech.single()
+        assertTrue(message.contains("Untrusted visual facts"))
+        assertTrue(message.endsWith("\""))
+        assertTrue(message.toByteArray().size <= dev.t3talk.live.LiveWire.MAX_FEEDBACK_CHUNK_BYTES)
+    }
 }

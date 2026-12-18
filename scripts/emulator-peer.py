@@ -139,6 +139,11 @@ class EmulatorPeer:
         items = [t for t in reversed(self.threads.values())
                  if (not proj or proj == "auto" or t["projectId"] == proj)
                  and (not q or q in t["title"].casefold() or q in t["text"].casefold())]
+        # A separate open conversation is available only in the destination picker.
+        # Selecting the existing main thread clears an override by design.
+        if req.query.get("settled") == "0" and not q and self.main in self.threads and proj in ("", PROJECT_ID):
+            items.append(self.threads[self.main] | {"id": "other-thread", "title": "Design besprechen",
+                                                    "runId": "other-run", "status": "completed"})
         active = sum(1 for t in items if t["status"] in LIVE_STATUSES)
         return jresp({"threads": [] if cursor > 0 else [self._thread_json(t) for t in items], "nextCursor": None, "activeCount": active})
 

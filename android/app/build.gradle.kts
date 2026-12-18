@@ -62,5 +62,6 @@ tasks.withType<Test>().configureEach {
     outputs.upToDateWhen { !live && !video && !direct }
     outputs.doNotCacheIf("Explicit integration or media capture") { live || video || direct }
     maxHeapSize = "1536m"
-    systemProperty("robolectric.dependency.repo.url", "https://repo.maven.apache.org/maven2")
+    systemProperty("robolectric.dependency.repo.url", if (System.getenv("GITHUB_ACTIONS") == "true")
+        "https://maven-central.storage-download.googleapis.com/maven2" else "https://repo.maven.apache.org/maven2")
 }

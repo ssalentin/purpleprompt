@@ -59,7 +59,7 @@ internal interface CameraHost {
 /** One call, one optional sender. Every stop also revokes pending grants and pending frame reads. */
 internal class LiveCamera(
     private val port: CameraPort?, val mode: String?, canDescribe: Boolean,
-    api: TalkApi, private val ready: () -> Boolean,
+    api: TalkApi, private val ready: () -> Boolean, private val clearSpeech: () -> Unit,
     private val guidance: (String) -> Unit, private val say: (String) -> Unit,
 ) {
     var host: CameraHost? = null
@@ -125,6 +125,7 @@ internal class LiveCamera(
         stop(notify = false)
         val token = generation
         used = true
+        clearSpeech()
         lens = target
         val sender = checkNotNull(port)
         runCatching {
@@ -151,6 +152,7 @@ internal class LiveCamera(
         main.removeCallbacksAndMessages(this)
         checks.stop()
         if (!active) return
+        clearSpeech()
         lens = null
         sending = false
         port?.stop()

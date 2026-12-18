@@ -105,8 +105,7 @@ internal class LiveCall(
     val sending get() = dispatching > 0
     private val canRecord get() = !muted && !navigation && !disconnected && !finishing && !ended
     val camera = LiveCamera(rtc?.video, expectedMode, expectedMode == "chatgpt" && Talk.catalog?.frameCheck == true,
-        api, { callReady && canRecord }, { text ->
-            words.takeRequest()
+        api, { callReady && canRecord }, { words.takeRequest() }, { text ->
             if (!ended && !finishing && !disconnected) wire?.guidance(text)?.forEach(peer::send)
         }, { text -> feedback(null, text, true) })
 
@@ -336,7 +335,7 @@ internal class LiveCall(
                 if (now - lastSignal > 400) { lastSignal = now; Talk.notifyUi() }
             }
             is LiveEvent.UserTurn -> {
-                if (finishing || finishedTurns.containsKey(e.id)) return
+                if (finishing || finishedTurns.containsKey(e.id) || e.id in cameraTurns) return
                 VoiceTiming.mark("userEnd")
                 if (hangUp(e.text)) { sayGoodbye(e.text); return }
                 lastSpeech = SystemClock.elapsedRealtime()

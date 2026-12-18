@@ -141,6 +141,17 @@ class ConversationTest {
         assertTrue(peer.mic)
     }
 
+    @Test fun lateDuplicateOfAStartCommandDoesNotReopenTheCamera() {
+        begin()
+        attachCamera()
+        turn("Kamera an")
+        turn("Kamera aus", "stop")
+        repeat(15) { turn("Test", "other-$it") }
+        turn("Kamera an")
+        assertFalse(call.camera.active)
+        assertEquals(1, peer.video.starts)
+    }
+
     @Test fun apiFragmentsWaitForSilenceAndCannotReviveCameraAfterMute() {
         begin(subscription = false)
         attachCamera()
