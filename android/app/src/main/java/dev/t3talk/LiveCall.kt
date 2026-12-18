@@ -59,7 +59,7 @@ internal class LiveCall(
     private val finishedTurns = linkedMapOf<String, String>()
     private val delegatedTurns = linkedSetOf<String>()
     private val cameraTurns = linkedSetOf<String>()
-    private var cameraUtterance = ""
+    private var utterance = ""
     private var visualTurn = false
     private var cameraEpoch = -1L
     private var localReceipt = -1
@@ -67,6 +67,8 @@ internal class LiveCall(
     private var anonymousReceipt = -1
     private var subscription = false
     private var awaitingProject = false
+    private var projectLookup: Any? = null
+    var pendingProjectView = false
     private var questionTarget: Selection? = null
     private var lastDisconnect = 0L
     private var signalCount = 0
@@ -305,27 +307,39 @@ internal class LiveCall(
                 if (finishing) return
                 if (e.user && (lastSpeech == 0L || latestTurn != null || !subscription && now - lastSpeech >= COMMAND_PAUSE)) {
                     if (visualTurn) words.takeRequest()
-                    cameraUtterance = ""
+                    utterance = ""
                     visualTurn = false
                     cameraEpoch = camera.epoch
                 }
                 words.append(e.user, e.delta)
                 if (e.user) {
                     visualTurn = visualTurn || camera.active
-                    if (cameraUtterance.length <= 84) cameraUtterance += e.delta.take(85)
+                    if (utterance.length <= 200) utterance += e.delta.take(201)
                     lastSpeech = now
                     latestTurn = null
                     speakingUntil = 0
                     val version = ++signalCount
                     // On the API protocol, wait for a complete interruption-free utterance.
                     // Never start from a partial "Kamera an ... ist kein Befehl".
-                    if (!subscription) CameraCommand.parse(cameraUtterance)?.let { command ->
+                    if (!subscription) CameraCommand.parse(utterance)?.let { command ->
                         later(COMMAND_PAUSE) {
                             if (version == signalCount && !finishing) {
                                 localReceipt = version
                                 words.takeRequest()
                                 if (command == CameraCommand.OFF || cameraEpoch == camera.epoch && canRecord)
                                     camera.command(command)
+                            }
+                        }
+                    }
+                    // Free conversation may never delegate a navigation command. Consume
+                    // the completed API fragments once, even if a handoff arrives later.
+                    if (!subscription && (awaitingProject || ProjectSwitch.requested(utterance, Talk.catalog) != null)) {
+                        val conversation = session
+                        later(COMMAND_PAUSE) {
+                            if (version == signalCount && localReceipt != version && !finishing && !hangUp(utterance) &&
+                                words.takeRequest() != null) {
+                                localReceipt = version
+                                submit(utterance, conversation = conversation)
                             }
                         }
                     }
@@ -348,7 +362,8 @@ internal class LiveCall(
                 finishedTurns[e.id] = e.text
                 if (finishedTurns.size > 12) finishedTurns.remove(finishedTurns.keys.first())
                 val command = CameraCommand.parse(e.text)
-                val local = command != null || ((camera.active || visualTurn) && !addressesT3.containsMatchIn(e.text))
+                val switching = awaitingProject || ProjectSwitch.requested(e.text, Talk.catalog) != null
+                val local = command != null || (!switching && (camera.active || visualTurn) && !addressesT3.containsMatchIn(e.text))
                 if (local) {
                     rememberDelegation(e.id)
                     cameraTurns.add(e.id)
@@ -362,8 +377,8 @@ internal class LiveCall(
                 }
                 pendingTurns.remove(e.id)?.invoke()
                 pendingTurns.remove("")?.invoke()
-                val eligible = cameraUtterance.isEmpty() || cameraEpoch == camera.epoch
-                cameraUtterance = ""
+                val eligible = utterance.isEmpty() || cameraEpoch == camera.epoch
+                utterance = ""
                 visualTurn = false
                 if (local) {
                     if (command != null && (command == CameraCommand.OFF || eligible && canRecord))
@@ -372,7 +387,7 @@ internal class LiveCall(
                 }
                 val selection = questionTarget ?: Talk.current
                 val conversation = session
-                if (e.id !in delegatedTurns && (directMode || awaitingProject || ProjectSwitch.requested(e.text, Talk.catalog) != null)) later(65) {
+                if (e.id !in delegatedTurns && (directMode || switching)) later(65) {
                     if (!finishing && e.id !in delegatedTurns && e.text.any(Char::isLetterOrDigit)) {
                         rememberDelegation(e.id)
                         if (latestTurn == e.id) words.takeRequest()
@@ -401,7 +416,12 @@ internal class LiveCall(
                     // Wait for turn.done on ChatGPT. A premature delegation must not ship
                     // half of a long instruction while additional words are still arriving.
                     val waitingForTurn = subscription && now - start < 2000
-                    val stillTalking = lastSpeech > 0 && now - lastSpeech < if (subscription) 1300 else 520
+                    val pause = when {
+                        subscription -> 1300L
+                        awaitingProject || ProjectSwitch.requested(utterance, Talk.catalog) != null -> COMMAND_PAUSE
+                        else -> 520L
+                    }
+                    val stillTalking = lastSpeech > 0 && now - lastSpeech < pause
                     val firstWords = lastSpeech == 0L && now - start < 2200
                     if (complete == null && (waitingForTurn || stillTalking || firstWords)) {
                         later(110, ::collect)
@@ -421,8 +441,9 @@ internal class LiveCall(
                     // Missing finals cannot authorize a camera start. Any local action or
                     // visual question stays out of project dispatch, even with a late handoff.
                     if (CameraCommand.parse(request) != null ||
-                        !subscription && CameraCommand.parse(cameraUtterance) != null ||
-                        (camera.active || visualTurn) && !addressesT3.containsMatchIn(request)) return
+                        !subscription && CameraCommand.parse(utterance) != null ||
+                        (camera.active || visualTurn) && !addressesT3.containsMatchIn(request) &&
+                        !awaitingProject && ProjectSwitch.requested(request, Talk.catalog) == null) return
                     if (hangUp(request)) { sayGoodbye(request); return }
                     if (subscription && turnId == null) anonymousReceipt = signalCount
                     questionTarget = null
@@ -500,36 +521,63 @@ internal class LiveCall(
 
     fun targetChanged() {
         awaitingProject = false
+        projectLookup = null
+        pendingProjectView = false
         questionTarget = null
         session = id()
         modeChanged()
     }
 
+    private fun switchProject(name: String, delegation: String?) {
+        awaitingProject = true
+        projectLookup = null
+        fun reply(text: String) {
+            hint = text
+            feedback(delegation, text, true)
+            Talk.notifyUi()
+        }
+        fun resolve(refresh: Boolean) {
+            val catalog = Talk.catalog ?: return reply("Keine Projektliste verfügbar.")
+            val matches = ProjectSwitch.matches(name, catalog)
+            val project = matches.singleOrNull()
+            when {
+                name.isBlank() -> reply("Zu welchem Projekt möchtest du wechseln?")
+                project != null -> {
+                    Talk.chooseProject(project.id)
+                    pendingProjectView = true
+                    reply("Gewechselt zu ${catalog.project(project.id)}.")
+                }
+                matches.isNotEmpty() -> reply("Mehrere Projekte passen. Bitte wähle das Projekt in der App.")
+                refresh -> {
+                    val ticket = Any()
+                    projectLookup = ticket
+                    Talk.refreshProjects { ok ->
+                        if (ended || finishing || Talk.call !== this || projectLookup !== ticket) return@refreshProjects
+                        projectLookup = null
+                        if (ok) resolve(false) else reply("Projektliste nicht erreichbar. Bitte nenne das Projekt erneut.")
+                    }
+                }
+                else -> reply("Projekt nicht gefunden. Wie heißt es in der App?")
+            }
+        }
+        resolve(true)
+    }
+
     fun submit(message: String, target: Selection = Talk.current, conversation: String = session,
                delegation: String? = null, direct: Boolean = true) {
         if (ended || finishing) return
-        val catalog = Talk.catalog
-        if (catalog != null && conversation == session) {
-            val name = ProjectSwitch.requested(message, catalog)
-            val followUp = awaitingProject
-            awaitingProject = false
-            if (name != null || followUp) {
-                val matches = ProjectSwitch.matches(name ?: message, catalog)
-                if (name != null || matches.isNotEmpty()) {
-                    val project = matches.singleOrNull()
-                    if (project != null) Talk.chooseProject(project.id)
-                    awaitingProject = project == null
-                    hint = when {
-                        project != null -> "Gewechselt zu ${catalog.project(project.id)}."
-                        matches.isNotEmpty() -> "Mehrere Projekte passen. Bitte wähle das Projekt in der App."
-                        name.isNullOrBlank() -> "Zu welchem Projekt möchtest du wechseln?"
-                        else -> "Projekt nicht gefunden. Wie heißt es in der App?"
-                    }
-                    feedback(delegation, hint, true)
-                    Talk.notifyUi()
-                    return
-                }
-            }
+        // A delayed handoff must never dispatch into the conversation we just left.
+        if (conversation != session) return
+        val name = ProjectSwitch.requested(message, Talk.catalog)
+        if (name != null || awaitingProject) {
+            if (name == null && message.trim().trimEnd('.', '!').lowercase() in setOf("abbrechen", "abbruch")) {
+                awaitingProject = false
+                projectLookup = null
+                feedback(delegation, "Projektwechsel abgebrochen.", true)
+            } else if (name == null && projectLookup != null) {
+                feedback(delegation, "Ich suche das Projekt noch. Bitte warte auf die Bestätigung.", true)
+            } else switchProject(name ?: message, delegation)
+            return
         }
         if (target.threadId == null && target.threadMode != "side" &&
             (!direct || target.threadMode == "project") && ConversationJobs.asksAboutCall(message)) {

@@ -225,7 +225,9 @@ Beispiel mit „Personal Assistant“ als Standard und aktiver Erkennung. „Was
 
 Die Projektliste lädt beim Öffnen, alle 30 Sekunden bei geöffneter Liste und bei der Rückkehr zur App neu. Wenn die Verbindung ausfällt, bleiben die letzte Liste und das Gespräch erhalten.
 
-Auch ohne automatische Erkennung kannst du „Wechsle zum Projekt Webshop“ sagen. Oder sag „Ich möchte das Projekt wechseln“ und nenne auf Nachfrage den Namen aus der App. Die Auswahl im Gespräch wechselt sofort. Den eigentlichen Auftrag sagst du anschließend.
+Sag „Wechsle zu Webshop“ oder „Ich möchte das Projekt wechseln“ und nenne auf Nachfrage das Projekt. Das funktioniert auch ohne automatische Erkennung. Fehlt der Name in der Liste, fragt die App T3 erneut. Bei einer Rückfrage kannst du den Namen wiederholen, ein Projekt antippen oder „Abbrechen“ sagen.
+
+Warte auf die Bestätigung. Ein geöffneter Chat wechselt mit. Sprich jetzt deinen Auftrag. Bei einem neuen Projekt startet damit der Hauptthread. Laufende Aufträge im bisherigen Projekt bleiben erhalten.
 
 Die Auswahl oben im Gespräch gilt nur bis zum Auflegen. Änderst du im laufenden Gespräch den Standard, greift die Änderung beim nächsten Anruf. Beim Update von 0.2 übernimmt die App die vorherige Projektauswahl als Ausgangswert. **No Project** schaltet die automatische Zuordnung aus.
 

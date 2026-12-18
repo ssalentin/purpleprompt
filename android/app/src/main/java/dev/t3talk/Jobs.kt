@@ -240,9 +240,33 @@ internal class Jobs(private val host: MainActivity) {
         }
     }
 
+    /** Replace a visible old conversation without creating a thread just to show it. */
+    fun projectChat() = with(host) {
+        val api = Talk.api ?: return@with
+        val project = Talk.projectId
+        val catalog = Talk.catalog ?: return@with
+        val p = open(catalog.project(project))
+        p.followsDestination = true
+        var shown: String? = null
+        val empty = if (Talk.free) ui("Freies Gespräch", "Open conversation")
+            else ui("Deine erste Nachricht startet einen neuen Chat.", "Your first message starts a new chat.")
+        p.column.add(label(empty, 16, soft))
+        p.updateChat = update@{
+            if (api !== Talk.api || project != Talk.projectId) return@update
+            val thread = Talk.mainId ?: return@update
+            if (shown == thread) return@update
+            shown = thread
+            p.column.removeAllViews()
+            p.column.add(ThreadHistory(host, p, api, thread, ::clock)).open()
+        }
+        p.show()
+        p.updateChat?.invoke()
+    }
+
     internal fun detail(item: Job, byRun: Boolean = false): Unit = with(host) {
         val api = Talk.api ?: return
         val p = open("Auftrag")
+        p.followsDestination = true
         val box = p.column
         val conversation = Talk.conversation.takeIf { byRun }
         fun subject() = (conversation?.subjectOf(item) ?: item.subject)?.takeIf { byRun && it.isNotBlank() }

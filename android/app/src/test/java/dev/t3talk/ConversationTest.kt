@@ -245,6 +245,74 @@ class ConversationTest {
         assertTrue(peer.mic)
     }
 
+    @Test fun apiSwitchWaitsForFinalWordsAndDoesNotNeedADelegation() {
+        begin(subscription = false)
+        Talk.chooseProject("free")
+        api.fetchProjects = { api.catalog().copy(projects = api.catalog().projects + Project("lab", "Webshop Labor")) }
+        apiDelta("Wechsle zu Webshop")
+        advance(700)
+        assertEquals("free", Talk.projectId)
+        apiDelta(" Labor")
+        advance(1200)
+        until { Talk.projectId == "lab" }
+        call.event("""{"type":"session.delegation.created","delegation":{"id":"q","target":"client","type":"delegation"}}""")
+        advance(2500)
+        assertTrue(api.submitted.isEmpty())
+    }
+
+    @Test fun unknownSpokenDestinationIsResolvedLocallyBeforeTheFirstMessage() {
+        begin(direct = true)
+        val old = api.jobs.first()
+        Talk.selectThread(old)
+        Talk.newSideJob()
+        call.jobs.accepted(Dispatch(old.id, old.runId, "OK", true), old.title, Talk.current)
+        val gate = java.util.concurrent.CountDownLatch(1)
+        api.fetchProjects = {
+            gate.await(3, java.util.concurrent.TimeUnit.SECONDS)
+            api.catalog().copy(projects = api.catalog().projects + Project("learn", "Learning"))
+        }
+        delegate()
+        turn("Wechsle zu Learning.")
+        advance(120)
+        call.submit("Noch vor der Bestätigung")
+        gate.countDown()
+        until { Talk.projectId == "learn" }
+        assertFalse(Talk.sideNext)
+        assertNull(Talk.target)
+        assertNull(Talk.mainId)
+        assertEquals(1, call.jobs.size)
+        assertTrue(api.submitted.isEmpty())
+        turn("Plane eine Lektion", "lesson")
+        advance(120)
+        until { api.submitted.isNotEmpty() }
+        val (selection, message) = api.submitted.single()
+        assertEquals("learn", selection.projectId)
+        assertEquals("project", selection.threadMode)
+        assertNull(selection.threadId)
+        assertEquals("Plane eine Lektion", message)
+    }
+
+    @Test fun ambiguousOfflineAndLateSwitchesCannotDispatchOrUndoAManualChoice() {
+        begin(direct = true)
+        api.fetchProjects = { throw java.io.IOException("offline") }
+        call.submit("Wechsle zu Learning")
+        until { call.hint.contains("nicht erreichbar") }
+        api.fetchProjects = { api.catalog().copy(projects = api.catalog().projects +
+            listOf(Project("a", "Learning"), Project("b", "Learn-ing"))) }
+        call.submit("Learning")
+        until { call.hint.contains("Mehrere Projekte") }
+        call.submit("Nicht vorhanden")
+        until { call.hint.contains("nicht gefunden") }
+        assertEquals("personal", Talk.projectId)
+        api.fetchProjects = { api.catalog().copy(projects = api.catalog().projects + Project("lab", "Labor")) }
+        call.submit("Wechsle zu Labor")
+        Talk.chooseProject("shop")
+        until { Talk.catalog?.projects?.any { it.id == "lab" } == true }
+        assertEquals("shop", Talk.current.projectId)
+        assertTrue(api.submitted.isEmpty())
+        assertNull(ProjectSwitch.requested("Wechsle zu Branch main", Talk.catalog))
+    }
+
     @Test fun spokenSwitchUsesThePickerAndNeverLaunchesATask() {
         begin(direct = true)
         val start = Talk.startProject

@@ -23,6 +23,8 @@ internal class DemoApi(val subscription: Boolean = true) : TalkApi {
     override fun history(thread: String, before: Int?, item: String?, offset: Int?) = readPage(thread, before, item, offset)
     var revoked = false
     val mainThreads = mutableMapOf<String, String>()
+    var fetchProjects: () -> Catalog = { catalog() }
+    override fun freshCatalog() = fetchProjects()
     override fun catalog() = Catalog(
         listOf(Project("personal", "personal-assistant"), Project("shop", "Webshop"), Project("talk", "Purple Prompt"),
             Project("infra", "Infrastruktur"), Project("docs", "Dokumentation"), Project("free", "No project")),

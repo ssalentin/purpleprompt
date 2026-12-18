@@ -146,6 +146,8 @@ internal fun Context.row(icon: Int, title: String, detail: String? = null, color
 
 /** A resizable bottom panel. The title and close button remain reachable above long results. */
 internal class Panel(val host: Activity, title: String) : Dialog(host, android.R.style.Theme_Material_Dialog_NoActionBar) {
+    var followsDestination = false
+    var updateChat: (() -> Unit)? = null
     val column = host.line(false)
     private val container = host.line(false)
     private val scroller = ScrollView(host)

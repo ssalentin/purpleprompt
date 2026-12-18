@@ -194,6 +194,15 @@ class MainActivity : Activity() {
         screen.render()
         if (panel?.isShowing == true) Talk.catalog?.let { projectObserver?.invoke(it) }
         if (!resumed || Talk.loading || Talk.pairing) return
+        val call = Talk.call
+        if (call?.pendingProjectView == true) {
+            call.pendingProjectView = false
+            if (panel?.isShowing == true) {
+                if (panel?.followsDestination == true) feed.projectChat()
+                else if (projectObserver != null) panel?.dismiss()
+            }
+        }
+        if (panel?.isShowing == true) panel?.updateChat?.invoke()
         pendingPair?.let { data ->
             pendingPair = null
             confirmPair(data)
@@ -920,6 +929,7 @@ class MainActivity : Activity() {
                 Talk.sideNext -> ui("Separater Auftrag", "Side task")
                 Talk.free -> ui("Freies Gespräch", "Open conversation")
                 Talk.projectId == "auto" -> ui("Projekterkennung", "Project detection")
+                Talk.hasMainSupport && Talk.mainId == null -> ui("Neuer Chat", "New chat")
                 Talk.hasMainSupport -> {
                     val thread = Talk.jobs.firstOrNull { it.id == Talk.mainId }?.title
                     ui("Hauptthread", "Main thread") + (thread?.let { " · $it" } ?: "")

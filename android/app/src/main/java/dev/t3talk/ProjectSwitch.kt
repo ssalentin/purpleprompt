@@ -11,6 +11,9 @@ internal object ProjectSwitch {
             "|projekt wechseln|(?:wechsle|wechsel|wechsele) (?:bitte )?das projekt)(?: bitte)?"
     )
 
+    private val switchTo = Regex("""\b(?:wechsle|wechsel|wechsele|wechseln)\b""")
+    private val technicalTarget = Regex("""^(?:branch|zweig|commit|tag|thread|modell|datei|verzeichnis|ordner|seite|tab)\b""")
+
     private fun words(text: String) = punctuation.replace(text.lowercase(), " ").trim()
     private fun key(text: String) = words(text).replace(Regex("\\b(?:tee|t) (?:drei|3)\\b"), "t3")
         .replace(" ", "").replace("ä", "ae").replace("ö", "oe").replace("ü", "ue").replace("ß", "ss")
@@ -23,7 +26,10 @@ internal object ProjectSwitch {
         val match = command.matchEntire(phrase) ?: return null
         val name = (match.groups[1] ?: match.groups[2])?.value.orEmpty()
         // “Geh auf die Webseite” and “Wechsle zu Branch X” are tasks, too.
-        return name.takeIf { "projekt" in phrase.split(" ") || catalog != null && matches(name, catalog).isNotEmpty() }
+        return name.takeIf {
+            "projekt" in phrase.split(" ") || catalog != null && matches(name, catalog).isNotEmpty() ||
+                switchTo.containsMatchIn(phrase) && !technicalTarget.containsMatchIn(name)
+        }
     }
 
     fun matches(name: String, catalog: Catalog): List<Project> {

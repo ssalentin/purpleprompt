@@ -680,6 +680,43 @@ class HandsetTest {
         assertEquals(0, layout.getEllipsisCount(layout.lineCount - 1))
     }
 
+    @Test fun spokenSwitchReplacesVisibleHistoryAndFollowsTheFirstMainThread() {
+        val activity = start()
+        val root = activity.content()
+        api.mainThreads["shop"] = "two"
+        withCatalog(api)
+        val client = object : TalkApi by api {
+            override fun freshCatalog() = api.catalog().copy(projects = api.catalog().projects + Project("learn", "Learning"))
+            override fun dispatch(session: String, key: String, target: Selection, message: String, context: String, direct: Boolean): Dispatch {
+                api.submitted += target to message
+                return Dispatch("lesson", "run", "OK", false, target.projectId, main = true)
+            }
+        }
+        Talk.api = client
+        val call = DemoPeer().newCall(client)
+        Talk.call = call
+        Talk.selectThread(api.jobs.first())
+        api.readPage = { thread, _, _, _ -> Dialogue(listOf(Message("m", "Verlauf $thread", true, "", null))) }
+        Jobs(activity).detail(api.jobs.first())
+        val old = ShadowDialog.getLatestDialog()
+        fun panel() = ShadowDialog.getLatestDialog().content()
+        call.submit("Wechsle zu Webshop")
+        until { panel().hasText("Verlauf two") }
+        assertFalse(old.isShowing)
+        assertTrue(root.hasText("Webshop"))
+        call.submit("Wechsle zu Learning")
+        until { panel().hasText("Deine erste Nachricht startet einen neuen Chat.") }
+        assertTrue(root.hasText("Learning"))
+        assertTrue(root.hasText("Neuer Chat"))
+        assertTrue(api.submitted.isEmpty())
+        call.submit("Erste Lektion")
+        until { panel().hasText("Verlauf lesson") }
+        assertEquals("learn", api.submitted.single().first.projectId)
+        assertNull(api.submitted.single().first.threadId)
+        assertEquals("lesson", Talk.mainId)
+        assertEquals("two", Talk.catalog?.mainThreads?.get("shop"))
+    }
+
     @Test fun projectPickerReloadsOnOpenResumeAndAfterOfflineWithoutChangingTheCall() {
         val root = start().content()
         withCatalog(api)
