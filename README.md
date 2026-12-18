@@ -124,3 +124,9 @@ Your chosen T3 environment receives the requests sent to agents. Its normal thre
 [Service guide](docs/voice-service.md) · [Verification](docs/testing.md) · [Security](SECURITY.md) · [Changes](CHANGELOG.md) · [Third-party notices](android/app/src/main/assets/notices/README.txt)
 
 T3 Talk is an independent community project. It is not affiliated with T3 Code or OpenAI.
+
+## License and feedback
+
+T3 Talk is available under the [MIT License](LICENSE). Bundled dependencies retain their [own licenses](android/app/src/main/assets/notices/README.txt).
+
+Report bugs and propose improvements in [GitHub Issues](https://github.com/ssalentin/t3talk/issues). Include your app and service versions and voice mode when relevant. Omit private links, server addresses and conversation content. See [Security](SECURITY.md) for private reports.

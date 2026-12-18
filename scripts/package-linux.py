@@ -59,6 +59,7 @@ def verify_android(android, signed, version):
     require(apk_entries(unsigned) == apk_entries(signed), "Signed APK differs from the verified portable build.")
     subprocess.run([sys.executable, str(ROOT / "scripts/verify-apk.py"), "--release", str(signed)], check=True)
     with zipfile.ZipFile(signed) as archive:
+        require(archive.read("assets/notices/T3-Talk-MIT.txt") == read(ROOT / "LICENSE"), "APK license mismatch")
         for notice in (ROOT / "android/app/src/main/assets/notices").iterdir():
             require(archive.read("assets/notices/" + notice.name) == read(notice), "Missing attribution in APK")
 
@@ -111,7 +112,7 @@ def main():
     with tempfile.TemporaryDirectory(dir=args.out) as temp:
         staging = Path(temp)
         files = build_service(staging / "server")
-        for name in ("install.sh", "deploy/setup.mjs", "deploy/t3talk.service", "deploy/Caddyfile.example",
+        for name in ("LICENSE", "install.sh", "deploy/setup.mjs", "deploy/t3talk.service", "deploy/Caddyfile.example",
                      "deploy/QR-NOTICES.txt", "server/.env.example"):
             files[name] = read(ROOT / name)
         files["START.md"] = read(ROOT / "deploy/START.md")
