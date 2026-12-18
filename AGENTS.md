@@ -4,6 +4,8 @@ Track bugs and feature work in GitHub Issues. Check for an existing issue before
 
 When working for the project maintainer, test, commit and push each finished feature. Record user-visible changes under **Unreleased** in [CHANGELOG.md](CHANGELOG.md). Replace “No changes yet.” in the affected section. If a feature spans both components, describe each component’s part in its own section.
 
+For every finished feature, include a [ready-to-share X package](docs/x.md) in the handoff, even between releases. Give the maintainer a short draft, a branded PNG banner, alt text and a reusable prompt. Use verified behavior and sample data. Link the PNG and the downloadable package in the reply. Keep drafts local and leave posting to the maintainer unless they explicitly ask you to publish.
+
 For each release, use the same two headings in the changelog and GitHub release notes.
 
 - **Android app (APK)** covers changes on the phone, including direct connections to T3 Code.
