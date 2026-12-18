@@ -4,6 +4,8 @@
 
 ## Unreleased
 
+## 0.7.0 · Clearer headings for voice tasks
+
 - The large heading on the call screen keeps the wording of your question or instruction, including names, places and negations. Each voice task keeps its heading even when T3 updates the thread title.
 
 ## 0.6.0 · Voice project switching and live task status
