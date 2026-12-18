@@ -453,6 +453,45 @@ class HandsetTest {
         }
     }
 
+    @Test fun recordProjectSwitchDemo() {
+        org.junit.Assume.assumeTrue(System.getenv("TALK_DEMO") == "1")
+        val root = start().content()
+        screen!!.windowFocusChanged(true)
+        withCatalog(api)
+        Talk.catalog = api.catalog().copy(projects = api.catalog().projects + Project("learn", "Learning"))
+        val live = DemoPeer().newCall(api)
+        Talk.call = live
+        live.start()
+        until { live.listening }
+        animateInRealTime()
+        val dir = File("build/project-switch-frames").apply { mkdirs() }
+        val w = root.resources.displayMetrics.widthPixels
+        val h = root.resources.displayMetrics.heightPixels
+        fun exact(px: Int) = View.MeasureSpec.makeMeasureSpec(px, View.MeasureSpec.EXACTLY)
+        val bmp = Bitmap.createBitmap(720, 1560, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bmp).apply { scale(720f / w, 1560f / h) }
+        val start = android.os.SystemClock.elapsedRealtime()
+        for (i in 0 until 150) {
+            if (i == 30 || i == 93) {
+                val name = if (i == 30) "Learning" else "Webshop"
+                live.event("""{"type":"turn.done","turn":{"role":"user","id":"switch$i","end_ms":${i * 1000 / 30},"transcript":"Wechsle zu $name."}}""")
+            }
+            if (i in 6..28 || i in 69..91) live.level((.4 + .25 * kotlin.math.sin(.47 * i)).toFloat())
+            val next = start + (i + 1L) * 1000 / 30
+            advance((next - android.os.SystemClock.elapsedRealtime()).coerceAtLeast(0L))
+            root.measure(exact(w), exact(h))
+            root.layout(0, 0, w, h)
+            root.draw(canvas)
+            File(dir, "%03d.png".format(java.util.Locale.ROOT, i)).outputStream().use {
+                check(bmp.compress(Bitmap.CompressFormat.PNG, 100, it))
+            }
+            if (i == 36) assertEquals("learn", Talk.projectId)
+        }
+        bmp.recycle()
+        assertEquals("shop", Talk.projectId)
+        assertTrue(api.submitted.isEmpty())
+    }
+
     @Test fun recordCameraDemo() {
         org.junit.Assume.assumeTrue(System.getenv("TALK_DEMO") == "1")
         val root = start().content()
@@ -678,6 +717,35 @@ class HandsetTest {
         val layout = root.text(refined).layout
         assertTrue(layout.lineCount in 1..2)
         assertEquals(0, layout.getEllipsisCount(layout.lineCount - 1))
+    }
+
+    @Test fun projectChangeHighlightsOnlyTheNewDestinationAndClearsAfterRapidSwitches() {
+        val root = start().content()
+        withCatalog(api)
+        val button = root.elements().single { it.contentDescription == "Projekt und Thread wählen" }
+        assertNull(button.foreground)
+        Talk.chooseProject("personal")
+        assertNull(button.foreground)
+        root.press("Projekt und Thread wählen")
+        ShadowDialog.getLatestDialog().content().press("Webshop")
+        assertNotNull(button.foreground)
+        root.capture("project-switch")
+        assertTrue(root.hasText("Webshop"))
+        advance(190)
+        val call = DemoPeer().newCall(api)
+        Talk.call = call
+        call.submit("Wechsle zu Infrastruktur")
+        assertTrue(root.hasText("Infrastruktur"))
+        advance(200)
+        assertEquals(255, button.foreground.alpha)
+        advance(1400)
+        assertNull(button.foreground)
+        Talk.notifyUi()
+        call.submit("Wechsle zum Projekt Unbekannt")
+        until { call.hint.contains("nicht gefunden") }
+        assertNull(button.foreground)
+        assertEquals("infra", Talk.projectId)
+        assertTrue(api.submitted.isEmpty())
     }
 
     @Test fun spokenSwitchReplacesVisibleHistoryAndFollowsTheFirstMainThread() {

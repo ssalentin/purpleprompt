@@ -8,6 +8,7 @@
 
 - Project lists refresh when opened, every 30 seconds while visible and when you return to the app. A connection failure keeps the last working list and your current call. [#15](https://github.com/ssalentin/purpleprompt/issues/15)
 - Say “Wechsle zu Webshop” in German to switch the project and any open chat. An unfamiliar name triggers a fresh lookup. Wait for confirmation before speaking your next request. Ambiguous names and failed lookups stay out of the old chat. [#16](https://github.com/ssalentin/purpleprompt/issues/16)
+- A brief violet glow highlights the new project after a switch by voice or tap. [#16](https://github.com/ssalentin/purpleprompt/issues/16)
 
 ### Server (Linux kit)
 

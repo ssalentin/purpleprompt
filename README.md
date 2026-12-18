@@ -85,7 +85,7 @@ In **Settings → Updates**, tap **Check for updates** to compare the Android ap
 
 - **Project & thread** shows the destination above the voice ring. Tap it to choose a project or a thread for the current call. Settings controls the default for future calls.
 - **Project lists** refresh when you open them, every 30 seconds while visible and when you return to the app. You can keep talking if a refresh fails.
-- **Voice switching** supports German commands such as “Wechsle zu Webshop”. Wait for the confirmation before giving your next task. A new project gets its main thread with the first request. Say “Abbrechen” to cancel a pending switch.
+- **Voice switching** supports German commands such as “Wechsle zu Webshop”. Wait for the confirmation and the violet highlight before giving your next task. A new project gets its main thread with the first request. Say “Abbrechen” to cancel a pending switch.
 - **Open threads** starts with the current project. Select **All projects** to see open conversations elsewhere. Tap a title to select it or its microphone to start talking immediately. The project’s main thread stays in place.
 - **Project memory** keeps one main thread per phone and project. T3 runs the agent in the project directory with its usual repository access and instructions, including `AGENTS.md` where supported. Choose a default project in Settings or start fresh without deleting your old thread.
 - **Side tasks** run independently. Select **Open threads → Side task** to send just the next request to a separate thread in the displayed project. Say “In parallel, look up my next train.” T3 generates thread titles. Auto-Settle puts completed one-off lookups away while keeping their history. Main threads, errors and open questions stay visible.

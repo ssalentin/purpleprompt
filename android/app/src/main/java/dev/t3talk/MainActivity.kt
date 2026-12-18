@@ -1,6 +1,7 @@
 package dev.t3talk
 
 import android.Manifest
+import android.animation.ValueAnimator
 import android.app.Activity
 import android.app.KeyguardManager
 import android.app.role.RoleManager
@@ -8,6 +9,7 @@ import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
+import android.graphics.drawable.LayerDrawable
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -162,6 +164,7 @@ class MainActivity : Activity() {
     }
 
     override fun onStop() {
+        screen.clearProjectCue()
         screen.camera.detach()
         if (Talk.changed === updateUi) {
             if (!isChangingConfigurations) Talk.foreground = false
@@ -687,6 +690,40 @@ class MainActivity : Activity() {
         private var wideControls = false
         private val shrink = circle(R.drawable.minimize, "Kompakt anzeigen", 23, 48, lilac, Color.TRANSPARENT, ::minimize)
         private val projectButton = line()
+        private var shownProject: String? = null
+        private val projectGlow = LayerDrawable(arrayOf(
+            rounded(0x18a574ff, 26).apply { setStroke(dp(6), 0x26b281ff) },
+            rounded(0, 26).apply { setStroke(dp(2), lilac) },
+        ))
+        private val fadeGlow = ValueAnimator.ofInt(255, 0).apply {
+            duration = 850
+            addUpdateListener {
+                projectGlow.alpha = it.animatedValue as Int
+                if (projectGlow.alpha == 0) projectButton.foreground = null
+            }
+        }
+        private val releaseGlow = Runnable {
+            if (ValueAnimator.areAnimatorsEnabled()) fadeGlow.start()
+            else clearProjectCue()
+        }
+
+        fun clearProjectCue() {
+            projectButton.removeCallbacks(releaseGlow)
+            fadeGlow.cancel()
+            projectButton.foreground = null
+        }
+
+        private fun showProjectChange(id: String?) {
+            val previous = shownProject
+            shownProject = id
+            if (id == previous) return
+            clearProjectCue()
+            if (previous == null || id == null || !resumed || !projectButton.isShown) return
+            projectGlow.alpha = 255
+            projectButton.foreground = projectGlow
+            projectButton.postDelayed(releaseGlow, 350)
+        }
+
         private val listButton = WorkPanel(this@MainActivity) { feed.listJobs() }
         private val buttons = line()
         private val beginSetup = button("Handy koppeln") {
@@ -936,6 +973,7 @@ class MainActivity : Activity() {
                 }
                 else -> ui("Projekt & Thread", "Project & thread")
             }
+            showProjectChange(Talk.destinationProject.takeIf { connected && it.isNotBlank() })
             if (Build.VERSION.SDK_INT >= 30) projectButton.stateDescription = project.text.toString() + " · " + destination.text
             projectIcon.setImageResource(when {
                 Talk.sideNext -> R.drawable.plus
