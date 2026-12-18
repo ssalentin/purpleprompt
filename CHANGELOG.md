@@ -10,6 +10,7 @@
 - Share the front or rear camera during a call. Switch or stop it by voice or from the call controls. Optional one-minute observation reports changes. Camera access stops when the screen is hidden or the mic is muted. [#8](https://github.com/ssalentin/purpleprompt/issues/8)
 - Choose projects and open threads from one control above the call. A side task in a different project returns you to the previous conversation. The task panel focuses on progress and history. [#9](https://github.com/ssalentin/purpleprompt/issues/9)
 - The voice vortex opens around the first camera frame, responds to speech during video and closes when sharing stops. Android's reduced-motion setting skips the transition. [#10](https://github.com/ssalentin/purpleprompt/issues/10)
+- During a call, Diagnostics distinguishes the requested model from the provider's report and shows negotiated video support. [#7](https://github.com/ssalentin/purpleprompt/issues/7)
 
 ### Server (Linux kit)
 

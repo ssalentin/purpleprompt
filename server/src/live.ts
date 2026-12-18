@@ -185,7 +185,7 @@ async function apiSession(key: string | undefined, sdp: string, voice: string, s
   const session = {
     model: speech.model, instructions: instructions(speech, direct, video),
     audio: { output: { voice } },
-    ...(speech.model === live12 ? { speech_eagerness: speech.eagerness } : {}),
+    ...(speech.model === live12 ? { speech_eagerness: speech.eagerness, store: false } : {}),
     delegation: { type: "client", ...(speech.reactions === "quiet" ? { acknowledgement_delay_ms: 800 } : {}) },
   };
   const response = await request("https://api.openai.com/v1/live/sessions", {

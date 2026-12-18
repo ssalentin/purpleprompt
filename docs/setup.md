@@ -31,6 +31,8 @@ Damit ist die Einrichtung abgeschlossen. Die folgenden Abschnitte erklären die 
 
 ## Kamera im Gespräch
 
+Die [Übersicht zu GPT-Live 1.2](live-1.2.md) erklärt die Unterschiede zwischen ChatGPT und der API, den Antwortbeginn, die Stimmen und die Videokosten.
+
 Aktualisiere zuerst den Sprachdienst und dann die App. Wähle **GPT-Live 1.2**. Tippe im laufenden Gespräch unten neben dem Mikrofon auf die Kamera und wähle **Mit Sprache und Taste** oder **Nur per Taste**. Android fragt beim ersten Einschalten nach der Berechtigung. Die Auswahl lässt sich unter **Stimme & Gespräch → Kamera** ändern.
 
 - **„Kamera an“** öffnet die Frontkamera. Mit **„Rückkamera an“**, **„Frontkamera an“**, **„Kamera wechseln“** oder dem Pfeilsymbol wechselst du die Seite. **„Kamera aus“** oder die Kamerataste beendet die Übertragung.

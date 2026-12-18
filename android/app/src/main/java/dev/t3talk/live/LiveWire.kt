@@ -10,7 +10,7 @@ import java.util.concurrent.atomic.AtomicLong
  * Normalized domain events decoded from the live voice wire channel.
  */
 sealed interface LiveEvent {
-    data object Started : LiveEvent
+    data class Started(val model: String? = null, val eagerness: String? = null) : LiveEvent
     data object Closed : LiveEvent
     data class Failed(val code: String) : LiveEvent
     data class Transcript(val user: Boolean, val delta: String) : LiveEvent
@@ -89,7 +89,15 @@ class LiveWire(private val subscription: Boolean) {
             }
 
             return when (type) {
-                EVENT_SESSION_STARTED -> LiveEvent.Started
+                EVENT_SESSION_STARTED -> {
+                    // The API echoes settings. Codex may omit both. Never expose a raw
+                    // session payload or an arbitrary provider string in diagnostics.
+                    val session = json.optJSONObject("session")
+                    LiveEvent.Started(
+                        session?.stringOrNull("model")?.takeIf { LIVE_MODEL.matches(it) },
+                        session?.stringOrNull("speech_eagerness")?.takeIf { it in setOf("low", "medium", "high") },
+                    )
+                }
                 EVENT_SESSION_CLOSED -> LiveEvent.Closed
                 EVENT_ERROR -> LiveEvent.Failed(extractErrorCode(json))
                 else -> if (subscription) {
@@ -301,6 +309,7 @@ class LiveWire(private val subscription: Boolean) {
         private const val MAX_ERROR_CODE_LENGTH: Int = 128
 
         private const val EVENT_SESSION_STARTED = "session.started"
+        private val LIVE_MODEL = Regex("""gpt-live-\d{1,2}(?:\.\d{1,2})?(?:-codex|-quip)?(?:-\d{4}-\d{2}-\d{2})?""")
         private const val EVENT_SESSION_CLOSED = "session.closed"
         private const val EVENT_ERROR = "error"
 

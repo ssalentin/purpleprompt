@@ -9,6 +9,14 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class LiveWireTest {
+    @Test fun startupReportsOnlyValidatedModelAndTiming() {
+        val wire = LiveWire(subscription = false)
+        assertEquals(LiveEvent.Started("gpt-live-1.2-2026-12-18", "low"),
+            wire.accept("""{"type":"session.started","session":{"model":"gpt-live-1.2-2026-12-18","speech_eagerness":"low"}}"""))
+        assertEquals(LiveEvent.Started(),
+            wire.accept("""{"type":"session.started","session":{"model":"gpt-live-1.2 private fields","speech_eagerness":"typo"}}"""))
+    }
+
 
     // -------------------------------------------------------------------------
     // Common lifecycle, error handling, and robustness
@@ -20,7 +28,7 @@ class LiveWireTest {
             val wire = LiveWire(subscription = subscription)
 
             assertEquals(
-                LiveEvent.Started,
+                LiveEvent.Started(),
                 wire.accept("""{"type":"session.started","event_id":"evt_start","session":{"id":"live_1"}}"""),
             )
             assertEquals(
@@ -686,7 +694,7 @@ class LiveWireTest {
         val wire = LiveWire(subscription = true)
         val window = TranscriptWindow()
 
-        assertEquals(LiveEvent.Started, wire.accept("""{"type":"session.started"}"""))
+        assertEquals(LiveEvent.Started(), wire.accept("""{"type":"session.started"}"""))
 
         val incoming = listOf(
             """{"type":"input_transcript.added","item":{"text":"Erstell"}}""",

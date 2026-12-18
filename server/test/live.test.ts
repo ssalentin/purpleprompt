@@ -486,6 +486,7 @@ describe("mocked GPT-Live API (mode: api)", () => {
       session: {
         model: "gpt-live-1.2",
         speech_eagerness: "medium",
+        store: false,
         instructions: liveInstructions,
         audio: { output: { voice: "marin" } },
         delegation: { type: "client" },
@@ -514,7 +515,7 @@ describe("mocked GPT-Live API (mode: api)", () => {
           assert.equal(session.model, model);
           assert.equal(session.speech_eagerness, model === "gpt-live-1.2" ? eagerness : undefined);
           assert.deepEqual(session.delegation, {type:"client", acknowledgement_delay_ms:800});
-          assert.equal(session.store, undefined);
+          assert.equal(session.store, model === "gpt-live-1.2" ? false : undefined);
           return new Response(JSON.stringify({transport: {sdp: VALID_ANSWER_SDP}}));
         });
     }

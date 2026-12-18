@@ -65,7 +65,8 @@ internal class LiveCamera(
     var host: CameraHost? = null
     val lenses get() = port?.lenses.orEmpty()
     val enabled get() = port?.requested == true && lenses.isNotEmpty()
-    val available get() = enabled && ready() && port?.available == true
+    val negotiated get() = enabled && port?.available == true
+    val available get() = negotiated && ready()
     var lens: Lens? = null
         private set
     val active get() = lens != null

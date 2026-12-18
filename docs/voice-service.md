@@ -56,6 +56,8 @@ If you already operate a private HTTPS reverse proxy, route the service first an
 
 Both paths request `gpt-live-1.2` by default. In **Stimme & Gespräch → Live-Modell** you can select the previous audio model if your provider cannot start a 1.2 call. Codex V3 accepts a model request but does not report the resolved model in its start event. Availability can vary by account.
 
+Open **Settings → Diagnostics** during a call to check which model and reply timing the provider actually reported. The 1.2 API request sets `store=false`. The app uses client delegation and leaves Responses audio and image forwarding disabled. [Feature and voice reference in German](live-1.2.md)
+
 **Antwortbeginn** controls how long to wait during a pause. **Tempo** controls speaking speed. The [Live API](https://developers.openai.com/api/docs/guides/live-conversations) accepts `speech_eagerness` at session startup. With Codex, Purple Prompt expresses this preference in the voice prompt. **Still zuhören** also disables Codex acknowledgement fillers or delays and suppresses API acknowledgements. Changes apply on the next call.
 
 The [API voice list](https://developers.openai.com/api/reference/resources/live/methods/create) includes the ten [new voices](https://developers.openai.com/api/docs/changelog) for Mandarin, Spanish (Spain), Turkish, Korean, Indian English and Egyptian Arabic. ChatGPT voices and samples come from the signed-in account. Selecting one requires confirmation and changes that account across devices.

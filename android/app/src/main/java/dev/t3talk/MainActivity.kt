@@ -822,7 +822,7 @@ class MainActivity : Activity() {
             val subtitle = when {
                 Talk.awaitingBrowser -> ui("Im Browser bestätigen", "Approve in your browser")
                 call != null && call.began != 0L -> (if (Talk.androidVoice) ui("Android-Stimme", "Android voice")
-                    else (Talk.speech.model ?: catalog?.liveModels?.firstOrNull())?.let(::liveName) ?: "GPT-Live") + "  ·  $duration" +
+                    else call.liveModel?.let(::liveName) ?: "GPT-Live") + "  ·  $duration" +
                     if (call.boosted) "  ·  " + Talk.boost.title else ""
                 call?.buffered == true -> ui("GPT-Live wird verbunden …", "Connecting to GPT-Live…")
                 call != null && Talk.androidVoice -> ui("Android-Sprachdienste", "Android speech")

@@ -69,11 +69,12 @@ internal class DemoPeer(override val video: DemoCamera = DemoCamera()) : VoicePe
     override fun gain(multiplier: Double) { gain = multiplier }
     override fun playout(enabled: Boolean) { playing = enabled }
     var closed: String? = null
+    var startedEvent = """{"type":"session.started"}"""
     override fun connect() { listener.offer("sample-offer") }
     override fun answer(sdp: String) {
         check(sdp == "sample-answer")
         listener.network(true)
-        listener.event("""{"type":"session.started"}""")
+        listener.event(startedEvent)
     }
     override fun microphone(enabled: Boolean) { mic = enabled }
     override fun send(text: String) { outbound += JSONObject(text) }

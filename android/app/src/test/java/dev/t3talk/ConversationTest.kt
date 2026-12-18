@@ -152,6 +152,24 @@ class ConversationTest {
         assertEquals(1, peer.video.starts)
     }
 
+    @Test fun confirmedSettingsOverridePreferencesAndAnAudioModelCantOpenVideo() {
+        api = DemoApi(subscription = false)
+        withCatalog(api)
+        peer = DemoPeer()
+        peer.startedEvent = """{"type":"session.started","session":{"model":"gpt-live-1.1","speech_eagerness":"low"}}"""
+        call = peer.newCall(api)
+        Talk.call = call
+        call.start()
+        until { call.listening }
+        attachCamera()
+        assertEquals("gpt-live-1.1", call.liveModel)
+        assertEquals("low", call.sessionSettings?.eagerness)
+        assertFalse(call.camera.enabled)
+        call.camera.command(CameraCommand.FRONT)
+        assertNull(peer.video.started)
+        assertTrue(call.listening)
+    }
+
     @Test fun apiFragmentsWaitForSilenceAndCannotReviveCameraAfterMute() {
         begin(subscription = false)
         attachCamera()

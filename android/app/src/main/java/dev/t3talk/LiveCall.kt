@@ -42,6 +42,10 @@ internal class LiveCall(
     })
     private val join = CancellationSignal()
     private val expectedMode = Talk.catalog?.mode
+    private val requestedModel = speech.model ?: Talk.catalog?.liveModels?.firstOrNull()
+    var sessionSettings: LiveEvent.Started? = null
+        private set
+    val liveModel get() = sessionSettings?.model ?: requestedModel
     private var session = id()
     private var wire: LiveWire? = null
     private val words = TranscriptWindow()
@@ -133,8 +137,7 @@ internal class LiveCall(
             return
         }
         later(34000) { if (!callReady) failed("GPT-Live antwortet nicht. Bitte das Netz prüfen.") }
-        peer.video?.requested = Talk.catalog?.liveVideo == true &&
-            (speech.model ?: Talk.catalog?.liveModels?.firstOrNull()) == LIVE_12
+        peer.video?.requested = Talk.catalog?.liveVideo == true && requestedModel == LIVE_12
         peer.connect()
         syncMic()
     }
@@ -265,8 +268,10 @@ internal class LiveCall(
     override fun event(payload: String) {
         if (ended) return
         when (val e = wire?.accept(payload)) {
-            LiveEvent.Started -> if (!callReady) {
+            is LiveEvent.Started -> if (!callReady) {
                 VoiceTiming.mark("ready")
+                sessionSettings = e
+                if (e.model != null && !supportsVideo(e.model)) peer.video?.requested = false
                 callReady = true
                 began = SystemClock.elapsedRealtime()
                 if (muted) wire?.mute(true)?.let(peer::send)

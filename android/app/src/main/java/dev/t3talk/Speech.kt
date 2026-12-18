@@ -6,6 +6,8 @@ internal data class SpokenVoice(val id: String, val name: String, val accent: St
 internal data class VoiceList(val account: Boolean, val selected: String, val voices: List<SpokenVoice>)
 
 internal const val LIVE_12 = "gpt-live-1.2"
+private val videoModel = Regex("""gpt-live-1\.2(?:-codex)?(?:-\d{4}-\d{2}-\d{2})?""")
+internal fun supportsVideo(model: String) = videoModel.matches(model)
 internal val replyTiming = linkedMapOf("low" to "Länger warten", "medium" to "Ausgewogen", "high" to "Früh antworten")
 
 internal val languages = linkedMapOf(
@@ -33,7 +35,7 @@ internal fun liveName(model: String) = when (model) {
     LIVE_12 -> "GPT-Live 1.2"
     "gpt-live-1.1", "gpt-live-1.1-codex" -> "GPT-Live 1.1"
     "gpt-live-1" -> "GPT-Live 1"
-    else -> model
+    else -> if (supportsVideo(model)) "GPT-Live 1.2" else model
 }
 
 /** The account voice is not a per-session preference. It has a separate, explicit write path. */

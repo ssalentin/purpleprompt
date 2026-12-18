@@ -45,14 +45,27 @@ internal fun MainActivity.diagnostics() {
 
     if (!phone && Talk.catalog != null) {
         val catalog = checkNotNull(Talk.catalog)
-        val model = Talk.speech.model ?: catalog.liveModels.firstOrNull()
+        val call = Talk.call
+        val model = call?.liveModel ?: Talk.speech.model ?: catalog.liveModels.firstOrNull()
+        val settings = call?.sessionSettings
+        val report = when {
+            call == null -> null
+            settings?.model == null -> ui("Angefragt · Keine Modell-ID gemeldet", "Requested · No model ID reported")
+            else -> ui("Bestätigt", "Confirmed")
+        }
         box.add(row(R.drawable.wave, ui("Live-Modell", "Live model"),
-            listOfNotNull(model?.let(::liveName), catalog.source).joinToString(" · ")))
+            listOfNotNull(settings?.model ?: model?.let(::liveName), catalog.source, report).joinToString(" · ")))
+        settings?.eagerness?.let {
+            box.add(row(R.drawable.timer, ui("Bestätigter Antwortbeginn", "Confirmed reply timing"),
+                ui(replyTiming.getValue(it), it)))
+        }
         val permission = checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
         val video = when {
             !catalog.liveVideo -> ui("Sprachdienst für Video aktualisieren", "Update the voice service for video")
-            model != LIVE_12 -> ui("GPT-Live 1.2 auswählen", "Select GPT-Live 1.2")
+            model == null || !supportsVideo(model) -> ui("GPT-Live 1.2 auswählen", "Select GPT-Live 1.2")
             !packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY) -> ui("Keine Kamera gefunden", "No camera found")
+            settings != null && !call.camera.negotiated -> ui("Kein H.264-Kanal in diesem Gespräch", "No H.264 channel in this call")
+            settings != null && permission -> ui("H.264 verbunden · Freigabe erteilt", "H.264 connected · Access granted")
             permission -> ui("Zugriff erlaubt · Start im Gespräch", "Permission granted · Start during a call")
             else -> ui("Optional · Freigabe beim Einschalten", "Optional · Allow when switching on")
         }
