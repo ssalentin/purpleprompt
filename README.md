@@ -74,7 +74,7 @@ Open **Settings → Diagnostics** to check microphone permission and Android spe
 
 In **Settings → Updates**, tap **Check for updates** to compare the Android app and paired service with the latest stable GitHub release. Direct connections only check the app. Older services may show an unknown version. Open the release to download and install updates manually.
 
-[Watch a sample call](assets/purpleprompt-demo-en.mp4) · [Deutsche Demo](assets/purpleprompt-demo.mp4)
+[Watch a sample call](assets/purpleprompt-demo-en.mp4) · [Deutsche Demo](assets/purpleprompt-demo.mp4) · [See the voice animation open around a simulated camera view](assets/purpleprompt-camera.mp4)
 
 ## Pick up any thread
 

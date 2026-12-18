@@ -49,6 +49,8 @@ Aktualisiere zuerst den Sprachdienst und dann die App. Wähle **GPT-Live 1.2**. 
   &nbsp;&nbsp;<img src="../assets/screens/camera-on.webp" width="31%" alt="Vorschau mit simuliertem Testbild und Kamerawechsel">
 </p>
 
+[In sechs Sekunden vom Sprachring zum Kamerabild und wieder zurück](../assets/purpleprompt-camera.mp4) · Android-Ansicht mit einem simulierten Testmotiv
+
 ## Android-Stimme als Alternative
 
 **Mit bestehender Kopplung** wählst du zwischen Gesprächen **Einstellungen → Sprachmodus → Android-Stimme**. Damit übernimmt Android das Hören und Sprechen, während der erreichbare Sprachdienst weiterhin die Aufträge an T3 übergibt. Die Kopplung und die gespeicherten Hauptthreads bleiben erhalten. Im selben Menü wechselst du zu **GPT-Live** zurück.

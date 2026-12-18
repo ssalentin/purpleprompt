@@ -354,6 +354,45 @@ class HandsetTest {
         assertTrue(peer.mic)
     }
 
+    @Test @Config(qualifiers = "en-rUS-w412dp-h892dp-xxhdpi")
+    fun englishCameraCommandsRespectTouchOnlyAndReleaseThePreview() {
+        val root = start().content()
+        screen!!.windowFocusChanged(true)
+        withCatalog(api)
+        Talk.cameraControl("chatgpt", CameraControl.ASK)
+        shadowOf(app).grantPermissions(Manifest.permission.CAMERA)
+        val peer = DemoPeer()
+        val live = peer.newCall(api)
+        Talk.call = live
+        live.start()
+        until { live.listening }
+        advance(8500)
+        root.capture("camera-off-en")
+        root.press("Turn on front camera")
+        val choice = ShadowDialog.getLatestDialog()
+        choice.content().press("Touch only")
+        screen!!.windowFocusChanged(true)
+        advance(1200)
+        assertTrue(root.hasText("Front camera · Live"))
+        root.capture("camera-on-en")
+        fun spoken(id: String, words: String) {
+            live.event("""{"type":"turn.done","turn":{"role":"user","id":"$id","end_ms":8,"transcript":"$words"}}""")
+        }
+        spoken("switch", "Switch camera.")
+        spoken("watch", "Watch for changes.")
+        assertEquals(Lens.FRONT, peer.video.started)
+        assertFalse(live.camera.checks.watching)
+        root.press("Switch camera")
+        advance(950)
+        assertTrue(root.hasText("Rear camera · Live"))
+        root.capture("camera-back-en")
+        spoken("off", "Camera off.")
+        assertNull(peer.video.started)
+        spoken("on", "Camera on.")
+        assertNull(peer.video.started)
+        assertTrue(live.listening)
+    }
+
     private fun animateInRealTime() {
         // Robolectric normally runs an entire ValueAnimator on the first vsync.
         org.robolectric.shadows.ShadowChoreographer.setPaused(true)

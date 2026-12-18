@@ -44,7 +44,7 @@ internal class DemoCamera : CameraPort {
                 brush.color = 0xff293a3b.toInt()
                 brush.typeface = Typeface.create("sans", Typeface.BOLD)
                 brush.textSize = 12f
-                canvas.drawText("TESTBILD", -76f, -43f, brush)
+                canvas.drawText(context.ui("TESTBILD", "TEST CARD"), -76f, -43f, brush)
                 brush.textSize = 78f
                 brush.textAlign = Paint.Align.CENTER
                 canvas.drawText("7248", 0f, 42f, brush)

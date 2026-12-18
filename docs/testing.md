@@ -46,7 +46,7 @@ scripts/run-emulator.sh
 
 Der Emulator nutzt eine simulierte Front- und Rückkamera. Die Gegenstelle prüft, dass vor der Freigabe keine Bilder ankommen, decodiert anschließend die H.264-Bilder und prüft ein ausdrücklich angefordertes JPEG mit derselben Funktion wie der Sprachdienst. Die Sprachbefehle kommen als synthetische Transkripte an. Nach dem Ausschalten muss das Video enden und Audio weiterlaufen.
 
-Mit `(cd android && TALK_DEMO=1 ./gradlew :app:testDebugUnitTest --tests dev.t3talk.HandsetTest.recordCameraDemo)` erzeugst du unter `android/app/build/camera-frames` sechs Sekunden des Übergangs bei 30 Bildern pro Sekunde. Der Test zeichnet die Android-Ansicht mit einem Testmotiv und simulierten Sprachpegeln. Die Tests prüfen außerdem eine verspätete erste Bildausgabe, kleine Displays, Querformat und deaktivierte Animationen.
+Mit `(cd android && TALK_DEMO=1 ./gradlew :app:testDebugUnitTest --tests dev.t3talk.HandsetTest.recordCameraDemo)` erzeugst du unter `android/app/build/camera-frames` sechs Sekunden des [Übergangs zur Kamera](../assets/purpleprompt-camera.mp4) bei 30 Bildern pro Sekunde. Der Test zeichnet die Android-Ansicht mit einem Testmotiv und simulierten Sprachpegeln. Die Tests prüfen außerdem eine verspätete erste Bildausgabe, kleine Displays, Querformat und deaktivierte Animationen.
 
 Das Skript prüft außerdem die gemeinsame Projekt- und Threadauswahl sowie die formatierte Antwort und den Verlauf. Für die Android-Stimme übernimmt die getrennte Test-App die Rollen des Browsers, der Erkennung und der Sprachausgabe. Die MCP-Gegenstelle und alle Inhalte sind simuliert. Die App verbindet sich über Androids echte Dienstschnittstellen.
 
