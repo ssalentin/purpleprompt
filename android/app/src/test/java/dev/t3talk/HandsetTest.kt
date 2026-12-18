@@ -62,6 +62,62 @@ class HandsetTest {
         Talk.error = null
     }
 
+    @Test fun diagnosticsWorkBeforePairingAndDoNotStartACall() {
+        val root = start().content()
+        shadowOf(app).denyPermissions(Manifest.permission.RECORD_AUDIO)
+        fun panel() = ShadowDialog.getLatestDialog().content()
+        root.elements().first { it.contentDescription == "Einstellungen" }.performClick()
+        panel().press("Diagnose")
+        assertTrue(panel().hasText("Keine Verbindung eingerichtet"))
+        assertTrue(panel().hasText("In den App-Einstellungen erlauben"))
+        assertNull(Talk.call)
+        assertNull(shadowOf(app).nextStartedService)
+    }
+
+    @Test fun diagnosticsUseAFreshReadAndRedactErrorsEvenWithACachedCatalog() {
+        val activity = start()
+        withCatalog(api)
+        var reads = 0
+        Talk.api = object : TalkApi by api {
+            override fun checkAccess(): String {
+                if (++reads == 1) throw Problem("t3_auth", "private.example.org")
+                return "chatgpt"
+            }
+        }
+        activity.diagnostics()
+        val p = ShadowDialog.getLatestDialog()
+        val view = p.content()
+        view.press("Verbindung prüfen")
+        until { view.hasText("Prüfe die MCP-Freigabe in T3 Code.") }
+        assertFalse(view.elements().filterIsInstance<TextView>().any { it.text.contains("private.example.org") })
+        view.press("Erneut prüfen")
+        until { view.hasText("Stimmen abgerufen. Audio bleibt ungeprüft.") }
+        assertTrue(view.hasText("Projektliste abgerufen"))
+        assertFalse(view.hasText("Prüfe die MCP-Freigabe in T3 Code."))
+        assertEquals(2, reads)
+        assertTrue(api.submitted.isEmpty())
+        assertNull(Talk.call)
+        activity.content().capture("diagnostics", p)
+    }
+
+    @Test fun directDiagnosticsOnlyCheckPhoneSpeechAndT3() {
+        val activity = start()
+        withCatalog(api)
+        Talk.catalog = api.catalog().copy(mode = "android")
+        Talk.api = object : TalkApi by api {
+            override fun checkAccess() = "android"
+            override fun voices(language: String, apply: String?): VoiceList = error("No voice service")
+        }
+        activity.diagnostics()
+        val panel = ShadowDialog.getLatestDialog().content()
+        panel.press("Verbindung prüfen")
+        until { panel.hasText("Erneut prüfen") }
+        assertTrue(panel.hasText("T3 Code · Direkt"))
+        assertTrue(panel.hasText("Android-Spracherkennung"))
+        assertTrue(panel.hasText("Android-Sprachausgabe"))
+        assertFalse(panel.hasText("GPT-Live · ChatGPT"))
+    }
+
     @Test fun androidVoiceCanReuseAPairingAndReturnToLiveWithoutMovingTheMain() {
         val root = start().content()
         api.mainThreads["personal"] = "three"

@@ -156,6 +156,7 @@ internal interface TalkApi {
     val address: String
     fun catalog(): Catalog
     fun freshCatalog(): Catalog = catalog()
+    fun checkAccess(): String = freshCatalog().mode
     fun createSession(sdp: String, voice: String, direct: Boolean, speech: Speech): Answer
     fun connect(sdp: String, voice: String, direct: Boolean, speech: Speech, cancel: CancellationSignal, expectedMode: String?): Answer =
         createSession(sdp, voice, direct, speech)

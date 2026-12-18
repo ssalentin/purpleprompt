@@ -577,7 +577,7 @@ class MainActivity : Activity() {
     }
 
     private fun settings() {
-        val p = open("Einstellungen")
+        val p = open(ui("Einstellungen", "Settings"))
         val box = p.column
         val c = Talk.catalog
         if (c != null) {
@@ -659,6 +659,8 @@ class MainActivity : Activity() {
                 q.show()
             })
         }
+        box.add(row(R.drawable.wave, ui("Diagnose", "Diagnostics"),
+            ui("Mikrofon, Sprache und T3-Zugriff", "Microphone, voice and T3 access")) { diagnostics() })
         box.add(label("T3 Talk  " + BuildConfig.VERSION_NAME, 13, soft), top = 13)
         p.show()
     }

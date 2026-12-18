@@ -238,6 +238,8 @@ Die Sprache ist anfangs Deutsch. Unter **Stimme & Gespräch** kannst du die Begr
 
 ## Wenn etwas hakt
 
+Öffne **Einstellungen → Diagnose**. Dort siehst du die Mikrofonfreigabe und bei Android-Stimme die installierten Sprachdienste. **Verbindung prüfen** fragt die Projektliste neu ab, auch wenn die Startseite noch ältere Daten anzeigt. Bei GPT-Live über ChatGPT prüft die App zusätzlich, ob Codex die Stimmenliste abrufen kann. Es wird kein Gespräch gestartet, kein Ton aufgenommen und kein Auftrag gesendet. Die Diagnose testet weder die Audioqualität noch das Sprachkontingent oder einen API-Schlüssel.
+
 Starte mit `./install.sh --check`. Bei „T3 sign-in available“ mit einem Fehler teste als Dienstbenutzer `t3 auth pairing list --json >/dev/null`. Kann die CLI den Pfad zur Richtliniendatei nicht prüfen, lass den Administrator gezielt das Durchquerungsrecht auf dem Verzeichnis und gegebenenfalls das Leserecht für die Richtliniendatei prüfen. Schlüsseldateien müssen privat bleiben.
 
 | Symptom | Erste Prüfung |

@@ -64,6 +64,10 @@ In the app, tap **Set up T3 Talk → Paste MCP URL**, check the host, then appro
 
 Android takes turns listening and speaking. It uses your phone’s speech recognition and text-to-speech services, which may process speech online. With Android voice, each spoken request goes to T3, including in No Project. The app never changes speech providers automatically.
 
+## Check your setup
+
+Open **Settings → Diagnostics** to check microphone permission and Android speech services. Tap **Check connection** for a fresh T3 project lookup. GPT-Live via ChatGPT also checks access to the voice list. This starts no call or agent task and does not test audio, quota or API keys.
+
 ## Pick up any thread
 
 <p align="center">

@@ -60,6 +60,12 @@ internal class DirectApi(
         store.write("mains", ids.toString())
     }
 
+    override fun checkAccess(): String {
+        ensureOpen()
+        records.projects()
+        return "android"
+    }
+
     /** Fetching capabilities need not delay project discovery. Only one MCP session is initialised. */
     override fun catalog(): Catalog = synchronized(catalogLock) {
         ensureOpen()

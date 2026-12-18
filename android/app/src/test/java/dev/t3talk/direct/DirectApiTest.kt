@@ -98,6 +98,13 @@ class DirectApiTest {
         api.catalog()
     }
 
+    @Test fun diagnosticsOnlyReadProjects() {
+        assertEquals("android", client().checkAccess())
+        assertEquals(listOf("t3_project_list"), calls.map { it.first })
+        assertTrue(state.fields.isEmpty())
+        assertTrue(scheduled.isEmpty())
+    }
+
     @Test fun directStatusAndFollowupsNeedNoThread() {
         val c = api.catalog()
         assertEquals("android", c.mode)
