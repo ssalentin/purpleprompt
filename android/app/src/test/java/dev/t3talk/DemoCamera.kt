@@ -23,7 +23,8 @@ internal class DemoCamera : CameraPort {
         if (ready) state(true)
     }
     override fun stop() { started = null }
-    override fun frame(receive: (ByteArray?) -> Unit) = receive(byteArrayOf(1, 2, 3))
+    var color = 50
+    override fun frame(receive: (CameraStill?) -> Unit) = receive(CameraStill(byteArrayOf(1, 2, 3), IntArray(12) { color }))
     override fun preview(context: Context, lens: Lens): CameraPreview {
         val chart = object : View(context) {
             private val brush = Paint(Paint.ANTI_ALIAS_FLAG)

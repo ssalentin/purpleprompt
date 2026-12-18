@@ -7,13 +7,13 @@
 ### Android app (APK)
 
 - GPT-Live 1.2 is the default with an updated service. Choose when replies start independently of speaking speed, find matching voices first and select new regional language options. Previous speaking preferences carry over. [#7](https://github.com/ssalentin/purpleprompt/issues/7)
-- Share the front or rear camera during a call. Switch or stop it by voice or from the call controls. Camera access is optional and stops when the screen is hidden or the mic is muted. [#8](https://github.com/ssalentin/purpleprompt/issues/8)
+- Share the front or rear camera during a call. Switch or stop it by voice or from the call controls. Optional one-minute observation reports changes. Camera access stops when the screen is hidden or the mic is muted. [#8](https://github.com/ssalentin/purpleprompt/issues/8)
 - Choose projects and open threads from one control above the call. A side task in a different project returns you to the previous conversation. The task panel focuses on progress and history. [#9](https://github.com/ssalentin/purpleprompt/issues/9)
 
 ### Server (Linux kit)
 
 - Request GPT-Live 1.2 on the selected provider. The API offers 48 named voices and native reply timing. Codex uses the account’s voice list and a timing instruction. The service keeps older audio models available. [#7](https://github.com/ssalentin/purpleprompt/issues/7)
-- Support optional H.264 video in GPT-Live 1.2 calls. ChatGPT users can request a separate, one-frame Codex image check when live recognition is unreliable. [#8](https://github.com/ssalentin/purpleprompt/issues/8)
+- Support optional H.264 video in GPT-Live 1.2 calls. For ChatGPT users, the optional Codex image check handles a single frame on request or up to five frames per minute of observation. [#8](https://github.com/ssalentin/purpleprompt/issues/8)
 
 ## 0.9.0 · Purple Prompt
 

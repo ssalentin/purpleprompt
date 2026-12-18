@@ -348,6 +348,41 @@ class HandsetTest {
         assertTrue(peer.mic)
     }
 
+    @Test fun cameraPermissionDoesNotSurviveCancellationOrStartByItself() {
+        val activity = start()
+        screen!!.windowFocusChanged(true)
+        withCatalog(api)
+        shadowOf(app).denyPermissions(Manifest.permission.CAMERA)
+        Talk.cameraControl("chatgpt", CameraControl.TOUCH)
+        val peer = DemoPeer()
+        val live = peer.newCall(api)
+        Talk.call = live
+        live.start()
+        until { live.listening }
+        val root = activity.content()
+        live.camera.command(CameraCommand.FRONT)
+        assertFalse(live.camera.active)
+        root.press("Frontkamera einschalten")
+        val request = shadowOf(activity).lastRequestedPermission
+        assertEquals(listOf(Manifest.permission.CAMERA), request.requestedPermissions.toList())
+        assertFalse(live.camera.active)
+        live.camera.command(CameraCommand.OFF)
+        shadowOf(app).grantPermissions(Manifest.permission.CAMERA)
+        activity.onRequestPermissionsResult(request.requestCode, request.requestedPermissions, intArrayOf(0))
+        assertFalse(live.camera.active)
+        assertEquals(0, peer.video.starts)
+        root.press("Frontkamera einschalten")
+        assertTrue(live.camera.sending)
+        live.camera.command(CameraCommand.FLIP)
+        assertEquals(Lens.FRONT, live.camera.lens)
+        live.camera.command(CameraCommand.WATCH)
+        assertFalse(live.camera.checks.watching)
+        screen!!.windowFocusChanged(false)
+        assertFalse(live.camera.active)
+        screen!!.windowFocusChanged(true)
+        assertEquals(1, peer.video.starts)
+    }
+
     @Test fun speakerBoostChangesOnlyReceivedSpeechAndOnlyOnTheSpeaker() {
         val a = start()
         withCatalog(api)

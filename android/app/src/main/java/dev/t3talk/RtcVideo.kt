@@ -35,7 +35,7 @@ internal interface CameraPort {
     val lenses: Set<Lens>
     fun preview(context: Context, lens: Lens): CameraPreview
     fun start(lens: Lens, preview: VideoSink, state: (Boolean) -> Unit)
-    fun frame(receive: (ByteArray?) -> Unit)
+    fun frame(receive: (CameraStill?) -> Unit)
     fun stop()
 }
 
@@ -56,6 +56,9 @@ internal class RtcVideo(private val app: Context, private val engine: Executor) 
         private set
     private val context get() = egl?.eglBaseContext
     private var egl: EglBase? = null
+    private var softwareAvc = false
+    @Volatile var testCounters = ""
+        private set
     private var factory: PeerConnectionFactory? = null
     private var pc: PeerConnection? = null
     private var video: RtpTransceiver? = null
@@ -68,6 +71,7 @@ internal class RtcVideo(private val app: Context, private val engine: Executor) 
             val root = EglBase.create()
             egl = root
             val encoder = CameraEncoderFactory(root.eglBaseContext)
+            softwareAvc = encoder.softwareAvc
             val decoder = DefaultVideoDecoderFactory(root.eglBaseContext)
             builder.setVideoEncoderFactory(encoder).setVideoDecoderFactory(decoder)
         }.onFailure { release() }
@@ -82,7 +86,9 @@ internal class RtcVideo(private val app: Context, private val engine: Executor) 
             this.factory = factory
             pc = peer
             video = peer.addTransceiver(MEDIA_TYPE_VIDEO, RtpTransceiver.RtpTransceiverInit(SEND_ONLY))
-            video?.setCodecPreferences(codecs.filter { it.name.equals("H264", ignoreCase = true) })
+            video?.setCodecPreferences(codecs.filter {
+                it.name.equals("H264", ignoreCase = true) || it.name.equals("rtx", ignoreCase = true)
+            })
         }
     }
 
@@ -116,7 +122,7 @@ internal class RtcVideo(private val app: Context, private val engine: Executor) 
         }
     }
 
-    override fun frame(receive: (ByteArray?) -> Unit) {
+    override fun frame(receive: (CameraStill?) -> Unit) {
         val token = generation
         engine.execute {
             if (generation == token) capture?.frame = receive
@@ -146,7 +152,7 @@ internal class RtcVideo(private val app: Context, private val engine: Executor) 
 
     private inner class Capture(private val token: Long, private val state: (Boolean) -> Unit) :
         CameraVideoCapturer.CameraEventsHandler {
-        @Volatile var frame: ((ByteArray?) -> Unit)? = null
+        @Volatile var frame: ((CameraStill?) -> Unit)? = null
         private var capturer: CameraVideoCapturer? = null
         private var helper: SurfaceTextureHelper? = null
         private var source: VideoSource? = null
@@ -163,7 +169,9 @@ internal class RtcVideo(private val app: Context, private val engine: Executor) 
             val device = checkNotNull(cameras.createCapturer(name, this)).also { capturer = it }
             val texture = checkNotNull(SurfaceTextureHelper.create("PurplePromptCamera", context)).also { helper = it }
             val input = maker.createVideoSource(false).also { source = it }
-            input.adaptOutputFormat(960, 540, 12)
+            val width = if (softwareAvc) 640 else 960
+            val height = if (softwareAvc) 480 else 540
+            input.adaptOutputFormat(width, height, 12)
             val observer = input.capturerObserver
             device.initialize(texture, app, object : CapturerObserver {
                 override fun onCapturerStarted(success: Boolean) {
@@ -188,25 +196,38 @@ internal class RtcVideo(private val app: Context, private val engine: Executor) 
                 main.post { if (valid) receiver(jpeg) }
             }
             check(checkNotNull(video).sender.setTrack(outgoing, false))
-            if (valid) device.startCapture(960, 540, 15)
+            if (valid) device.startCapture(width, height, 15)
         }
 
         // A preview alone cannot establish that the encoder is sending video.
-        override fun onFirstFrameAvailable() = checkBytes(null)
-        private fun checkBytes(previous: Long?) {
+        override fun onFirstFrameAvailable() = checkStats(null, 0)
+        private var live = false
+        private fun checkStats(previous: Long?, stalled: Int) {
             engine.execute {
                 if (!valid) return@execute
                 runCatching {
                     checkNotNull(pc).getStats(checkNotNull(video).sender) { report ->
-                        val sent = report.statsMap.values.filter {
+                        if (!valid) return@getStats
+                        val stats = report.statsMap.values.filter {
                             it.type == "outbound-rtp" && it.members["kind"] == "video"
-                        }.sumOf { (it.members["bytesSent"] as? Number)?.toLong() ?: 0L }
-                        main.postDelayed({
-                            if (valid) {
-                                if (previous != null && sent > previous) state(true)
-                                else checkBytes(sent)
+                        }
+                        fun count(name: String) = stats.sumOf { (it.members[name] as? Number)?.toLong() ?: 0L }
+                        val frames = count("framesSent")
+                        if (BuildConfig.TEST_TONE) testCounters = listOf("framesEncoded", "framesSent", "keyFramesEncoded",
+                            "packetsSent", "bytesSent", "nackCount", "pliCount", "frameWidth", "frameHeight")
+                            .joinToString(" ") { it + "=" + count(it) }
+                        main.post {
+                            if (!valid) return@post
+                            val moving = previous != null && frames > previous && count("bytesSent") > 0L
+                            if (!live && moving && frames >= 2) {
+                                live = true
+                                state(true)
                             }
-                        }, 300L)
+                            if (live && !moving && stalled >= 3) return@post fail()
+                            main.postDelayed({
+                                if (valid) checkStats(frames, if (moving) 0 else stalled + 1)
+                            }, if (live) 2000L else 300L)
+                        }
                     }
                 }.onFailure { fail() }
             }

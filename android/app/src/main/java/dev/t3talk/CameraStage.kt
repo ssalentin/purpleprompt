@@ -17,6 +17,7 @@ internal class CameraStage(private val activity: MainActivity, private val orbit
     private val flip: View
     private val badge: TextView
     private val describe: TextView
+    private val observe: TextView
     private val card = FrameLayout(activity)
     private val viewport = FrameLayout(activity)
     private var preview: CameraPreview? = null
@@ -53,14 +54,21 @@ internal class CameraStage(private val activity: MainActivity, private val orbit
             card.addView(flip, LayoutParams(dp(48), dp(48), Gravity.TOP or Gravity.END).apply {
                 topMargin = dp(12); marginEnd = dp(12)
             })
-            describe = label("", 14, light, true).single().apply {
+            val tools = line().apply { gravity = Gravity.CENTER }
+            fun action(onTap: () -> Unit) = label("", 13, light, true).single().apply {
                 background = press(shade, 28)
-                pad(18, 0)
+                pad(13, 0)
+                maxWidth = dp((resources.configuration.screenWidthDp / 2 - 32).coerceIn(100, 175))
                 gravity = Gravity.CENTER
                 isFocusable = true
-                setOnClickListener { current?.command(CameraCommand.DESCRIBE, voice = false) }
+                setOnClickListener { onTap() }
             }
-            card.addView(describe, LayoutParams(WRAP, dp(48), Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply {
+            describe = tools.add(action { current?.command(CameraCommand.DESCRIBE, voice = false) }, WRAP, 48, end = 8)
+            observe = tools.add(action {
+                val camera = current ?: return@action
+                camera.command(if (camera.checks.watching) CameraCommand.END_WATCH else CameraCommand.WATCH, voice = false)
+            }, WRAP, 48)
+            card.addView(tools, LayoutParams(WIDE, WRAP, Gravity.BOTTOM).apply {
                 bottomMargin = dp(14)
             })
         }
@@ -81,11 +89,25 @@ internal class CameraStage(private val activity: MainActivity, private val orbit
                 camera.lens == Lens.BACK -> ui("Rückkamera · Live", "Rear camera · Live")
                 else -> ui("Frontkamera · Live", "Front camera · Live")
             }
-            describe.visibility = if (camera.canDescribe && camera.sending) VISIBLE else GONE
-            describe.isEnabled = !camera.inspecting
-            describe.text = if (camera.inspecting) ui("Prüfe Bild …", "Checking…") else ui("Bild prüfen", "Check image")
+            val checks = camera.checks
+            describe.visibility = if (checks.canDescribe && camera.sending && !checks.watching) VISIBLE else GONE
+            describe.isEnabled = !checks.inspecting
+            describe.text = if (checks.inspecting) ui("Prüfe Bild …", "Checking…") else ui("Bild prüfen", "Check image")
+            observe.visibility = if (camera.sending && (checks.canDescribe || camera.mode == "api")) VISIBLE else GONE
+            observe.isEnabled = !checks.inspecting || checks.watching
+            observe.setTextColor(if (checks.watching) pink else light)
+            observe.contentDescription = if (checks.watching) ui("Beobachtung aus", "Stop watching") else ui("Szene beobachten", "Watch for changes")
+            countdown()
         }
         resumeGrant()
+    }
+
+    fun countdown() {
+        val checks = current?.checks ?: return
+        if (observe.visibility != VISIBLE) return
+        val title = if (checks.watching) activity.ui("Stopp", "Stop") + " · ${checks.seconds} s"
+            else activity.ui("1 Min. beobachten", "Watch for 1 min")
+        if (observe.text != title) observe.text = title
     }
 
     override fun show(port: CameraPort, lens: Lens): CameraPreview {
@@ -107,7 +129,7 @@ internal class CameraStage(private val activity: MainActivity, private val orbit
     }
 
     fun obscure() {
-        if (current?.active == true) current?.stop()
+        if (current?.active == true || grant == null && consent == null) current?.stop()
     }
 
     fun detach() {
@@ -143,7 +165,7 @@ internal class CameraStage(private val activity: MainActivity, private val orbit
             }
         }
         if (control != CameraControl.ASK) return request()
-        consent = activity.cameraChoices(camera.mode, camera.canDescribe, { request() }) { consent = null }
+        consent = activity.cameraChoices(camera.mode, camera.checks.canDescribe, { request() }) { consent = null }
     }
 
     fun permissionResult() {
@@ -171,8 +193,8 @@ internal fun MainActivity.cameraChoices(mode: String?, frameCheck: Boolean, star
         "The camera starts off. When you turn it on, live video goes directly to OpenAI. Muting or leaving this screen stops the camera."), 15))
     if (mode == "chatgpt") {
         box.add(label(ui("Live-Bilderkennung über Codex ist experimentell.", "Live vision via Codex is experimental."), 14, soft), top = 10)
-        if (frameCheck) box.add(label(ui("„Bild prüfen“ sendet einmalig ein Bild über deinen gekoppelten Server an Codex und nutzt dein Abo.",
-            "“Check image” sends one frame through your paired server to Codex and uses your subscription."), 14, soft), top = 8)
+        if (frameCheck) box.add(label(ui("„Bild prüfen“ sendet ein Bild über deinen Server an Codex. „Szene beobachten“ sendet für eine Minute bis zu fünf Bilder bei Veränderungen. Beides nutzt dein Abo.",
+            "“Check image” sends one frame through your server to Codex. “Watch for changes” sends up to five frames over one minute. Both use your subscription."), 14, soft), top = 8)
     } else box.add(label(ui("Die OpenAI API berechnet bei aktiver Kamera den Videotarif.",
         "The OpenAI API charges the video rate while sharing."), 14, soft), top = 10)
     box.add(label(ui("„Kamera an“ · „Kamera wechseln“ · „Kamera aus“",

@@ -247,7 +247,7 @@ class MainActivity : Activity() {
     }
 
     internal fun open(title: String): Panel {
-        screen.camera.obscure()
+        if (Talk.call?.camera?.active == true) screen.camera.obscure()
         panel?.dismiss()
         return Panel(this, title).also { panel = it }
     }
@@ -802,6 +802,7 @@ class MainActivity : Activity() {
 
         // A ticking clock should never rebind the project, jobs and control row.
         fun renderStatus() {
+            camera.countdown()
             val call = Talk.call
             val catalog = Talk.catalog
             val connected = catalog != null

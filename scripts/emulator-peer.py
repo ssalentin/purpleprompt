@@ -378,7 +378,14 @@ class EmulatorPeer:
             return await handler(req)
 
         async def healthz(_: web.Request) -> web.Response: return jresp({"ok": True})
-        async def state(_: web.Request) -> web.Response: return jresp(dict(self.counters, opening=self.counters_order))
+        async def state(_: web.Request) -> web.Response:
+            received, lost = 0, 0
+            for pc in tuple(self.pcs):
+                for stream in (await pc.getStats()).values():
+                    if stream.type == "inbound-rtp" and stream.kind == "video":
+                        received += stream.packetsReceived
+                        lost += stream.packetsLost
+            return jresp(dict(self.counters, opening=self.counters_order, videoPackets=received, videoLost=lost))
         async def delayed(_: web.Request) -> web.Response:
             self.next_delay = True
             return jresp({"ok": True})

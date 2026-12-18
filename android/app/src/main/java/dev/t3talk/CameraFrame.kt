@@ -9,7 +9,7 @@ import java.io.ByteArrayOutputStream
 import java.nio.ByteBuffer
 
 /** One unmirrored, upright JPEG, made in memory only for an explicit image check. */
-internal fun cameraJpeg(sample: VideoFrame): ByteArray {
+internal fun cameraJpeg(sample: VideoFrame): CameraStill {
     val width = sample.rotatedWidth
     val height = sample.rotatedHeight
     require(width in 2..1280 && height in 2..1280 && width % 2 == 0 && height % 2 == 0)
@@ -32,5 +32,15 @@ internal fun cameraJpeg(sample: VideoFrame): ByteArray {
     check(YuvImage(nv21, ImageFormat.NV21, width, height, null)
         .compressToJpeg(Rect(0, 0, width, height), 80, jpeg))
     require(jpeg.size() <= 512 * 1024)
-    return jpeg.toByteArray()
+    val grid = IntArray(12 * 12 * 3)
+    var index = 0
+    for (row in 0 until 12) for (col in 0 until 12) {
+        val x = (2 * col + 1) * width / 24
+        val y = (2 * row + 1) * height / 24
+        val uv = pixels + y / 2 * width + (x and -2)
+        grid[index++] = nv21[y * width + x].toInt() and 255
+        grid[index++] = nv21[uv].toInt() and 255
+        grid[index++] = nv21[uv + 1].toInt() and 255
+    }
+    return CameraStill(jpeg.toByteArray(), grid)
 }

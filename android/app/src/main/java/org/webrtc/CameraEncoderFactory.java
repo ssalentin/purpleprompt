@@ -34,12 +34,14 @@ public final class CameraEncoderFactory implements VideoEncoderFactory {
         codecs = supported;
     }
 
+    public boolean getSoftwareAvc() { return softwareName != null; }
+
     @Override public VideoCodecInfo[] getSupportedCodecs() { return codecs.clone(); }
 
     @Override public VideoEncoder createEncoder(VideoCodecInfo info) {
         if (softwareName == null || !"H264".equalsIgnoreCase(info.name)) return standard.createEncoder(info);
         if (!H264Utils.isSameH264Profile(info.params, H264Utils.getDefaultH264Params(false))) return null;
         return new HardwareVideoEncoder(new MediaCodecWrapperFactoryImpl(), softwareName, VideoCodecMimeType.H264,
-                null, color, info.params, 4, 0, new BaseBitrateAdjuster(), null);
+                null, color, info.params, 2, 2000, new BaseBitrateAdjuster(), null);
     }
 }

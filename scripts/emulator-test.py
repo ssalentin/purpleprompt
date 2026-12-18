@@ -185,6 +185,11 @@ def measure():
     return statistics.median(samples)
 
 
+def video_stats():
+    report = shell("dumpsys", "activity", "service", PACKAGE + "/dev.t3talk.CallService", "timing")
+    print(next((line for line in report.splitlines() if "videoCounters" in line), "no camera counters"), counters(), flush=True)
+
+
 def test_camera():
     before = counters()
     assert before["videoOffers"] == 1, "The emulator did not negotiate H.264"
@@ -196,11 +201,13 @@ def test_camera():
     assert counters()["videoFrames"] == 0, "OS permission alone must not start capture"
     tap("Mit Sprache und Taste")
     until("front camera transmitting", lambda: locate("Frontkamera · Live"), 25)
-    wait_state("videoFrames", 3)
     shot("camera-active")
+    video_stats()
     assert counters()["snapshots"] == 0
     arm_peer("/camera/check")
     wait_state("snapshots", 1, 15)
+    wait_state("videoFrames", 3, 12)
+    video_stats()
     arm_peer("/camera/flip")
     until("rear camera transmitting", lambda: locate("Rückkamera · Live"), 25)
     wait_state("videoFrames", counters()["videoFrames"] + 3)
@@ -632,7 +639,7 @@ if __name__ == "__main__":
             for name in ("role", "voiceinteraction", "activity", "window"):
                 (OUT / (name + ".txt")).write_text(shell("dumpsys", name, check=False)[:180000])
             try:
-                print(counters())
+                video_stats()
             except OSError:
                 pass
         raise

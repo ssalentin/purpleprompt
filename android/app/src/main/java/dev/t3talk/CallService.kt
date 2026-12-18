@@ -38,6 +38,7 @@ class CallService : Service() {
         if (BuildConfig.TEST_TONE) {
             if (args.contains("nextOpeningAudio")) VoiceTiming.armProbe = true
             writer.println("testRms=" + probe?.testToneRms)
+            writer.println("videoCounters " + probe?.video?.testCounters)
             writer.println("voiceTimingMs " + VoiceTiming.report())
         } else super.dump(fd, writer, args)
     }
