@@ -8,9 +8,10 @@ import android.widget.TextView
 /** One destination chooser. Project changes and one-call thread overrides are separate actions. */
 internal class Destinations(private val host: MainActivity, private val jobs: Jobs) {
     private var revision = 0
+    private var updateFilters: ((Catalog) -> Unit)? = null
 
     fun show() = with(host) {
-        val catalog = Talk.catalog ?: return@with
+        var catalog = Talk.catalog ?: return@with
         val panel = open(ui("Projekt & Thread", "Project & thread"))
         val tabs = line().apply { background = rounded(quiet, 26); pad(4) }
         panel.pin(tabs)
@@ -45,6 +46,10 @@ internal class Destinations(private val host: MainActivity, private val jobs: Jo
         threadTab.setOnClickListener { if (!it.isSelected) select(true) }
         panel.show()
         select(Talk.target != null || Talk.sideNext)
+        watchProjects(catalog) {
+            catalog = it
+            if (threadTab.isSelected) updateFilters?.invoke(it) else select(false)
+        }
     }
 
     private fun projects(panel: Panel, catalog: Catalog) = with(host) {
@@ -80,7 +85,8 @@ internal class Destinations(private val host: MainActivity, private val jobs: Jo
         }
     }
 
-    private fun threads(panel: Panel, catalog: Catalog) = with(host) {
+    private fun threads(panel: Panel, initial: Catalog) = with(host) {
+        var catalog = initial
         val api = Talk.api ?: return@with
         val current = Talk.target?.takeUnless { Talk.sideNext }
         val selectedProject = Talk.destinationProject.takeIf { id -> catalog.projects.any { it.id == id } }
@@ -243,12 +249,22 @@ internal class Destinations(private val host: MainActivity, private val jobs: Jo
                 }
             }
         }
-        selectedProject?.let { chip(it, catalog.project(it)) }
-        chip(null, ui("Alle Projekte", "All projects"))
-        catalog.projects.filter { it.id != selectedProject }.sortedWith(compareBy<Project> {
-            Talk.jobs.indexOfFirst { item -> item.projectId == it.id && !item.settled }.takeIf { n -> n >= 0 } ?: Int.MAX_VALUE
-        }.thenBy { it.title.lowercase() }).forEach { chip(it.id, displayProject(it.title)) }
-        paint()
+        fun filters() {
+            filterBar.removeAllViews()
+            chips.clear()
+            selectedProject?.takeIf { id -> catalog.projects.any { it.id == id } }?.let { chip(it, catalog.project(it)) }
+            chip(null, ui("Alle Projekte", "All projects"))
+            catalog.projects.filter { it.id != selectedProject }.sortedWith(compareBy<Project> {
+                Talk.jobs.indexOfFirst { item -> item.projectId == it.id && !item.settled }.takeIf { n -> n >= 0 } ?: Int.MAX_VALUE
+            }.thenBy { it.title.lowercase() }).forEach { chip(it.id, displayProject(it.title)) }
+            if (filter !in chips) {
+                filter = null
+                load()
+            }
+            paint()
+        }
+        updateFilters = { catalog = it; filters() }
+        filters()
         load()
     }
 }

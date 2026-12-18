@@ -6,7 +6,7 @@
 
 ### Android app (APK)
 
-No changes yet.
+- Project lists refresh when opened, every 30 seconds while visible and when you return to the app. A connection failure keeps the last working list and your current call. [#15](https://github.com/ssalentin/purpleprompt/issues/15)
 
 ### Server (Linux kit)
 

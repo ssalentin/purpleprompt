@@ -413,11 +413,59 @@ internal object Talk {
         forwardAll = c.mode == "chatgpt" && prefs.getBoolean("forwardAll", false)
     }
 
+    private class ProjectLoad(val client: TalkApi, val generation: Int, val request: Int) {
+        val listeners = mutableListOf<(Boolean) -> Unit>()
+    }
+    private var projectLoad: ProjectLoad? = null
+
+    /** Shared by the picker, foreground refresh and spoken switches. Never restart audio,
+     * reapply preferences or invalidate a usable snapshot on a transient failure. */
+    fun refreshProjects(done: ((Boolean) -> Unit)? = null) {
+        val client = api
+        if (client == null || catalog == null || pairing) {
+            done?.invoke(false)
+            return
+        }
+        val pending = projectLoad
+        if (pending != null && pending.client === client && pending.generation == epoch && pending.request == catalogRequest) {
+            if (done != null) pending.listeners.add(done)
+            return
+        }
+        val load = ProjectLoad(client, epoch, catalogRequest)
+        projectLoad = load
+        if (done != null) load.listeners.add(done)
+        async({ client.freshCatalog() }) { result ->
+            if (projectLoad === load) projectLoad = null
+            val current = catalog
+            val fresh = result.getOrNull()
+            if (current == null || client !== api || load.generation != epoch || load.request != catalogRequest ||
+                fresh == null || fresh.projects.none { it.id == fresh.defaultProject }) {
+                load.listeners.forEach { it(false) }
+                return@async
+            }
+            // Only import main bindings for newly discovered projects. Existing bindings
+            // may have changed locally while this request was on the wire.
+            fun Catalog.updated(): Catalog {
+                val known = projects.mapTo(mutableSetOf()) { it.id }
+                val added = fresh.mainThreads.orEmpty().filterKeys { it !in known }
+                return copy(projects = fresh.projects, mainThreads = mainThreads?.plus(added),
+                    defaultProject = defaultProject.takeIf { id -> fresh.projects.any { it.id == id } } ?: fresh.defaultProject)
+            }
+            catalog = current.updated()
+            afterCall = afterCall?.updated()
+            if (call == null && !starting && projectId != "auto" && fresh.projects.none { it.id == projectId })
+                projectId = startProject
+            notifyUi()
+            load.listeners.forEach { it(true) }
+        }
+    }
+
     fun refresh(fresh: Boolean = false) {
         val client = api ?: return
         val token = epoch
         val request = ++catalogRequest
         val initial = catalog?.mainThreads
+        val initialProjects = catalog?.projects
         loading = catalog == null || projectId.isEmpty()
         error = null
         notifyUi()
@@ -427,11 +475,15 @@ internal object Talk {
             result.fold({ c ->
                 // A late response cannot move an in-flight call or replace a main just created.
                 val current = catalog?.mainThreads
-                val next = if (current != initial && current != null) c.copy(mainThreads = current) else c
+                val projects = catalog?.projects?.takeIf { it !== initialProjects } ?: c.projects
+                val next = c.copy(projects = projects, mainThreads = if (current != initial && current != null) current else c.mainThreads)
                 if (call == null && !starting) {
                     afterCall = null
                     useCatalog(next)
-                } else afterCall = next
+                } else {
+                    afterCall = next
+                    catalog = catalog?.copy(projects = next.projects)
+                }
                 refreshJobs()
             }, {
                 if (it is Problem && it.code == "unpaired") {

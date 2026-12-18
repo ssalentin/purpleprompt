@@ -46,6 +46,24 @@ class MainActivity : Activity() {
     private var retriedCatalog = false
     private val updateUi: () -> Unit = ::render
     private var refreshed = 0L
+    private var projectsRefreshed = 0L
+    private var projectObserver: ((Catalog) -> Unit)? = null
+
+    internal fun watchProjects(initial: Catalog, update: (Catalog) -> Unit) {
+        var shown = initial.projects
+        projectObserver = { catalog ->
+            if (shown != catalog.projects) {
+                shown = catalog.projects
+                update(catalog)
+            }
+        }
+        refreshProjects()
+    }
+
+    private fun refreshProjects() {
+        projectsRefreshed = SystemClock.elapsedRealtime()
+        Talk.refreshProjects()
+    }
     private val feed by lazy { Jobs(this) }
 
     override fun onCreate(state: Bundle?) {
@@ -134,6 +152,7 @@ class MainActivity : Activity() {
         }
         render()
         if (Talk.api != null && !Talk.loading && !Talk.starting && Talk.call == null && Talk.catalog == null) Talk.refresh()
+        else if (Talk.catalog != null && !Talk.loading) refreshProjects()
     }
 
     override fun onPause() {
@@ -164,6 +183,8 @@ class MainActivity : Activity() {
                 refreshed = now
                 Talk.refreshJobs()
             }
+            if (resumed && panel?.isShowing == true && projectObserver != null && now - projectsRefreshed >= 30000)
+                refreshProjects()
             main.postDelayed(this, 750)
         }
     }
@@ -171,6 +192,7 @@ class MainActivity : Activity() {
     private fun render() {
         if (isFinishing || isDestroyed) return
         screen.render()
+        if (panel?.isShowing == true) Talk.catalog?.let { projectObserver?.invoke(it) }
         if (!resumed || Talk.loading || Talk.pairing) return
         pendingPair?.let { data ->
             pendingPair = null
@@ -249,6 +271,7 @@ class MainActivity : Activity() {
     internal fun open(title: String): Panel {
         if (Talk.call?.camera?.active == true) screen.camera.obscure()
         panel?.dismiss()
+        projectObserver = null
         return Panel(this, title).also { panel = it }
     }
 
@@ -393,8 +416,16 @@ class MainActivity : Activity() {
             runCatching { startActivity(Intent(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS)) }
     }
 
-    private fun defaultProject(c: Catalog) {
+    private fun defaultProject() {
+        val c = Talk.catalog ?: return
         val p = open("Standardprojekt")
+        drawDefaults(p, c)
+        p.show()
+        watchProjects(c) { drawDefaults(p, it) }
+    }
+
+    private fun drawDefaults(p: Panel, c: Catalog) {
+        p.column.removeAllViews()
         val box = p.column
         box.add(label("Hier starten neue Gespräche und Threads, auch über die Seitentaste. Ein laufendes Gespräch behält sein Projekt.", 15, soft))
         if (c.projects.any { !it.free }) {
@@ -409,7 +440,7 @@ class MainActivity : Activity() {
                     val id = if (enabled && c.isFree(Talk.configuredProject)) Talk.autoDestination
                         else Talk.preferredProject
                     Talk.chooseDefault(id, automatic = enabled)
-                    defaultProject(c)
+                    defaultProject()
                 }
             }
             box.add(toggle, top = 10)
@@ -429,7 +460,6 @@ class MainActivity : Activity() {
                 if (project.free) freeDescription() else null,
                 checked = project.id == Talk.preferredProject) { select(project.id) })
         }
-        p.show()
     }
 
     private fun agents(c: Catalog) {
@@ -563,7 +593,7 @@ class MainActivity : Activity() {
             }
             val defaultName = c.project(Talk.configuredProject)
             box.add(row(R.drawable.folder, "Standardprojekt",
-                if (Talk.autoRoute) "Automatisch · sonst " + defaultName else defaultName) { defaultProject(c) })
+                if (Talk.autoRoute) "Automatisch · sonst " + defaultName else defaultName) { defaultProject() })
             if (!Talk.androidVoice) box.add(row(R.drawable.speaker, "Audio-Boost", boostState) { audioBoost() })
             box.add(row(R.drawable.overlay, "Kompaktansicht",
                 if (overlayAllowed() && Talk.floating) "Über anderen Apps" else if (Talk.compact) "Beim Assistentenstart" else "Vollbild") { overlaySettings() })

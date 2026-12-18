@@ -27,7 +27,7 @@ class DirectApiTest {
     private val state = State()
     private val scheduled = ArrayDeque<() -> Unit>()
     private val calls = CopyOnWriteArrayList<Pair<String, JSONObject>>()
-    private val projects = mapOf("p" to "personal-assistant", "shop" to "Webshop", "free" to "No project")
+    private val projects = mutableMapOf("p" to "personal-assistant", "shop" to "Webshop", "free" to "No project")
     private val jobs = mutableMapOf<String, JSONObject>()
     private var questions = JSONArray()
     private var writes = 0
@@ -96,6 +96,18 @@ class DirectApiTest {
         scheduler = DirectSettler(state, mcp, T3Records(mcp), { now }) { _, task -> scheduled.add(task) }
         api = client()
         api.catalog()
+    }
+
+    @Test fun refreshedProjectGetsItsOwnMainWithoutReusingThePreviousThread() {
+        val old = send("Prüfe die App")
+        projects["learn"] = "Learning"
+        assertEquals("Learning", api.freshCatalog().project("learn"))
+        val first = send("Plane die Lektion", home.copy(projectId = "learn"), session = "new")
+        assertNotEquals(old.id, first.id)
+        assertEquals("learn", args("t3_thread_launch").last().string("projectId"))
+        assertEquals("Plane die Lektion", args("t3_thread_launch").last().string("message"))
+        assertEquals(old.id, api.catalog().mainThreads?.get("p"))
+        assertEquals(first.id, api.catalog().mainThreads?.get("learn"))
     }
 
     @Test fun diagnosticsOnlyReadProjects() {

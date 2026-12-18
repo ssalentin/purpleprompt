@@ -680,6 +680,59 @@ class HandsetTest {
         assertEquals(0, layout.getEllipsisCount(layout.lineCount - 1))
     }
 
+    @Test fun projectPickerReloadsOnOpenResumeAndAfterOfflineWithoutChangingTheCall() {
+        val root = start().content()
+        withCatalog(api)
+        val fresh = java.util.concurrent.LinkedBlockingQueue<Catalog>()
+        val count = java.util.concurrent.atomic.AtomicInteger()
+        Talk.api = object : TalkApi by api {
+            override fun freshCatalog(): Catalog {
+                count.incrementAndGet()
+                return fresh.poll() ?: throw java.io.IOException("offline")
+            }
+        }
+        val call = DemoPeer().newCall(Talk.api!!)
+        Talk.call = call
+        Talk.selectThread(api.jobs.first())
+        val original = Talk.current
+        fun panel() = ShadowDialog.getLatestDialog().content()
+        fun openPicker() = root.press("Projekt und Thread wählen")
+        fun added(id: String) = api.catalog().copy(projects = api.catalog().projects + Project(id, id),
+            mode = "android", mainThreads = mapOf(id to "main-$id"))
+        fresh.add(added("Learning"))
+        openPicker()
+        until { panel().hasText("Learning") }
+        assertTrue(panel().text("Offene Threads").isSelected)
+        panel().press("Projekte")
+        assertTrue(panel().hasText("Learning"))
+        assertEquals("main-Learning", Talk.catalog?.mainThreads?.get("Learning"))
+        assertEquals("chatgpt", Talk.catalog?.mode)
+        screen!!.pause().stop()
+        fresh.add(added("Library"))
+        screen!!.start().resume()
+        until { panel().hasText("Library") }
+        assertFalse(panel().hasText("Learning"))
+        ShadowDialog.getLatestDialog().dismiss()
+        openPicker()
+        until { count.get() == 3 }
+        var offline: Boolean? = null
+        Talk.refreshProjects { offline = !it }
+        until { offline != null }
+        assertTrue(offline!!)
+        assertTrue(panel().hasText("Library"))
+        assertSame(call, Talk.call)
+        assertEquals(original, Talk.current)
+        assertNull(Talk.error)
+        ShadowDialog.getLatestDialog().dismiss()
+        fresh.add(added("Recovered"))
+        openPicker()
+        until { panel().hasText("Recovered") }
+        panel().press("Projekte")
+        panel().press("Recovered")
+        assertEquals("Recovered", Talk.current.projectId)
+        assertSame(call, Talk.call)
+    }
+
     @Test fun pickAnyOpenThreadWithoutChangingTheProjectOrStartingTheMicrophone() {
         val root = start().content()
         api.mainThreads["personal"] = "three"
