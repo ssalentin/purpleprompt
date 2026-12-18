@@ -64,7 +64,7 @@ adb shell settings put global transition_animation_scale 0
 adb shell settings put global animator_duration_scale 0
 curl -fsS --retry 4 --retry-connrefused http://127.0.0.1:19131/healthz >/dev/null
 # Preserve early process exits. The 1,500-line system log frequently wraps during first boot.
-adb logcat -b crash -b main -b system -v threadtime 'AndroidRuntime:E' 'ActivityManager:I' 'libc:F' 'DEBUG:F' 'org.webrtc.Logging:I' '*:S' >android/app/build/emulator/lifecycle.log 2>&1 &
+adb logcat -b crash -b main -b system -v threadtime 'AndroidRuntime:E' 'ActivityManager:I' 'HWUI:W' 'OpenGLRenderer:W' 'libc:F' 'DEBUG:F' 'org.webrtc.Logging:I' '*:S' >android/app/build/emulator/lifecycle.log 2>&1 &
 logger=$!
 trap 'kill "$logger" "$avd" "$peer" 2>/dev/null || true' EXIT
 python scripts/emulator-test.py "$apk" ${comparison:+"$comparison"}

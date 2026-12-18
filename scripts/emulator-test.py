@@ -138,8 +138,26 @@ def grant_permissions():
 
 
 def start_launcher():
-    shell("am", "start", "-W", "-n", ACTIVITY, "-a", "android.intent.action.MAIN",
-          "-c", "android.intent.category.LAUNCHER")
+    result = shell("am", "start", "-W", "-n", ACTIVITY, "-a", "android.intent.action.MAIN",
+                   "-c", "android.intent.category.LAUNCHER")
+    assert "Status: ok" in result, "The launcher did not start"
+
+
+def unpaired_launcher():
+    # Wait for the first frame *before* opening the clipboard helper. Otherwise two
+    # different activities can start and finish in the same first-boot transition.
+    start_launcher()
+    if not locate("Purple Prompt einrichten"):
+        shot("first-launch")
+        # A fresh system image may still be settling the display size. Diagnose
+        # the actual window before a single cold restart on the disposable AVD.
+        activity = shell("dumpsys", "activity", "top", check=False)
+        (OUT / "first-launch.txt").write_text(activity[:120000])
+        assert counters()["paired"] == 0 and not adb("logcat", "-b", "crash", "-d").strip(), "Cold start crashed"
+        shell("am", "force-stop", PACKAGE)
+        start_launcher()
+    until("unpaired app visible before clipboard setup", lambda: locate("Purple Prompt einrichten"))
+    shot("welcome")
 
 
 def pair_phone(expected_paired=1, timeout=40):
@@ -256,7 +274,8 @@ def exercise(apk):
     print(adb("install", "-r", "-g", str(apk)))
     shell("pm", "clear", PACKAGE)
     grant_permissions()
-    # Exercise setup from a cold start using the same fragment link as the release installer.
+    unpaired_launcher()
+    # Exercise setup using the same fragment link as the release installer.
     probe = "dev.t3talk.probe"
     shell("am", "start", "-W", "-n", probe + "/.Setup", "-a", probe + ".COPY_PAIR")
     start_launcher()
@@ -639,6 +658,7 @@ if __name__ == "__main__":
     except Exception:
         if OUT.exists():
             shot("failure")
+            (OUT / "top.txt").write_text(shell("dumpsys", "activity", "top", check=False)[:120000])
             (OUT / "device.log").write_text(adb("logcat", "-d", "-t", "1500"))
             (OUT / "exit-info.txt").write_text(shell("dumpsys", "activity", "exit-info", PACKAGE, check=False)[:120000])
             (OUT / "crash.log").write_text(adb("logcat", "-b", "crash", "-d"))
