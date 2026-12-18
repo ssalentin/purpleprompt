@@ -1,5 +1,7 @@
 # Purple Prompt · Start here
 
+Purple Prompt is an unofficial Android voice client built specifically for T3 Code. It is not affiliated with, endorsed by or maintained by T3 Tools, Inc. or OpenAI.
+
 Use this folder on the Linux computer that runs T3 Code. It contains the Android app and the compiled voice service. No Android SDK, npm build or custom MCP server is needed.
 
 1. Sign in as the Linux user running T3 Code. Enable MCP under **Settings → Sharing & access** in T3 Code. Add a project if the list is empty. Install [Codex CLI](https://developers.openai.com/codex/cli/) and use your ChatGPT account.

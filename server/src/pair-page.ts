@@ -46,7 +46,7 @@ code,.host{overflow-wrap:anywhere;user-select:all}code{font:14px/1.4 monospace;c
 </style></head>
 <body><main>${brand}
 <h1>${t("Talk to T3 Code<br>with GPT-Live.", "Sprich mit T3 Code<br>über GPT-Live.")}</h1>
-<p>${t("An unofficial app, independent of T3 Tools, Inc.", "Inoffizielle App, unabhängig von T3 Tools, Inc.")}</p>
+<p>${t("Built specifically for T3 Code. This unofficial Android app is independent of T3 Tools, Inc.", "Speziell für T3 Code entwickelt. Diese inoffizielle Android-App ist unabhängig von T3 Tools, Inc.")}</p>
 <p class="host">${base}</p>
 ${apk ? `<section><h2><b>01</b>${t("Install the app", "App installieren")}</h2>
 <p>${t("Open the APK on Android and return to this page after installation. Already installed? Go to step 2.", "Öffne die APK auf Android und komm nach der Installation hierher zurück. Schon installiert? Weiter mit Schritt 2.")}</p>

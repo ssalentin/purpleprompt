@@ -1,12 +1,14 @@
-<p align="center">
-  <img src="assets/purpleprompt.png" alt="Purple Prompt. Talk to your T3 Code projects from Android." width="100%">
-</p>
-
 # Purple Prompt
 
-**Call your coding agents.** Purple Prompt is an unofficial Android voice client for [T3 Code](https://t3.codes/). This independent project is not affiliated with, endorsed by or maintained by T3 Tools, Inc. or OpenAI.
+**Built specifically for [T3 Code](https://t3.codes/).** Call your T3 Code agents from Android. Choose a project, start a task by voice and pick up the same thread on your next call. Both GPT-Live and Android voice use T3 Code’s built-in MCP interface to work with your projects, agents and threads.
 
-Hold your assistant button and ask an agent to check a build. Keep your map on screen, interrupt with another question and hear the result when it’s ready. Pick up the same thread on your next call.
+**Unofficial community project.** Purple Prompt is not affiliated with, endorsed by or maintained by T3 Tools, Inc. or OpenAI.
+
+<p align="center">
+  <img src="assets/purpleprompt.png" alt="Purple Prompt. Call your coding agents. Built specifically for T3 Code. Unofficial Android app." width="100%">
+</p>
+
+Hold your assistant button and ask an agent to check a build. Keep your map on screen, interrupt with another question and hear the result when it’s ready. Your agent keeps working after you hang up.
 
 [**Download the Linux kit with Android APK**](https://github.com/ssalentin/purpleprompt/releases/latest/download/Purple-Prompt-linux.tar.gz) · [Android APK only](https://github.com/ssalentin/purpleprompt/releases/latest/download/Purple-Prompt.apk) · [Release notes and checksums](https://github.com/ssalentin/purpleprompt/releases/latest)
 
@@ -46,7 +48,7 @@ The installer checks your setup, explains any fixes and asks before starting the
 2. Tap **Download Android APK**, install it and return to the same page. Tap **Open Purple Prompt**, check the server name and confirm. If your browser blocks the button, copy the link and choose **Set up Purple Prompt → Paste pairing link** in the app.
 3. Choose a project, tap the microphone and grant microphone access. Try **“Which projects do I have in T3?”**
 
-**Upgrading from T3 Talk?** Download the APK manually from the [new release page](https://github.com/ssalentin/purpleprompt/releases/latest). The old update checker cannot follow the repository redirect. Install the new APK over the existing app to keep your settings. To update the service, run the installer from the new kit. To check a setup or pair another phone, use these commands in the extracted folder.
+**Upgrading from T3 Talk?** The name has changed. Purple Prompt still connects to your existing T3 Code installation, projects and threads. Download the APK manually from the [new release page](https://github.com/ssalentin/purpleprompt/releases/latest). The old update checker cannot follow the repository redirect. Install the new APK over the existing app to keep your settings. To update the service, run the installer from the new kit. To check a setup or pair another phone, use these commands in the extracted folder.
 
 | Command | What it does |
 | --- | --- |

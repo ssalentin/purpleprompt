@@ -61,6 +61,8 @@ test("the pairing page is localized, self-contained and covered by the exact CSP
   for (const german of [true, false]) for (const apk of [true, false]) {
     const html = installerPage(base, apk, german);
     assert.ok(html.includes('lang="' + (german ? "de" : "en") + '"'));
+    assert.ok(html.includes(german ? "Speziell für T3 Code entwickelt" : "Built specifically for T3 Code"));
+    assert.ok(html.includes("T3 Tools, Inc."));
     assert.ok(html.includes(german ? "Purple Prompt öffnen" : "Open Purple Prompt"));
     assert.equal(html.includes('href="./purpleprompt.apk"'), apk);
     assert.ok(!html.includes(code));

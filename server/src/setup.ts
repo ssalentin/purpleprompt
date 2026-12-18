@@ -24,7 +24,7 @@ export function setupPage(server: string, apk: boolean, claim: boolean, linked: 
     'section{padding:24px 0;border-top:1px solid #ffffff20}h2{font-size:18px;margin:0}b{color:#d9b8ff;margin-right:8px;font-size:15px}' +
     '.action{font:inherit;color:#2d153d;background:#c5a8ff;padding:14px 18px;border:0;border-radius:32px;text-decoration:none;display:block;width:100%;text-align:center;font-weight:650;cursor:pointer}' +
     '.done{color:#9edfc6}details{font-size:14px;margin:16px 0}code{overflow-wrap:anywhere;user-select:all;display:block;padding:12px;border-radius:12px;background:#272032}</style>' +
-    '<main>' + brand + '<p>Unabhängige Sprach-App für T3 Code.</p>' +
+    '<main>' + brand + '<p>Speziell für T3 Code entwickelt. Diese inoffizielle App ist unabhängig von T3 Tools, Inc.</p>' +
     (code ? '<h1>Verbinde dein Handy.</h1><p>Bestätige die Verbindung in der App. Der Link funktioniert nur einmal.</p>' + pair :
     linked && apk ? '<h1>Dein Handy ist<br>verbunden.</h1><p class="done">Die Kopplung bleibt beim Update erhalten.</p>' +
       '<section><h2>Purple Prompt aktualisieren</h2><p>Lade die APK herunter, öffne sie und wähle „Aktualisieren“. Lass die bisherige App installiert.</p>' +

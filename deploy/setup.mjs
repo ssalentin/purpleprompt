@@ -214,7 +214,7 @@ export async function setup(args, io = {}) {
     const choice = (await prompt(q + (yes ? " [Y/n]" : " [y/N]"))).toLowerCase();
     return choice === "" ? yes : ["j","y","yes","ja"].includes(choice);
   };
-  print("\nPurple Prompt   /   GPT-Live on Android\n");
+  print("\nPurple Prompt   /   Unofficial Android voice client built specifically for T3 Code\n");
   requirePrivate(dirname(conf), true);
   requirePrivate(conf);
   requirePrivate(base, true);

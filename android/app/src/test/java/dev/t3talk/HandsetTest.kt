@@ -687,6 +687,7 @@ class HandsetTest {
     @Test @Config(qualifiers = "en-rUS-w412dp-h892dp-xxhdpi")
     fun englishConnectionAndThreadPicker() {
         val root = start().content()
+        assertTrue(root.hasText("Built specifically for T3 Code · Unofficial"))
         root.press("Set up Purple Prompt")
         val welcome = ShadowDialog.getLatestDialog()
         assertTrue(welcome.content().hasText("Paste pairing link"))

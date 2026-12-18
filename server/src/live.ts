@@ -76,7 +76,7 @@ async function codexSession<T>(codex: string, signal: AbortSignal,
   try {
     signal.throwIfAborted();
     send({ id: 1, method: "initialize", params: {
-      clientInfo: { name: "purpleprompt", version: "0.8.0" }, capabilities: { experimentalApi: true },
+      clientInfo: { name: "purpleprompt", version: "0.9.0" }, capabilities: { experimentalApi: true },
     } });
     for await (const line of createInterface({ input: child.stdout })) {
       const m = JSON.parse(line) as Message;

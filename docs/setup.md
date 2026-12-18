@@ -1,5 +1,7 @@
 # Purple Prompt einrichten
 
+Purple Prompt ist eine inoffizielle Android-App speziell für T3 Code. Sie ist unabhängig von T3 Tools, Inc. und OpenAI. Keines der beiden Unternehmen betreut oder empfiehlt die App.
+
 [Zurück zur App](../README.md) · [Sicherheit](../SECURITY.md) · [Tests](testing.md)
 
 ## Schnellstart mit GPT-Live

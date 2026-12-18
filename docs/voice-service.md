@@ -1,5 +1,7 @@
 # Set up GPT-Live on your T3 Code computer
 
+Purple Prompt is an unofficial Android voice client built specifically for T3 Code. It is not affiliated with, endorsed by or maintained by T3 Tools, Inc. or OpenAI.
+
 [Back to Purple Prompt](../README.md) · [Quick checks](#quick-checks) · [Android fallback](#android-voice-fallback) · [Signing](#sign-an-apk)
 
 ## Guided installation

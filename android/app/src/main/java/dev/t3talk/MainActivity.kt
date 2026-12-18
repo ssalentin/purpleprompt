@@ -259,7 +259,9 @@ class MainActivity : Activity() {
         }
         val p = open(ui("Purple Prompt einrichten", "Set up Purple Prompt"))
         val box = p.column
-        val primary = box.add(line(false).apply { background = rounded(0xff302342.toInt(), 22); pad(17, 16) })
+        box.add(label(ui("Sprich mit den Agenten in deinen T3 Code-Projekten. Purple Prompt ist eine unabhängige, inoffizielle App.",
+            "Talk to the agents in your T3 Code projects. Purple Prompt is an independent, unofficial app."), 14, soft), end = 4)
+        val primary = box.add(line(false).apply { background = rounded(0xff302342.toInt(), 22); pad(17, 16) }, top = 14)
         primary.add(label(ui("GPT-Live  ·  Empfohlen", "GPT-Live  ·  Recommended"), 17, lilac, true))
         if (BuildConfig.DEFAULT_SERVER.isNotBlank()) {
             primary.add(label(ui("Öffne die Einrichtungsseite in deinem privaten Netz und bestätige die Kopplung.",
@@ -823,7 +825,7 @@ class MainActivity : Activity() {
                 connected -> ui("Tippe auf das Mikrofon", "Tap the microphone")
                 Talk.loading || Talk.pairing -> "Purple Prompt"
                 Talk.paired -> ui("Tippe für einen neuen Versuch", "Tap to try again")
-                else -> ui("Unabhängige Sprach-App für T3 Code", "Unofficial voice client for T3 Code")
+                else -> ui("Speziell für T3 Code entwickelt · Inoffiziell", "Built specifically for T3 Code · Unofficial")
             }
             if (sub.text.toString() != subtitle) {
                 val text = android.text.SpannableString(subtitle)

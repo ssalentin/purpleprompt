@@ -6,7 +6,21 @@
 
 ### Android app (APK)
 
-- T3 Talk is now **Purple Prompt**. The speech bubble icon, typography and voice ring distinguish ready, listening and speaking. Help and update checks use the new GitHub URL. [#6](https://github.com/ssalentin/purpleprompt/issues/6)
+No changes yet.
+
+### Server (Linux kit)
+
+No changes yet.
+
+## 0.9.0 · Purple Prompt
+
+**T3 Talk is now Purple Prompt.** It’s still built specifically for T3 Code. Both voice modes use T3 Code’s MCP interface, so you can keep working with the same projects, agents and threads.
+
+Purple Prompt is an independent, unofficial Android app. It is not affiliated with, endorsed by or maintained by T3 Tools, Inc. or OpenAI.
+
+### Android app (APK)
+
+- The new speech bubble icon identifies Purple Prompt on your phone. The voice ring changes shape and color when listening or speaking. Help and update checks use the new GitHub URL. [#6](https://github.com/ssalentin/purpleprompt/issues/6)
 - Download **Purple-Prompt.apk** manually and install it over the existing app to keep settings and pairings. The 0.8.0 update checker cannot follow the repository redirect. Direct connections need only the APK.
 
 ### Server (Linux kit)
