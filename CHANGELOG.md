@@ -6,11 +6,23 @@
 
 ### Android app (APK)
 
+No changes yet.
+
+### Server (Linux kit)
+
+No changes yet.
+
+## 0.9.1 · Clearer headings for spoken questions
+
+### Android app (APK)
+
 - A restarted question can get a clearer heading from the matching T3 progress update. The call card, task list, details, notification and spoken status use that same heading. [#11](https://github.com/ssalentin/purpleprompt/issues/11)
+- Install **Purple-Prompt.apk** over your current app to get the live correction. Direct connections need only the APK. Paired phones can also use this feature with a 0.7.0 or newer service.
 
 ### Server (Linux kit)
 
 - Remove hesitations from voice headings and use a short subject for disrupted status questions. A new thread gets the same fallback. The full request still reaches T3. [#11](https://github.com/ssalentin/purpleprompt/issues/11)
+- Run `./install.sh` from **Purple-Prompt-linux.tar.gz** between calls to improve initial headings on paired phones running 0.7.0 or later. Either update can go first.
 
 ## 0.9.0 · Purple Prompt
 
