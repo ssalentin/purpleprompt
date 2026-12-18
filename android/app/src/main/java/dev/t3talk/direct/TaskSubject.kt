@@ -10,13 +10,55 @@ private const val TITLE_LIMIT = 60
 
 private fun String.hasWord(pattern: String) = Regex("""\b(?:$pattern)\b""").containsMatchIn(this)
 
-/** Like the gateway, use only this request. A main thread's name stays stable across runs. */
-internal fun taskSubject(message: String, project: String): String {
-    val safe = message.replace(Regex("""\S+""")) {
-        if (it.value.length >= 25 || privateToken.containsMatchIn(it.value)) "·" else it.value
+private fun safeRequest(message: String) = message.replace(Regex("""\S+""")) {
+    if (it.value.length >= 25 || privateToken.containsMatchIn(it.value)) "·" else it.value
+}
+private val credentials = Regex("""\b(passwort|kennwort|password|pin|token|secret|api (?:key|schluessel))\b""")
+
+private const val HEADING_LIMIT = 64
+private val groupedNumber = Regex("""\+?\b\d{1,6}(?: \d{1,6}){2,}\b""")
+private val preamble = Regex("""^[^,]{1,60} (?:gut|super|prima|perfekt), (?:nur|aber) """, RegexOption.IGNORE_CASE)
+private val reference = Regex("""^(?:(?:das|es|dies) (?:bitte )?(?:beheben|machen|ändern|prüfen|reparieren)|(?:fix|check) (?:it|that))\??$""", RegexOption.IGNORE_CASE)
+private val leadIn = Regex("""^(?:ähm?|aehm?|hallo|hey|guten (?:morgen|tag|abend)|also|okay|ok|ja|gut|danke|vielen dank|""" +
+    """ach so|alles klar|außerdem|ehrlich gesagt|und|bitte|nebenbei|parallel(?: dazu)?|please|thanks|well)(?:[\s,.!:]+|$)""", RegexOption.IGNORE_CASE)
+private val polite = Regex("""^(?:(?:kannst|könntest|würdest) du |(?:can|could|would) you )""" +
+    """(?:(?:mir|uns|bitte|doch|einmal|mal|kurz|please|just|quickly) )*""", RegexOption.IGNORE_CASE)
+private val requestStart = Regex("""^(?:wie|was|wer|wo|wann|warum|wieso|welche\w*|kannst|könntest|würdest|""" +
+    """prüfe?|ändere?|zeige?|suche?|erstelle?|schreibe?|erkläre?|vergleiche?|what|how|why|where|when|who|can|could|would) """, RegexOption.IGNORE_CASE)
+
+/** The call card describes one run. Keep an intact question or instruction, including
+ * negation, names and numbers, even when the thread has a different native title. */
+internal fun callHeading(message: String): String {
+    if (credentials.containsMatchIn(message.comparableWords())) return "Zugangsdaten"
+    val sentences = safeRequest(message.replace(groupedNumber, "·")).replace(Regex("""\s+"""), " ").trim()
+        .split(Regex("""(?<=[!?]|[^\d]\.) """))
+        .map { sentence ->
+            var text = sentence.replaceFirst(preamble, "")
+            while (leadIn.containsMatchIn(text)) text = text.replaceFirst(leadIn, "")
+            text.trimEnd('.', '!')
+        }.filter { it.any(Char::isLetter) }
+    // A follow-up like "Kannst du das beheben?" refers to the preceding problem.
+    var text = sentences.firstOrNull {
+        (requestStart.containsMatchIn(it) || it.endsWith('?')) &&
+            !reference.containsMatchIn(it.replaceFirst(polite, ""))
+    } ?: sentences.firstOrNull() ?: return "Sprachauftrag"
+    if (polite.containsMatchIn(text)) {
+        text = text.replaceFirst(polite, "").replaceFirst(Regex("""(?i)^sagen,? """), "").removeSuffix("?")
     }
+    text = text.replace(Regex("""(?i),? (?:bitte|please)(?=\??$)"""), "").replace(Regex("·(?: ·)*"), "…").trim()
+    if (text.none(Char::isLetter)) return "Sprachauftrag"
+    text = text.replaceFirstChar { it.uppercase() }
+    if (text.length <= HEADING_LIMIT) return text
+    return text.take(HEADING_LIMIT).substringBeforeLast(' ')
+        .replace(Regex("""(?i) (?:vom|von|für|mit|der|die|das|den|dem|des|und|oder|im|in|am|auf|zum|zur)$"""), "")
+        .trimEnd(',', ';', ':') + "…"
+}
+
+/** Temporary thread name while T3 generates its own title. */
+internal fun taskSubject(message: String, project: String): String {
+    val safe = safeRequest(message)
     val text = safe.comparableWords()
-    if (text.hasWord("passwort|kennwort|password|pin|token|secret|api (?:key|schluessel)")) return "Zugangsdaten"
+    if (credentials.containsMatchIn(text)) return "Zugangsdaten"
     val day = datePattern.find(text.replace(morning, " "))?.let {
         val (date, period) = it.destructured
         days.getValue(date) + periods[period]?.let { part -> " $part" }.orEmpty()

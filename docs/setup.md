@@ -224,9 +224,9 @@ Der Sprachdienst merkt sich die Kennungen offener Prüfungen bis zu 24 Stunden, 
 
 ### Titel und T3-Einstellungen
 
-Ein neuer Hauptthread übernimmt zunächst die Überschrift des ersten Auftrags. Weitere Aufträge ändern den Threadnamen nicht. Im Gespräch bekommt jeder Auftrag darin eine eigene kurze Überschrift, etwa „Was gibt’s morgen zum Frühstück?“ oder „Fehler beim Login korrigieren“. So kannst du mehrere Aufträge im selben Thread unterscheiden. Der Dienst oder beim Direktzugang die App bildet die Überschrift aus der aktuellen Anfrage. Dafür ist kein weiterer Modellaufruf nötig.
+Die große Überschrift unten im Gespräch greift deine aktuelle Frage oder Anweisung auf, etwa „Wie lange dauert die Fahrt von Landau nach Berlin?“. Der Dienst oder beim Direktzugang die App lässt übliche Einleitungen weg und kürzt lange Sätze an einer Wortgrenze. Das braucht keinen weiteren Modellaufruf. Jeder Auftrag behält seine Überschrift in der Liste und in den Details, auch wenn mehrere Aufträge zum selben Thread gehören.
 
-Für jeden neuen Thread fordert T3 Talk die automatische Titelvergabe über `t3_thread_launch` mit `generateTitle: true` an. Bis der Titel vorliegt, siehst du die kurze Überschrift. Für eine bestimmte Sprache kannst du in T3 Code 0.1.15 unter **Settings → Threads → Thread title instructions** optional „Schreibe den Titel in der Sprache der Anfrage. Verwende drei bis acht Wörter. Nenne Thema und Aufgabe ohne Anrede und Füllwörter.“ eintragen. Das kann auch andere Threads betreffen. T3 Talk ändert diese Einstellung nicht.
+Unter **Offene Threads** siehst du die Threadnamen aus T3. Für neue Threads übergibt T3 Talk einen vorläufigen Titel und fordert die automatische Titelvergabe über `t3_thread_launch` mit `generateTitle: true` an. Weitere Aufträge ändern den Threadnamen nicht. Für eine bestimmte Sprache kannst du in T3 Code 0.1.15 unter **Settings → Threads → Thread title instructions** optional „Schreibe den Titel in der Sprache der Anfrage. Verwende drei bis acht Wörter. Nenne Thema und Aufgabe ohne Anrede und Füllwörter.“ eintragen. Das kann auch andere Threads betreffen. T3 Talk ändert diese Einstellung nicht.
 
 ### Stimme und Audio
 

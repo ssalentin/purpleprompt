@@ -123,18 +123,28 @@ class DirectApiTest {
         }
     }
 
+    @Test fun sameCallHeadingsAsTheGateway() {
+        val source = checkNotNull(javaClass.getResourceAsStream("/call-headings.json"))
+        val cases = JSONArray(source.bufferedReader().use { it.readText() })
+        for (i in 0 until cases.length()) {
+            val row = cases.getJSONArray(i)
+            val message = row.getString(0)
+            assertEquals(message, row.getString(1), callHeading(message))
+        }
+    }
+
     @Test fun spokenSubjectsStaySeparateFromTheMainThreadAndFromTheDictation() {
-        val message = "Sonst gibt's denn morgen noch was beim Frühstück zu essen?"
+        val message = "Wie lange dauert die Fahrt von Landau nach Berlin?"
         val first = send(message)
-        assertEquals("Was gibt’s morgen zum Frühstück?", first.subject)
-        assertEquals(first.subject, first.title)
+        assertEquals(message, first.subject)
+        assertEquals("Fahrt von Landau", first.title)
         assertEquals(message, args("t3_thread_launch").single().string("message"))
         val follow = send("Sonst noch Ideen fürs Frühstück?")
         assertEquals(first.id, follow.id)
         assertEquals(first.title, follow.title)
-        assertEquals("Ideen fürs Frühstück", follow.subject)
+        assertEquals("Sonst noch Ideen fürs Frühstück?", follow.subject)
         val side = send("Was gibt's am Sonntag zum Mittagessen?", home.copy(threadMode = "side"))
-        assertNull(side.subject)
+        assertEquals("Was gibt's am Sonntag zum Mittagessen?", side.subject)
         assertEquals("Was gibt’s am Sonntag zum Mittagessen?", side.title)
         assertTrue(args("t3_thread_launch").last().getBoolean("generateTitle"))
     }
@@ -244,7 +254,9 @@ class DirectApiTest {
           "options":[{"label":"Klein","value":"s"},{"label":"Groß","value":"l"}]},
           {"id":"name","question":"Welcher Name?"}]""")
         assertTrue(send("die zweite").text.contains("Welcher Name?"))
-        assertTrue(send("Lou").watching)
+        val response = send("Lou")
+        assertTrue(response.watching)
+        assertNull(response.subject)
         val reply = args("t3_pending_request").last().getJSONObject("answers")
         assertEquals("l", reply.string("size"))
         assertEquals("Lou", reply.string("name"))

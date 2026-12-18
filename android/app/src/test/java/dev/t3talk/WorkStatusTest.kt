@@ -57,7 +57,20 @@ class WorkStatusTest {
         assertFalse(jobs.spoken().contains("Neuer Titel"))
     }
 
-    @Test fun sideRunPicksUpTheNativeTitleOnceItArrives() {
+    @Test fun sideRunKeepsItsOwnHeadingWhenT3RenamesTheThread() {
+        val jobs = ConversationJobs()
+        val heading = "Welche Bücher von Terry Pratchett habe ich noch nicht gelesen?"
+        val receipt = Dispatch(run.id, run.runId, "Start", true, run.projectId, title = "Bücher von Terry",
+            subject = heading)
+        val key = jobs.accepted(receipt, run.title, Selection(run.projectId, null))
+        jobs.observed(key, run)
+        jobs.refreshTitles(listOf(run.copy(title = "Leseliste")))
+        assertEquals("Leseliste", jobs.entries.single().title)
+        assertEquals(heading, WorkStatus.current(jobs.entries, false, null)?.title)
+        assertTrue(jobs.spoken().contains(heading))
+    }
+
+    @Test fun legacyReceiptWithoutAHeadingPicksUpTheNativeTitleOnceItArrives() {
         val jobs = ConversationJobs()
         val receipt = Dispatch(run.id, run.runId, "Start", true, run.projectId, title = "Frühstück")
         jobs.accepted(receipt, run.title, Selection(run.projectId, null))

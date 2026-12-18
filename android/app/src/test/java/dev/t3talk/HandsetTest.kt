@@ -266,8 +266,8 @@ class HandsetTest {
         until { call.listening }
         val job = api.jobs[2].copy(title = "T3 Talk · Personal Assistant", status = "running",
             activity = listOf(ActivityLine("", "", "assistant_message", status = "running")))
-        val question = dev.t3talk.direct.taskSubject("Was gibt's denn morgen sonst zum Frühstück?", job.project)
-        assertEquals("Was gibt’s morgen zum Frühstück?", question)
+        val question = dev.t3talk.direct.callHeading("Ähm, welche Bücher von Terry Pratchett habe ich noch nicht gelesen?")
+        assertEquals("Welche Bücher von Terry Pratchett habe ich noch nicht gelesen?", question)
         val start = Dispatch(job.id, job.runId, "Gestartet", true, job.projectId,
             main = true, title = job.title, subject = question)
         val done = job.copy(runId = "previous", status = "completed")

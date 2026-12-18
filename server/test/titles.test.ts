@@ -6,7 +6,7 @@ import { afterEach, describe, it } from "node:test";
 import { loadConfig } from "../src/config.js";
 import { AutoSettler } from "../src/settle.js";
 import { T3, type T3Transport } from "../src/t3.js";
-import { taskTitle } from "../src/titles.js";
+import { callHeading, taskTitle } from "../src/titles.js";
 
 const PERSONAL = { id: "proj-personal", title: "personal-assistant" };
 const T3TALK = { id: "proj-talk", title: "t3talk" };
@@ -16,6 +16,11 @@ const NO_PROJECT = { id: "proj-none", title: "No project" };
 const tempDirs: string[] = [];
 afterEach(() => {
   while (tempDirs.length) rmSync(tempDirs.pop()!, { recursive: true, force: true });
+});
+
+it("keeps the wording of a request on the call card and masks private values", () => {
+  const data = readFileSync(new URL("../../test/fixtures/call-headings.json", import.meta.url), "utf8");
+  for (const [speech, heading] of JSON.parse(data)) assert.equal(callHeading(speech), heading, speech);
 });
 
 describe("taskTitle", () => {
@@ -138,20 +143,20 @@ describe("T3 dispatch title generation and verbatim forwarding", () => {
   it("keeps a separate subject for each voice request on the same main and lets T3 title every new thread", async () => {
     const { calls, t3 } = setup();
     const base = { sessionId: "call", projectId: PERSONAL.id, threadMode: "project" as const, direct: true };
-    const message = "Sonst gibt's denn morgen sonst was beim Frühstück zu essen?";
+    const message = "Wie lange dauert die Fahrt von Landau nach Berlin?";
     const first = await t3.dispatch("phone", { ...base, requestId: "one", message });
     const next = await t3.dispatch("phone", { ...base, requestId: "two", message: "Was steht heute im Kalender?" });
-    assert.equal(first.subject, "Was gibt’s morgen zum Frühstück?");
-    assert.equal(next.subject, "Termine für heute");
+    assert.equal(first.subject, message);
+    assert.equal(next.subject, "Was steht heute im Kalender?");
     assert.equal(next.threadId, first.threadId);
-    assert.equal(first.title, first.subject);
+    assert.equal(first.title, "Fahrt von Landau");
     assert.equal(next.title, first.title);
     const side = await t3.dispatch("phone", { ...base, requestId: "side", threadMode: "side", message });
-    assert.equal(side.subject, undefined);
-    assert.equal(side.title, first.subject);
+    assert.equal(side.subject, message);
+    assert.equal(side.title, first.title);
     const launches = calls.filter(c => c.name === "t3_thread_launch").map(c => c.args);
     assert.deepEqual(launches.map(c => [c.generateTitle, c.title, c.message]), [
-      [true, first.title, message], [true, first.subject, message],
+      [true, first.title, message], [true, first.title, message],
     ]);
   });
 
@@ -203,6 +208,7 @@ describe("T3 dispatch title generation and verbatim forwarding", () => {
     });
     assert.equal(sideRes.main, undefined);
     assert.equal(sideRes.title, "Termine für morgen");
+    assert.equal(sideRes.subject, "Was habe ich morgen für Termine?");
     assert.equal(sideRes.autoSettle, true);
     const sideLaunchDe = calls.filter(c => c.name === "t3_thread_launch").at(-1)!.args;
     assert.equal(sideLaunchDe.title, "Termine für morgen");

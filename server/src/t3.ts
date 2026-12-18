@@ -1,5 +1,5 @@
 import type { Wake } from "./events.js";
-import { taskTitle } from "./titles.js";
+import { callHeading, taskTitle } from "./titles.js";
 import { collectThreads, isChild, metadataAnswer, metadataQuery, threadCountFollowUp, expandThreadCount, runningCounts, waits } from "./metadata.js";
 import { MainThreads } from "./devices.js";
 import { createHash } from "node:crypto";
@@ -483,7 +483,7 @@ export class T3 {
         { threadId, mode: "auto", message, clientRequestId });
       remember({threadId, projectId: thread.projectId});
       return { threadId, title: label(thread), runId: sent.runId, projectId: thread.projectId, watching: true,
-        ...(main ? { main: true, subject: taskTitle(message, activeProject) } : {}), text: "In „" + label(thread) + "“ fortgesetzt." };
+        subject: callHeading(message), ...(main ? { main: true } : {}), text: "In „" + label(thread) + "“ fortgesetzt." };
     }
 
     const model = cmd.model ? value(cmd.model) : this.config.model;
@@ -514,7 +514,7 @@ export class T3 {
     const autoSettle = !main && !!cmd.autoSettle && shouldAutoSettle(lookup, cmd.autoSettle) &&
       this.settler.watch(started.threadId, started.runId, cmd.autoSettle);
     return { threadId: started.threadId, title, runId: started.runId, projectId: activeProject.id,
-      ...(main ? { subject: title } : {}),
+      subject: callHeading(message),
       watching: true, ...(main ? { main: true } : {}), ...(autoSettle ? { autoSettle: true } : {}),
       text: (main ? "Hauptthread in " : "Gestartet in ") + activeProject.title + "." };
   }

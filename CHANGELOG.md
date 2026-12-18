@@ -4,6 +4,8 @@
 
 ## Unreleased
 
+- The large heading on the call screen keeps the wording of your question or instruction, including names, places and negations. Each voice task keeps its heading even when T3 updates the thread title.
+
 ## 0.6.0 · Voice project switching and live task status
 
 - New main threads take their title from the first request. T3 can refine it in the background. Existing thread names stay intact.

@@ -119,13 +119,49 @@ function shortSubject(text: string, time: string) {
   return { action, subject };
 }
 
-/** Main runs keep this label. Side tasks use it until T3 supplies a native title.
- * Use only the current request, never transcript excerpts or conversation history. */
-export function taskTitle(message: string, project: Project): string {
-  const text = message.replace(/\S+/gu, token =>
+function safeRequest(message: string) {
+  return message.replace(/\S+/gu, token =>
     token.length >= 25 || /https?:\/\/|www\.|@|\d{5}|=|\w+_\w+/iu.test(token) ? "·" : token);
+}
+const credentials = /\b(passwort|kennwort|password|pin|token|secret|api (?:key|schluessel))\b/;
+
+const headingLimit = 64;
+const groupedNumber = /\+?\b\d{1,6}(?: \d{1,6}){2,}\b/gu;
+const preamble = /^[^,]{1,60} (?:gut|super|prima|perfekt), (?:nur|aber) /iu;
+const leadIn = /^(?:ähm?|aehm?|hallo|hey|guten (?:morgen|tag|abend)|also|okay|ok|ja|gut|danke|vielen dank|ach so|alles klar|außerdem|ehrlich gesagt|und|bitte|nebenbei|parallel(?: dazu)?|please|thanks|well)(?:[\s,.!:]+|$)/iu;
+const polite = /^(?:(?:kannst|könntest|würdest) du |(?:can|could|would) you )(?:(?:mir|uns|bitte|doch|einmal|mal|kurz|please|just|quickly) )*/iu;
+const requestStart = /^(?:wie|was|wer|wo|wann|warum|wieso|welche\w*|kannst|könntest|würdest|prüfe?|ändere?|zeige?|suche?|erstelle?|schreibe?|erkläre?|vergleiche?|what|how|why|where|when|who|can|could|would) /iu;
+
+/** The call card describes one run. Keep an intact question or instruction, including
+ * negation, names and numbers, even when the thread has a different native title. */
+export function callHeading(message: string): string {
+  if (credentials.test(normalize(message))) return "Zugangsdaten";
+  const sentences = safeRequest(message.replace(groupedNumber, "·")).replace(/\s+/gu, " ").trim().split(/(?<=[!?]|[^\d]\.) /u)
+    .map(sentence => {
+      let text = sentence.replace(preamble, "");
+      while (leadIn.test(text)) text = text.replace(leadIn, "");
+      return text.replace(/[.!]+$/u, "");
+    }).filter(text => /\p{L}/u.test(text));
+  // "Die App stürzt ab. Kannst du das beheben?" – the first sentence carries the topic.
+  let text = sentences.find(s => (requestStart.test(s) || s.endsWith("?")) &&
+    !/^(?:(?:das|es|dies) (?:bitte )?(?:beheben|machen|ändern|prüfen|reparieren)|(?:fix|check) (?:it|that))\??$/iu.test(s.replace(polite, ""))) ?? sentences[0];
+  if (!text) return "Sprachauftrag";
+  if (polite.test(text)) {
+    text = text.replace(polite, "").replace(/^sagen,? /iu, "").replace(/\?$/u, "");
+  }
+  text = text.replace(/,? (?:bitte|please)(?=\??$)/iu, "").replace(/·(?: ·)*/gu, "…").trim();
+  if (!/\p{L}/u.test(text)) return "Sprachauftrag";
+  text = text.replace(/^./u, letter => letter.toUpperCase());
+  if (text.length <= headingLimit) return text;
+  return text.slice(0, headingLimit).replace(/ [^ ]*$/u, "")
+    .replace(/ (?:vom|von|für|mit|der|die|das|den|dem|des|und|oder|im|in|am|auf|zum|zur)$/iu, "").replace(/[,;:]$/u, "") + "…";
+}
+
+/** Temporary thread name while T3 generates its own title. */
+export function taskTitle(message: string, project: Project): string {
+  const text = safeRequest(message);
   const clean = normalize(text);
-  if (/\b(passwort|kennwort|password|pin|token|secret|api (?:key|schluessel))\b/.test(clean)) return "Zugangsdaten";
+  if (credentials.test(clean)) return "Zugangsdaten";
   const date = requestedDay(clean);
   const { time } = date;
   if (/\b(kalender|termine?|meetings?)\b/.test(clean)) {

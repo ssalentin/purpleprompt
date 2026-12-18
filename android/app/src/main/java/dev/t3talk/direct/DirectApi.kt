@@ -180,7 +180,7 @@ internal class DirectApi(
             focus[session] = Focus(project.id, id)
             if (focus.size > 64) focus.remove(focus.keys.first())
         }
-        val subject = taskSubject(message, displayProject(project.title))
+        val heading = callHeading(message)
         if (!separate && selected == null && stopRequest.matches(message.comparableWords())) {
             val stopId = prior?.thread ?: main
             if (stopId == null) return Dispatch(null, null, "Wähle zuerst den laufenden Auftrag.", false)
@@ -190,7 +190,7 @@ internal class DirectApi(
             val isMain = targetId == main
             settle.cancel(targetId)
             val thread = checked(targetId, project.id, isMain)
-            val label = thread.string("title") ?: subject
+            val label = thread.string("title") ?: heading
             if (thread.optInt("pendingRequestCount") > 0) {
                 val request = records.pending(targetId)
                 if (request != null && request.rows("questions").isNotEmpty()) {
@@ -205,7 +205,7 @@ internal class DirectApi(
                 "mode" to "auto", "clientRequestId" to key))
             focusOn(targetId)
             return Dispatch(targetId, sent.string("runId"), "In „$label“ fortgesetzt.", true, project.id,
-                main = isMain, title = label, subject = subject.takeIf { isMain })
+                main = isMain, title = label, subject = heading)
         }
         val model = target.agent?.let { agent ->
             val known = c.models.firstOrNull { it.provider == agent.provider && it.model == agent.model }
@@ -217,8 +217,9 @@ internal class DirectApi(
             }
             obj("instanceId" to agent.provider, "provider" to agent.provider, "model" to agent.model, "options" to opts)
         }
+        val title = taskSubject(message, displayProject(project.title))
         val result = mcp.call("t3_thread_launch", obj(
-            "projectId" to project.id, "clientRequestId" to key, "message" to message, "title" to subject,
+            "projectId" to project.id, "clientRequestId" to key, "message" to message, "title" to title,
             "generateTitle" to true, "workspaceStrategy" to if (project.free) null else obj("type" to "root"),
             "runtimeMode" to c.access.takeIf { it in supportedModes }, "interactionMode" to "default", "modelSelection" to model,
         ))
@@ -229,7 +230,7 @@ internal class DirectApi(
         val scheduled = !persistent && settle.watch(thread, run, target.autoSettle, message)
         return Dispatch(thread, run, if (saved) "Gestartet in " + displayProject(project.title) + "."
             else "Der Auftrag läuft. Android konnte den Hauptthread für den nächsten Anruf nicht speichern.",
-            true, project.id, scheduled, main = persistent, title = subject, subject = subject.takeIf { persistent })
+            true, project.id, scheduled, main = persistent, title = title, subject = heading)
     }
 
     private fun stop(thread: String, run: String?, key: String): Dispatch {
