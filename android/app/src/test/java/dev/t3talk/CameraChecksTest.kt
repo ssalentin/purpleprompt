@@ -7,6 +7,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.LooperMode
+import java.nio.ByteBuffer
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
@@ -15,6 +16,14 @@ import java.util.concurrent.atomic.AtomicInteger
 @Config(sdk = [36])
 @LooperMode(LooperMode.Mode.PAUSED)
 class CameraChecksTest {
+    @Test fun rotatedSnapshotStartsWithLumaEvenWhenWebRtcLeavesTheCursorAtV() {
+        val rotated = ByteBuffer.allocateDirect(12)
+        rotated.put(byteArrayOf(1, 2, 3, 4, 5, 6, 7, 8, 41, 42, 91, 92))
+        rotated.position(10)
+        assertArrayEquals(byteArrayOf(1, 2, 3, 4, 5, 6, 7, 8, 91, 41, 92, 42), rotatedNv21(rotated, 8))
+        assertEquals(10, rotated.position())
+    }
+
     private val source = DemoCamera()
     private val sent = AtomicInteger()
     private val speech = mutableListOf<String>()

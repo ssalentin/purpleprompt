@@ -22,12 +22,7 @@ internal fun cameraJpeg(sample: VideoFrame): CameraStill {
     } finally {
         input.release()
     }
-    val nv21 = ByteArray(i420.capacity())
-    i420.get(nv21, 0, pixels)
-    for (i in 0 until pixels / 4) {
-        nv21[pixels + i * 2] = i420[pixels + pixels / 4 + i]
-        nv21[pixels + i * 2 + 1] = i420[pixels + i]
-    }
+    val nv21 = rotatedNv21(i420, pixels)
     val jpeg = ByteArrayOutputStream()
     check(YuvImage(nv21, ImageFormat.NV21, width, height, null)
         .compressToJpeg(Rect(0, 0, width, height), 80, jpeg))
@@ -43,4 +38,16 @@ internal fun cameraJpeg(sample: VideoFrame): CameraStill {
         grid[index++] = nv21[uv + 1].toInt() and 255
     }
     return CameraStill(jpeg.toByteArray(), grid)
+}
+
+/** I420Rotate leaves the output positioned at the V plane. Read Y from the start. */
+internal fun rotatedNv21(i420: ByteBuffer, pixels: Int): ByteArray {
+    val planes = i420.duplicate().apply { rewind() }
+    val nv21 = ByteArray(pixels * 3 / 2)
+    planes.get(nv21, 0, pixels)
+    for (i in 0 until pixels / 4) {
+        nv21[pixels + i * 2] = planes[pixels + pixels / 4 + i]
+        nv21[pixels + i * 2 + 1] = planes[pixels + i]
+    }
+    return nv21
 }
