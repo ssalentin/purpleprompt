@@ -6,13 +6,24 @@
 
 ### Android app (APK)
 
+No changes yet.
+
+### Server (Linux kit)
+
+No changes yet.
+
+## 0.9.3 · Switch projects during a call
+
+### Android app (APK)
+
+- Install **Purple-Prompt.apk** over your current Android app to keep settings and pairing. This update works with the 0.9.2 service and direct connections to T3 Code. The project refresh endpoint is available from service 0.5.1. For GPT-Live 1.2 and camera support, use service 0.9.2 or newer.
 - Project lists refresh when opened, every 30 seconds while visible and when you return to the app. A connection failure keeps the last working list and your current call. [#15](https://github.com/ssalentin/purpleprompt/issues/15)
 - Say “Wechsle zu Webshop” in German to switch the project and any open chat. An unfamiliar name triggers a fresh lookup. Wait for confirmation before speaking your next request. Ambiguous names and failed lookups stay out of the old chat. [#16](https://github.com/ssalentin/purpleprompt/issues/16)
 - A brief violet glow highlights the new project after a switch by voice or tap. [#16](https://github.com/ssalentin/purpleprompt/issues/16)
 
 ### Server (Linux kit)
 
-No changes yet.
+No changes. No update needed.
 
 ## 0.9.2 · GPT-Live 1.2 and camera calls
 
