@@ -157,6 +157,7 @@ internal interface TalkApi {
     fun catalog(): Catalog
     fun freshCatalog(): Catalog = catalog()
     fun checkAccess(): String = freshCatalog().mode
+    fun serviceVersion(): String? = null
     fun createSession(sdp: String, voice: String, direct: Boolean, speech: Speech): Answer
     fun connect(sdp: String, voice: String, direct: Boolean, speech: Speech, cancel: CancellationSignal, expectedMode: String?): Answer =
         createSession(sdp, voice, direct, speech)
@@ -183,6 +184,12 @@ internal class Gateway(internal val device: DeviceCredentials, private val cache
         val parsed = parseCatalog(JSONObject(cache?.load() ?: return null))
         parsed.takeIf { c -> c.voices.isNotEmpty() && c.projects.any { it.id == c.defaultProject } }
     }.getOrNull()
+
+    override fun serviceVersion(): String? = try {
+        get("version").str("version")
+    } catch (e: Problem) {
+        if (e.code == "not_found") null else throw e // Services through 0.7 lack this endpoint.
+    }
 
     override fun catalog() = bootstrap(emptyMap())
     override fun freshCatalog() = bootstrap(mapOf("fresh" to "1"))

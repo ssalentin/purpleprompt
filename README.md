@@ -68,6 +68,8 @@ Android takes turns listening and speaking. It uses your phone’s speech recogn
 
 Open **Settings → Diagnostics** to check microphone permission and Android speech services. Tap **Check connection** for a fresh T3 project lookup. GPT-Live via ChatGPT also checks access to the voice list. This starts no call or agent task and does not test audio, quota or API keys.
 
+In **Settings → Updates**, tap **Check for updates** to compare the Android app and paired service with the latest stable GitHub release. Direct connections only check the app. Older services may show an unknown version. Open the release to download and install updates manually.
+
 ## Pick up any thread
 
 <p align="center">

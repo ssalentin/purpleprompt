@@ -159,6 +159,8 @@ Für eine bereits bekannte Serveradresse kannst du beim Build `-PtalkServer=http
 
 ## Koppeln und aktualisieren
 
+Unter **Einstellungen → Updates → Nach Updates suchen** vergleicht die App ihre Version und die des gekoppelten Dienstes mit der aktuellen stabilen GitHub-Veröffentlichung. Beim Direktzugang genügt die APK. Dienste bis einschließlich 0.7.0 melden keine Versionsnummer. Bei unbekannter Version kannst du den Dienst mit dem aktuellen Linux-Kit aktualisieren. Die App öffnet die Release-Seite auf Wunsch und installiert nichts automatisch.
+
 Mit dem Linux-Paket genügt `./install.sh --pair`. Für die manuelle Installation aus dem gebauten Quellcode gilt der folgende Befehl.
 
 ```sh

@@ -1,6 +1,6 @@
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { randomBytes } from "node:crypto";
-import { createReadStream, statSync } from "node:fs";
+import { createReadStream, readFileSync, statSync } from "node:fs";
 import { pipeline } from "node:stream/promises";
 import { type Config } from "./config.js";
 import { Devices } from "./devices.js";
@@ -11,6 +11,9 @@ import { McpClient, McpError } from "./mcp.js";
 import { setupPage } from "./setup.js";
 import { installerPage, pairScriptHash } from "./pair-page.js";
 import { T3, type Command } from "./t3.js";
+
+// Both the installer and the portable kit place package.json next to dist/.
+const serviceVersion: string = JSON.parse(readFileSync(new URL("../../package.json", import.meta.url), "utf8")).version;
 
 function json(res: ServerResponse, body: unknown, status = 200) {
   res.writeHead(status, { "Content-Type": "application/json; charset=utf-8" });
@@ -134,6 +137,7 @@ export function gateway(config: Config, t3 = new T3(new McpClient(config.mcp), c
       return json(res, devices.exchange(value(data.code, 128), value(data.name, 80), handset), 201);
     }
     const device = devices.authenticate(req.headers.authorization);
+    if (route === "GET /v1/version") return json(res, { version: serviceVersion });
     if (route === "DELETE /v1/device") return json(res, { ok: devices.revoke(device.id) });
     const abort = new AbortController();
     res.on("close", () => { if (!res.writableEnded) abort.abort(); });

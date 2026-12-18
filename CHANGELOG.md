@@ -5,7 +5,8 @@
 ## Unreleased
 
 - Check microphone permission, speech services and T3 access in Android Settings → Diagnostics without starting a call. [#1](https://github.com/ssalentin/t3talk/issues/1)
-- T3 Talk is available under the MIT License, included with the Android APK and Linux kit.
+- Compare the Android app and paired service with the stable GitHub release on demand in Settings → Updates. [#2](https://github.com/ssalentin/t3talk/issues/2)
+- T3 Talk is available under the MIT License, included with the Android APK and Linux kit. [#3](https://github.com/ssalentin/t3talk/issues/3)
 
 ## 0.7.0 · Clearer headings for voice tasks
 

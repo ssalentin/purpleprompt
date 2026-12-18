@@ -93,6 +93,9 @@ try {
   const {token} = await result.json();
   assert.equal((await pair()).status, 401);
   const auth = {headers:{Authorization:"Bearer " + token}};
+  const version = await fetch(origin + "/v1/version", auth);
+  assert.equal(version.status, 200);
+  assert.deepEqual(await version.json(), {version: readFileSync(join(root, "VERSION"), "utf8").trim()});
   const bootstrap = () => fetch(origin + "/v1/bootstrap", auth);
   assert.equal((await (await bootstrap()).json()).defaultProjectId, "p");
   await setup(["--check"], io);

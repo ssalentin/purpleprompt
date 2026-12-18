@@ -615,6 +615,7 @@ describe("pairing links, setup page, handset trust, and origin gate", () => {
     const endpoints: Array<[string, string, unknown?]> = [
       ["POST", "/v1/pair", { code: "any", name: "phone" }],
       ["GET", "/v1/bootstrap"],
+      ["GET", "/v1/version"],
       ["POST", "/v1/session", { sdp: SAMPLE_SDP_OFFER, voice: "cedar" }],
       ["GET", "/v1/threads"],
       ["GET", "/v1/thread?id=t1"],
@@ -1022,6 +1023,22 @@ describe("APK download handling", () => {
 });
 
 describe("gateway API routes with fake T3 transport and fake live", () => {
+  it("reports the installed release only to paired devices without contacting T3", async () => {
+    const transport = new FakeT3Transport();
+    const gw = await startGateway({ transport });
+    const denied = await httpRequest(gw.listenUrl, "GET", "/v1/version");
+    assert.equal(denied.status, 401);
+    const { token } = await gw.pairAdmin();
+    const res = await httpRequest(gw.listenUrl, "GET", "/v1/version", {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    assert.equal(res.status, 200);
+    assertSecurityHeaders(res.headers);
+    const pkg = JSON.parse(await fs.readFile(new URL("../../package.json", import.meta.url), "utf8"));
+    assert.deepEqual(res.json(), { version: pkg.version });
+    assert.equal(transport.calls.length, 0);
+  });
+
   it("GET /v1/bootstrap paginates projects, filters archived/deleted, exposes capabilities, and tolerates capability errors", async () => {
     const transport = new FakeT3Transport();
     transport.on("t3_project_list", (args) => {

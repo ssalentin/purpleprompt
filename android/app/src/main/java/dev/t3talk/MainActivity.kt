@@ -661,7 +661,7 @@ class MainActivity : Activity() {
         }
         box.add(row(R.drawable.wave, ui("Diagnose", "Diagnostics"),
             ui("Mikrofon, Sprache und T3-Zugriff", "Microphone, voice and T3 access")) { diagnostics() })
-        box.add(label("T3 Talk  " + BuildConfig.VERSION_NAME, 13, soft), top = 13)
+        box.add(row(R.drawable.down, ui("Updates", "Updates"), "T3 Talk " + BuildConfig.VERSION_NAME) { updates() })
         p.show()
     }
 

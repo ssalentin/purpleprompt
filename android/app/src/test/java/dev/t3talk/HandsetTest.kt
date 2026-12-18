@@ -62,6 +62,60 @@ class HandsetTest {
         Talk.error = null
     }
 
+    @Test fun updatesAreOptInAndCompareServiceAndAppIndependently() {
+        val activity = start()
+        withCatalog(api)
+        var requests = 0
+        val installed = BuildConfig.VERSION_NAME.removeSuffix("-dev")
+        val latest = ReleaseVersion.parse(installed)!!.let { it.copy(minor = it.minor + 1, patch = 0) }
+        Talk.api = object : TalkApi by api {
+            override fun serviceVersion() = latest.toString()
+        }
+        activity.updates { requests++; latest }
+        val panel = ShadowDialog.getLatestDialog()
+        val view = panel.content()
+        assertEquals(0, requests)
+        view.press("Nach Updates suchen")
+        until { view.hasText("Erneut prüfen") }
+        assertEquals(1, requests)
+        assertTrue(view.hasText("$installed · Update auf $latest verfügbar"))
+        assertTrue(view.hasText("$latest · Aktuell"))
+        activity.content().capture("updates", panel)
+        view.press("Release auf GitHub öffnen")
+        assertEquals("https://github.com/ssalentin/t3talk/releases/tag/v$latest",
+            shadowOf(activity).nextStartedActivity.dataString)
+    }
+
+    @Test fun oldServicesAndOfflineChecksNeverClaimToBeCurrent() {
+        val activity = start()
+        withCatalog(api)
+        activity.updates { error("private.example.org") }
+        val view = ShadowDialog.getLatestDialog().content()
+        view.press("Nach Updates suchen")
+        until { view.hasText("Erneut prüfen") }
+        assertTrue(view.hasText("Version unbekannt. Ältere Dienste melden keine Version."))
+        assertTrue(view.hasText("GitHub konnte nicht geprüft werden. Prüfe dein Netz oder versuche es später."))
+        assertFalse(view.elements().filterIsInstance<TextView>().any {
+            it.text.contains("Aktuell") || it.text.contains("private.example.org")
+        })
+    }
+
+    @Test fun directUpdatesSkipServiceAndWorkWithoutPairing() {
+        val activity = start()
+        fun checkAppOnly() {
+            activity.updates { ReleaseVersion(0, 1, 0) }
+            val view = ShadowDialog.getLatestDialog().content()
+            view.press("Nach Updates suchen")
+            until { view.hasText("Erneut prüfen") }
+            assertFalse(view.hasText("Talk-Dienst"))
+            assertTrue(view.hasText("Release auf GitHub öffnen"))
+        }
+        checkAppOnly()
+        withCatalog(api)
+        Talk.catalog = api.catalog().copy(mode = "android")
+        checkAppOnly()
+    }
+
     @Test fun diagnosticsWorkBeforePairingAndDoNotStartACall() {
         val root = start().content()
         shadowOf(app).denyPermissions(Manifest.permission.RECORD_AUDIO)
