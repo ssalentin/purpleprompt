@@ -138,6 +138,7 @@ class MainActivity : Activity() {
 
     override fun onPause() {
         resumed = false
+        RtcPeer.cancelStandby()
         screen.camera.obscure()
         super.onPause()
     }
@@ -171,6 +172,12 @@ class MainActivity : Activity() {
     private fun render() {
         if (isFinishing || isDestroyed) return
         screen.render()
+        if (resumed && !Talk.starting && Talk.call == null) {
+            if (Talk.loading || Talk.pairing || pendingPair != null || pendingStart || asking ||
+                Talk.error != null || !granted(Manifest.permission.RECORD_AUDIO) ||
+                getSystemService(KeyguardManager::class.java).isKeyguardLocked) RtcPeer.cancelStandby()
+            else RtcPeer.preconnect(this)
+        }
         if (!resumed || Talk.loading || Talk.pairing) return
         pendingPair?.let { data ->
             pendingPair = null

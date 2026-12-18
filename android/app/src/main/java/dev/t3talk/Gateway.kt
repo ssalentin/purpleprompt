@@ -69,6 +69,7 @@ internal data class Catalog(
     val mainThreads: Map<String, String>? = null,
     val liveVideo: Boolean = false,
     val frameCheck: Boolean = false,
+    val instantConnect: Boolean = false,
 ) {
     fun project(id: String) = if (id == "auto") "Automatisch" else
         projects.firstOrNull { it.id == id }?.title?.let(::displayProject) ?: "Projekt wählen"
@@ -137,6 +138,7 @@ internal data class Dispatch(val id: String?, val runId: String?, val text: Stri
 internal data class Answer(val sdp: String, val subscription: Boolean) {
     override fun toString() = "Answer(subscription=$subscription)"
 }
+internal class ConnectionTicket(val sdp: String, val validForMs: Long)
 internal data class Selection(val projectId: String, val agent: Agent?, val threadId: String? = null,
     val autoSettle: String = "off", val threadMode: String? = null, val fallbackProjectId: String? = null)
 internal fun id() = UUID.randomUUID().toString()
@@ -163,6 +165,8 @@ internal interface TalkApi {
     fun serviceVersion(): String? = null
     fun describe(jpeg: ByteArray, cancel: CancellationSignal): String = error("No image service")
     fun createSession(sdp: String, voice: String, direct: Boolean, speech: Speech): Answer
+    fun prepareConnection(sdp: String, voice: String, direct: Boolean, speech: Speech, cancel: CancellationSignal):
+        ConnectionTicket = error("No Instant Connect support")
     fun connect(sdp: String, voice: String, direct: Boolean, speech: Speech, cancel: CancellationSignal, expectedMode: String?): Answer =
         createSession(sdp, voice, direct, speech)
     fun voices(language: String, apply: String? = null): VoiceList
@@ -223,7 +227,7 @@ internal class Gateway(internal val device: DeviceCredentials, private val cache
             r.getString("mode"), List(voices.length()) { voices.getString(it) }, r.getString("access"),
             r.optJSONArray("liveModels")?.let { values -> List(values.length()) { values.getString(it) } }.orEmpty(),
             r.optJSONArray("mainThreads")?.items { it.getString("projectId") to it.getString("threadId") }?.toMap(),
-            r.optString("liveVideo") == "h264", r.optBoolean("frameCheck"),
+            r.optString("liveVideo") == "h264", r.optBoolean("frameCheck"), r.optBoolean("instantConnect"),
         )
     }
 
@@ -249,9 +253,20 @@ internal class Gateway(internal val device: DeviceCredentials, private val cache
     override fun createSession(sdp: String, voice: String, direct: Boolean, speech: Speech): Answer =
         connect(sdp, voice, direct, speech, CancellationSignal(), null)
 
+    private fun offer(sdp: String, voice: String, direct: Boolean, speech: Speech, mode: String?) =
+        JSONObject().put("sdp", sdp).put("voice", voice).put("direct", direct)
+            .put("speech", speech.forSession()).put("mode", mode)
+
+    override fun prepareConnection(sdp: String, voice: String, direct: Boolean, speech: Speech, cancel: CancellationSignal): ConnectionTicket {
+        val r = request(address, "connection", device.token, offer(sdp, voice, direct, speech, "api"), cancel = cancel)
+        val answer = r.getString("sdp")
+        require(answer.startsWith("v=0") && answer.length <= 262144 &&
+            answer.contains("\nm=audio ") && answer.contains("\nm=application "))
+        return ConnectionTicket(answer, r.getLong("validForMs"))
+    }
+
     override fun connect(sdp: String, voice: String, direct: Boolean, speech: Speech, cancel: CancellationSignal, expectedMode: String?): Answer {
-        val r = request(address, "session", device.token, JSONObject().put("sdp", sdp).put("voice", voice)
-            .put("direct", direct).put("speech", speech.forSession()).put("mode", expectedMode), cancel = cancel)
+        val r = request(address, "session", device.token, offer(sdp, voice, direct, speech, expectedMode), cancel = cancel)
         return Answer(r.getString("sdp"), r.getString("mode") == "chatgpt")
     }
 

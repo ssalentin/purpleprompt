@@ -10,7 +10,7 @@ import { afterEach, describe, it } from "node:test";
 import { loadConfig } from "../src/config.js";
 import { Devices } from "../src/devices.js";
 import { PublicError } from "../src/errors.js";
-import { createLiveRuntime, createCall, liveInstructions, voices, type LiveConfig } from "../src/live.js";
+import { createLiveRuntime, createCall, prepareConnection, liveInstructions, voices, type LiveConfig } from "../src/live.js";
 import { gateway } from "../src/server.js";
 import { accountVoices, liveModels, speechOptions, spokenLanguage } from "../src/speech.js";
 import { T3, type T3Transport } from "../src/t3.js";
@@ -726,7 +726,7 @@ describe("fake Codex RPC (mode: chatgpt)", () => {
     assert.equal(msgs[0].id, 1);
     assert.equal(msgs[0].method, "initialize");
     assert.deepEqual(msgs[0].params, {
-      clientInfo: { name: "purpleprompt", version: "0.9.2" },
+      clientInfo: { name: "purpleprompt", version: "0.9.3" },
       capabilities: { experimentalApi: true },
     });
     assert.deepEqual(msgs[1], { method: "initialized" });
@@ -1075,5 +1075,123 @@ describe("ChatGPT transport standby", () => {
       await assert.rejects(call, (err: unknown)=>err instanceof PublicError);
       assert.equal((await fake.readLog()).some(e=>e.data?.method==="thread/realtime/start"), false);
     } finally {runtime.close();}
+  });
+});
+
+describe("GPT-Live Instant Connect", () => {
+  const invite = {mode: "api", sdp: VALID_OFFER_SDP, voice: "marin", direct: true,
+    speech: {model: "gpt-live-1.2", eagerness: "high", reactions: "quiet"}};
+  const config: LiveConfig = { mode: "api", apiKey: SECRET_API_KEY, codex: "", direct: true,
+    speech: speechOptions(invite.speech, "api") };
+  const ticket = () => ({ id: "server-only-id", expires_at: Math.floor(Date.now() / 1000) + 60,
+    transport: {type: "webrtc", sdp: VALID_ANSWER_SDP} });
+
+  it("uses the same settings, video and delegation policy on both paths and exposes no ticket ID", async () => {
+    const offer = VALID_OFFER_SDP + "m=video 9 UDP/TLS/RTP/SAVPF 102\r\na=sendonly\r\na=rtpmap:102 H264/90000\r\n";
+    const endpoints: string[] = [];
+    const payloads: string[] = [];
+    const upstream: typeof fetch = async (url, init) => {
+      endpoints.push(String(url));
+      assert.equal(init?.method, "POST");
+      assert.equal(init?.redirect, "error");
+      assert.equal(new Headers(init?.headers).get("Authorization"), "Bearer " + SECRET_API_KEY);
+      payloads.push(String(init?.body));
+      return Response.json(ticket(), { status: 201 });
+    };
+    const signal = new AbortController().signal;
+    const result = await prepareConnection(config, offer, invite.voice, signal, upstream);
+    assert.deepEqual(endpoints, ["https://api.openai.com/v1/live/connections"]);
+    assert.deepEqual(Object.keys(result).sort(), ["sdp", "validForMs"]);
+    assert.equal(result.sdp, VALID_ANSWER_SDP);
+    assert.ok(result.validForMs && result.validForMs <= 60_000 && result.validForMs > 50_000);
+    await createCall(config, offer, invite.voice, signal, upstream);
+    assert.equal(endpoints[1], "https://api.openai.com/v1/live/sessions");
+    assert.equal(payloads[0], payloads[1]);
+    const {session, transport} = JSON.parse(payloads[0]);
+    assert.deepEqual(transport, {type:"webrtc", sdp:offer});
+    assert.equal(session.speech_eagerness, "high");
+    assert.equal(session.store, false);
+    assert.match(session.instructions, /Kameraregeln/);
+    assert.match(session.instructions, /Direktmodus/);
+  });
+
+  it("rejects malformed, expired or unrecognized tickets and never retries on /sessions", async () => {
+    const signal = new AbortController().signal;
+    const valid = ticket();
+    for (const ticketData of [null, {}, {...valid, id:""}, {...valid, expires_at:"tomorrow"},
+      {...valid, expires_at: 1}, {...valid, expires_at: Math.ceil(Date.now() / 1000) + 2},
+      {...valid, transport:{type:"websocket", sdp:VALID_ANSWER_SDP}},
+      {...valid, transport:{type:"webrtc", sdp:"v=0"}}]) {
+      const calls: string[] = [];
+      await assert.rejects(prepareConnection(config, invite.sdp, invite.voice, signal, async url => {
+        calls.push(String(url));
+        return Response.json(ticketData, {status:201});
+      }), (err: unknown) => err instanceof PublicError && err.code === "live_protocol");
+      assert.deepEqual(calls, ["https://api.openai.com/v1/live/connections"]);
+    }
+    await assert.rejects(prepareConnection(config, invite.sdp, invite.voice, signal,
+      async () => Response.json(valid, {status:200})), PublicError);
+    const long = await prepareConnection(config, invite.sdp, invite.voice, signal,
+      async () => Response.json({...ticket(), expires_at:valid.expires_at + 1000}, {status:201}));
+    assert.equal(long.validForMs, 90_000);
+    let touches = 0;
+    const never: typeof fetch = async () => { touches++; throw Error(); };
+    for (const settings of [{...config, mode:"chatgpt" as const, speech:undefined},
+      {...config, speech:speechOptions({model:"gpt-live-1.1"}, "api")}, {...config, apiKey:undefined}])
+      await assert.rejects(prepareConnection(settings, invite.sdp, invite.voice, signal, never), PublicError);
+    await assert.rejects(prepareConnection(config, "invalid", invite.voice, signal, never), PublicError);
+    await assert.rejects(prepareConnection(config, invite.sdp, "invalid", signal, never), PublicError);
+    assert.equal(touches, 0);
+  });
+
+  it("gates preparation on authentication, account type and TALK_PREWARM, independently of call slots", async () => {
+    for (const mode of ["api", "disabled", "chatgpt"]) {
+      const settings = loadConfig({TALK_STATE: await makeTempDir(), TALK_VOICE: mode === "chatgpt" ? mode : "api",
+        TALK_PREWARM: mode === "disabled" ? "0" : "1", OPENAI_API_KEY: SECRET_API_KEY});
+      let release!: () => void, entered!: () => void;
+      const wait = new Promise<void>(resolve => { release = resolve; });
+      const inFlight = new Promise<void>(resolve => { entered = resolve; });
+      let count = 0;
+      const server = gateway(settings, new T3(minimalTransport(), settings),
+        async () => ({sdp:VALID_ANSWER_SDP, mode:"api"}), undefined, async (cfg, sdp, voice, abort) => {
+          count++;
+          entered();
+          await wait;
+          return prepareConnection(cfg, sdp, voice, abort, async () => Response.json(ticket(), {status:201}));
+        });
+      activeServers.push(server);
+      await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
+      const base = "http://127.0.0.1:" + (server.address() as AddressInfo).port;
+      const code = new Devices(settings.stateDir).issue("admin");
+      const pair = await httpPostJson(base, "/v1/pair", { code, name: "Phone" });
+      const auth = { Authorization: "Bearer " + pair.json().token };
+      const path = "/v1/connection";
+      const caps = await (await fetch(base + "/v1/bootstrap", {headers:auth})).json() as {instantConnect:boolean};
+      assert.equal(caps.instantConnect, mode === "api");
+      assert.equal((await httpPostJson(base, path, invite)).status, 401);
+      assert.equal((await httpPostJson(base, path, {...invite, mode:"chatgpt"}, auth)).status, 409);
+      if (mode !== "api") {
+        assert.equal((await httpPostJson(base, path, invite, auth)).status, 409);
+        assert.equal(count, 0);
+        continue;
+      }
+      const pending = fetch(base + path, { method:"POST", headers:{...auth, "Content-Type":"application/json"},
+        body: JSON.stringify(invite) });
+      try {
+        await Promise.race([inFlight, pending.then(() => assert.fail("ticket was not prepared"))]);
+        assert.equal((await httpPostJson(base, path, invite, auth)).status, 409);
+        assert.equal((await httpPostJson(base, "/v1/session", invite, auth)).status, 201);
+      } finally { release(); }
+      const response = await pending;
+      assert.equal(response.status, 201);
+      assert.equal(response.headers.get("cache-control"), "private, no-store");
+      const data = await response.text();
+      assert.equal(JSON.parse(data).sdp, VALID_ANSWER_SDP);
+      assert.ok(!data.includes(SECRET_API_KEY) && !data.includes(ticket().id));
+      assert.equal(count, 1);
+      for (let n = 0; n < 9; n++) assert.equal((await httpPostJson(base, path, invite, auth)).status, 201);
+      assert.equal((await httpPostJson(base, path, invite, auth)).status, 429);
+      assert.equal((await httpPostJson(base, "/v1/session", invite, auth)).status, 201);
+    }
   });
 });

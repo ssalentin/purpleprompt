@@ -6,7 +6,7 @@ import { type Config } from "./config.js";
 import { Devices } from "./devices.js";
 import { invalid, PublicError, value } from "./errors.js";
 import { cameraFrame, describeFrame } from "./video.js";
-import { createCall, voiceList, voices } from "./live.js";
+import { createCall, prepareConnection, voiceList, voices } from "./live.js";
 import { liveModels, speechOptions, spokenLanguage } from "./speech.js";
 import { McpClient, McpError } from "./mcp.js";
 import { setupPage } from "./setup.js";
@@ -60,12 +60,15 @@ function endpointError(e: unknown) {
   return new PublicError(500, "internal", "Auf dem Server ist ein Fehler aufgetreten.");
 }
 
-export function gateway(config: Config, t3 = new T3(new McpClient(config.mcp), config), live = createCall, describe = describeFrame) {
+export function gateway(config: Config, t3 = new T3(new McpClient(config.mcp), config), live = createCall,
+    describe = describeFrame, prepare = prepareConnection) {
   const devices = new Devices(config.stateDir);
   // Public, per-process identifier. The installer uses it to detect a misrouted HTTPS proxy.
   const instance = randomBytes(16).toString("hex");
   const throttle = new Throttle();
   const starting = new Set<string>();
+  const preparing = new Set<string>();
+  const instantConnect = config.prewarm && config.live.mode === "api" && !!config.live.apiKey;
   const inspecting = new Set<string>();
   const origin = new URL(config.baseUrl).origin;
   const setupForms = new Map<string, number>();
@@ -148,7 +151,7 @@ export function gateway(config: Config, t3 = new T3(new McpClient(config.mcp), c
       return json(res, { projects, models, defaultProjectId: defaultProject.id,
         mainThreads: t3.mainThreads(device.id).filter(m => projects.some(p => p.id === m.projectId)),
         mode: config.live.mode, liveModels: liveModels[config.live.mode], liveVideo: "h264", frameCheck: config.live.mode === "chatgpt",
-        voices: voices[config.live.mode], access: config.mcp.access, version: 1 });
+        instantConnect, voices: voices[config.live.mode], access: config.mcp.access, version: 1 });
     }
     if (route === "GET /v1/voices") {
       throttle.check("voices:" + device.id, 30);
@@ -173,19 +176,26 @@ export function gateway(config: Config, t3 = new T3(new McpClient(config.mcp), c
         return json(res, { description });
       } finally { inspecting.delete(device.id); }
     }
-    if (route === "POST /v1/session") {
-      throttle.check("call:" + device.id, 12);
+    if (route === "POST /v1/session" || route === "POST /v1/connection") {
+      const ticket = route === "POST /v1/connection";
+      if (ticket && !instantConnect)
+        throw new PublicError(409, "unavailable", "Die Vorbereitung ist für diesen Zugang nicht verfügbar.");
+      // Speculative work must never occupy a call slot or use up the real call budget.
+      const busy = ticket ? preparing : starting;
+      throttle.check((ticket ? "prepare:" : "call:") + device.id, 12);
       const data = await body(req);
       if (typeof data.sdp !== "string") invalid();
-      if (data.mode !== undefined && data.mode !== config.live.mode)
+      if ((ticket || data.mode !== undefined) && data.mode !== config.live.mode)
         throw new PublicError(409, "voice_mode", "Der Sprachzugang wurde geändert. Bitte die Verbindung aktualisieren.");
-      if (starting.has(device.id)) throw new PublicError(409, "connecting", "Anruf wird bereits verbunden.");
-      starting.add(device.id);
+      if (busy.has(device.id)) throw new PublicError(409, "connecting", "Anruf wird bereits verbunden.");
+      busy.add(device.id);
       try {
         const voice = { ...config.live, speech: speechOptions(data.speech, config.live.mode),
           ...(data.direct === true ? { direct: true } : {}) };
-        return json(res, await live(voice, data.sdp, value(data.voice, 64), abort.signal), 201);
-      } finally { starting.delete(device.id); }
+        if (ticket) res.setHeader("Cache-Control", "private, no-store");
+        const connect = ticket ? prepare : live;
+        return json(res, await connect(voice, data.sdp, value(data.voice, 64), abort.signal), 201);
+      } finally { busy.delete(device.id); }
     }
     if (route === "GET /v1/threads") {
       const q = url.searchParams, cursor = Number(q.get("cursor") || 0);

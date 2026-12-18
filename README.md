@@ -105,6 +105,8 @@ Choose Purple Prompt as your **default digital assistant** in Android settings. 
 
 The phone pairs with **one small service** running alongside T3 Code. It negotiates the GPT-Live session and uses T3’s standard MCP interface with OAuth. No custom MCP server, public MCP address or T3 Connect subscription is required. The phone speaks directly to OpenAI over WebRTC.
 
+**Faster call setup.** With GPT-Live 1.2, the phone can prepare WebRTC while the app is open. API connections use [Instant Connect](https://developers.openai.com/api/docs/guides/voice-webrtc#use-instant-connect). ChatGPT via Codex prepares the offer locally. The microphone stays off until you start. Check **Settings → Diagnostics** during a call for its actual setup time. [Setup and privacy](docs/voice-service.md) · [Benchmark](docs/latency.md)
+
 ```mermaid
 flowchart LR
     A["Purple Prompt on Android"] <-->|"Private HTTPS · Tailscale recommended"| B["Purple Prompt service"]

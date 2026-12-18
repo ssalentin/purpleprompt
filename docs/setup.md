@@ -111,7 +111,7 @@ T3_PROJECT_HINTS='{"infra":["Server","Deployment"],"web-shop":["Checkout","Websh
 | `T3_MCP_URL` und `T3_MCP_TOKEN` | Am lokalen Standardendpunkt werden die OAuth-Zugangsdaten automatisch ausgehandelt. Ein anderer Endpunkt muss HTTPS und ein passendes Bearer-Token verwenden. |
 | `TALK_STATE` | Standardmäßig `~/.local/state/t3talk`. Das Verzeichnis muss dem Dienstbenutzer gehören und darf kein symbolischer Link sein. |
 | `TALK_APK` | Absoluter Pfad zu einer signierten APK. Ist er gesetzt, bietet die private Einrichtungsseite sie zum Download an. |
-| `TALK_PREWARM` | Mit `0` die Vorbereitung des Codex-Hilfsprozesses ausschalten. Die Vorbereitung startet kein Gespräch. |
+| `TALK_PREWARM` | Mit `0` entweder den vorbereiteten Codex-Hilfsprozess oder die Vorabanfrage für API-Tickets ausschalten. Danach den Dienst neu starten. Die [lokale WebRTC-Vorbereitung](live-1.2.md#verbindungsaufbau) bei ChatGPT bleibt verfügbar. |
 | `TALK_VOICE` | `chatgpt` für Codex oder `api` für die [OpenAI Live API](https://developers.openai.com/api/docs/guides/live-conversations). Nur im Modus `api` zusätzlich `OPENAI_API_KEY` auf dem Server setzen. |
 
 ## Dauerhafter Betrieb bei manueller Installation

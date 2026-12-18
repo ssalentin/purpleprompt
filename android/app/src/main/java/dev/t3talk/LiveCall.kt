@@ -23,6 +23,9 @@ internal class LiveCall(
     // Only the chosen speech path may claim the microphone. The Android mode uses
     // the same T3 routing and job state but has no SDP, RTC peer or OpenAI account.
     private val rtc = if (phoneFactory == null) peerFactory(this) else null
+    val startMethod = rtc?.startMethod ?: CallStart.STANDARD
+    private val requestedAt = Talk.requestedAt
+    val setupMs get() = if (requestedAt in 1..began) began - requestedAt else null
     private val peer get() = checkNotNull(rtc)
     private var phoneListening = false
     private var phoneSpeaking = false
@@ -180,20 +183,28 @@ internal class LiveCall(
         main.postAtTime({ if (!ended) action() }, this, SystemClock.uptimeMillis() + ms)
     }
 
-    override fun offer(sdp: String) {
+    override fun offer(sdp: String, prepared: Answer?) {
         if (ended || offered) return
         offered = true
         VoiceTiming.mark("offer")
         initialDirect = directMode
+        if (prepared != null) {
+            // Applying the answer on this same peer activates the API session via ICE.
+            // Never post another offer or send session.start after this point.
+            accepted(prepared)
+            return
+        }
         async({ api.connect(sdp, voice, initialDirect, speech, join, expectedMode) }) { result ->
             if (ended) return@async
-            result.fold({
-                VoiceTiming.mark("answer")
-                subscription = it.subscription
-                wire = LiveWire(subscription)
-                peer.answer(it.sdp)
-            }, { failed(it.display()) })
+            result.fold(::accepted, { failed(it.display()) })
         }
+    }
+
+    private fun accepted(answer: Answer) {
+        VoiceTiming.mark("answer")
+        subscription = answer.subscription
+        wire = LiveWire(subscription)
+        peer.answer(answer.sdp)
     }
 
     private fun syncMic() {

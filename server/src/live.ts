@@ -180,7 +180,15 @@ export function createLiveRuntime(config: LiveConfig, enabled = true) {
   };
 }
 
-async function apiSession(key: string | undefined, sdp: string, voice: string, signal: AbortSignal, request: typeof fetch, speech: Speech, direct = false, video = false) {
+const protocolError = () => new PublicError(502, "live_protocol", "Unbekannte Antwort von GPT-Live.");
+
+function answerSdp(sdp: unknown) {
+  if (typeof sdp !== "string" || !sdp.startsWith("v=0") || sdp.length > 262144) throw protocolError();
+  return sdp;
+}
+
+async function apiRequest(endpoint: "sessions" | "connections", key: string | undefined, sdp: string,
+    voice: string, signal: AbortSignal, request: typeof fetch, speech: Speech, direct = false, video = false) {
   if (!key) throw noKey();
   const session = {
     model: speech.model, instructions: instructions(speech, direct, video),
@@ -188,7 +196,7 @@ async function apiSession(key: string | undefined, sdp: string, voice: string, s
     ...(speech.model === live12 ? { speech_eagerness: speech.eagerness, store: false } : {}),
     delegation: { type: "client", ...(speech.reactions === "quiet" ? { acknowledgement_delay_ms: 800 } : {}) },
   };
-  const response = await request("https://api.openai.com/v1/live/sessions", {
+  const response = await request("https://api.openai.com/v1/live/" + endpoint, {
     method: "POST", headers: { "Content-Type": "application/json", Authorization: "Bearer " + key },
     body: JSON.stringify({ session, transport: { type: "webrtc", sdp } }), redirect: "error", signal,
   }).catch(() => { throw new PublicError(502, "live_network", "GPT-Live ist gerade nicht erreichbar."); });
@@ -198,8 +206,33 @@ async function apiSession(key: string | undefined, sdp: string, voice: string, s
     if (response.status === 429) throw limit();
     throw new PublicError(502, "live_refused", "GPT-Live hat den Anruf abgelehnt (HTTP " + response.status + ").");
   }
-  const data = await response.json().catch(() => undefined) as {transport?: {sdp?: string}} | null | undefined;
-  return data?.transport?.sdp;
+  const data = await response.json().catch(() => undefined) as {
+    id?: string; expires_at?: number; transport?: {type?: string; sdp?: string};
+  } | null | undefined;
+  const answer = answerSdp(data?.transport?.sdp);
+  if (endpoint === "sessions") return { sdp: answer };
+
+  // One offer, one ticket. No refresh or ticket store. Bound the lifetime even if a
+  // provider clock is ahead and never give the phone the ticket ID or credentials.
+  const expires = data?.expires_at;
+  if (response.status !== 201 || data?.transport?.type !== "webrtc" || typeof expires !== "number" ||
+      typeof data.id !== "string" || !data.id.trim() || !Number.isSafeInteger(expires) ||
+      !/^m=audio /m.test(answer) || !/^m=application /m.test(answer)) throw protocolError();
+  const issued = Date.parse(response.headers.get("date") ?? "");
+  const now = Math.max(Date.now(), Number.isFinite(issued) ? issued : 0);
+  const validForMs = Math.min(90_000, expires * 1000 - now);
+  if (validForMs <= 5000) throw protocolError();
+  return { sdp: answer, validForMs };
+}
+
+/** Automatic startup over ICE. Preparing never calls /sessions or starts a Codex thread. */
+export async function prepareConnection(config: LiveConfig, sdp: string, voice: string, abort: AbortSignal,
+    request = fetch) {
+  const speech = speechOptions(config.speech, config.mode);
+  if (config.mode !== "api" || speech.model !== live12 || !voices.api.includes(voice)) invalid();
+  const video = videoOffer(sdp, speech.model);
+  const signal = AbortSignal.any([abort, AbortSignal.timeout(8000)]);
+  return apiRequest("connections", config.apiKey, sdp, voice, signal, request, speech, config.direct, video);
 }
 
 export async function createCall(config: LiveConfig, sdp: string, voice: string, abort: AbortSignal,
@@ -208,10 +241,7 @@ export async function createCall(config: LiveConfig, sdp: string, voice: string,
   const speech = speechOptions(config.speech, config.mode);
   const video = videoOffer(sdp, speech.model);
   const signal = AbortSignal.any([abort, AbortSignal.timeout(24000)]);
-  const answer = config.mode === "chatgpt" ? await viaCodex(config.codex, sdp, signal, config.direct, speech, video)
-    : await apiSession(config.apiKey, sdp, voice, signal, request, speech, config.direct, video);
-  if (typeof answer !== "string" || !answer.startsWith("v=0") || answer.length > 262144) {
-    throw new PublicError(502, "live_protocol", "Unbekannte Antwort von GPT-Live.");
-  }
+  const answer = config.mode === "chatgpt" ? answerSdp(await viaCodex(config.codex, sdp, signal, config.direct, speech, video))
+    : (await apiRequest("sessions", config.apiKey, sdp, voice, signal, request, speech, config.direct, video)).sdp;
   return { sdp: answer, mode: config.mode };
 }

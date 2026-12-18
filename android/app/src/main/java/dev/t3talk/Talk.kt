@@ -166,10 +166,13 @@ internal object Talk {
         notifyUi()
     }
     val paired get() = api != null
+    var requestedAt = 0L
+        private set
 
     /** Coalesce duplicate Android callbacks, but allow a new invocation as soon as the last call ends. */
     fun start(context: Context) {
         if (call != null || starting || pairing) return
+        requestedAt = android.os.SystemClock.elapsedRealtime()
         VoiceTiming.begin()
         if (!androidVoice) RtcPeer.warm(context, factory = true)
         val ticket = Any()
@@ -370,6 +373,7 @@ internal object Talk {
     }
 
     private fun resetCatalog() {
+        RtcPeer.cancelStandby()
         // Device audio and display choices are independent of the paired T3 server.
         prefs.edit().clear().putInt("speakerBoost", boost.db).putBoolean("compact", compact)
             .putBoolean("floating", floating).apply()
