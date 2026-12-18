@@ -5,11 +5,19 @@ import org.json.JSONObject
 internal data class SpokenVoice(val id: String, val name: String, val accent: String, val preview: String?)
 internal data class VoiceList(val account: Boolean, val selected: String, val voices: List<SpokenVoice>)
 
+internal const val LIVE_12 = "gpt-live-1.2"
+internal val replyTiming = linkedMapOf("low" to "Länger warten", "medium" to "Ausgewogen", "high" to "Früh antworten")
+
 internal val languages = linkedMapOf(
     "de" to "Deutsch", "de-AT" to "Deutsch · Österreich", "de-CH" to "Schweizerdeutsch",
     "auto" to "Automatisch", "en" to "Englisch", "fr" to "Französisch", "es" to "Spanisch",
     "it" to "Italienisch", "nl" to "Niederländisch", "pt" to "Portugiesisch", "pl" to "Polnisch",
     "tr" to "Türkisch", "hi" to "Hindi", "ja" to "Japanisch", "ko" to "Koreanisch",
+)
+internal val liveLanguages = languages + linkedMapOf(
+    "zh" to "Chinesisch · Mandarin", "ar-EG" to "Arabisch · Ägypten", "es-ES" to "Spanisch · Spanien",
+    "en-GB" to "Englisch · UK", "en-IN" to "Englisch · Indien",
+    "en-IE" to "Englisch · Irland", "en-AU" to "Englisch · Australien",
 )
 
 internal val styles = linkedMapOf(
@@ -22,6 +30,7 @@ internal val greetings = linkedMapOf("natural" to "Spontan", "personal" to "Eige
 internal val settleModes = linkedMapOf("lookups" to "Kurze Auskünfte", "all" to "Alle neuen Aufträge", "off" to "Aus")
 
 internal fun liveName(model: String) = when (model) {
+    LIVE_12 -> "GPT-Live 1.2"
     "gpt-live-1.1", "gpt-live-1.1-codex" -> "GPT-Live 1.1"
     "gpt-live-1" -> "GPT-Live 1"
     else -> model
@@ -39,15 +48,17 @@ internal data class Speech(
     val salutation: String = "",
     val custom: String = "",
     val model: String? = null,
+    val eagerness: String = "medium",
 ) {
-    val languageName get() = languages.getValue(language)
+    val languageName get() = liveLanguages.getValue(language)
 
     fun forSession(): JSONObject = JSONObject()
         .put("language", language).put("style", style).put("pace", pace).put("pitch", pitch)
         .put("reactions", reactions).put("interject", interject).put("model", model)
-        .put("custom", custom)
+        .put("custom", custom).apply { if (model == LIVE_12) put("eagerness", eagerness) }
 
-    fun save(): String = forSession().put("greeting", greeting).put("salutation", salutation).toString()
+    fun save(): String = forSession().put("greeting", greeting).put("salutation", salutation)
+        .put("eagerness", eagerness).put("modelVersion", 2).toString()
 
     fun phoneGreeting(farewell: Boolean = false): String {
         if (!farewell && greeting == "off") return ""
@@ -64,6 +75,8 @@ internal data class Speech(
             "hi" -> "नमस्ते, बताइए।" to "फिर मिलेंगे!"
             "ja" -> "こんにちは。どうぞ。" to "またね。"
             "ko" -> "안녕하세요. 말씀하세요." to "또 만나요."
+            "zh" -> "你好，有什么可以帮你？" to "再见！"
+            "ar" -> "أهلًا، أقدر أساعدك إزاي؟" to "مع السلامة!"
             else -> "Hallo, ich höre zu." to "Tschüss, bis bald!"
         }
         return if (farewell) pair.second else pair.first
@@ -83,15 +96,22 @@ internal data class Speech(
             fun option(name: String, options: Map<String, String>, fallback: String) =
                 obj.optString(name).takeIf { it in options } ?: fallback
             val salutation = obj.optString("salutation").take(80).trim()
+            // Older versions saved the sole Codex option and the default API model
+            // even when only the greeting changed. Keep later explicit downgrades.
+            val saved = obj.optString("model").takeIf { it in models }
+            val migrate = LIVE_12 in models && obj.optInt("modelVersion") < 2 &&
+                saved in setOf("gpt-live-1.1", "gpt-live-1.1-codex")
             return Speech(
-                language = option("language", languages, "de"), style = option("style", styles, "natural"),
+                language = option("language", if (LIVE_12 in models) liveLanguages else languages, "de"),
+                style = option("style", styles, "natural"),
                 pace = option("pace", speeds, "normal"), pitch = option("pitch", pitches, "normal"),
                 reactions = option("reactions", dev.t3talk.reactions, "natural"),
                 interject = obj.optBoolean("interject"),
                 greeting = option("greeting", greetings, "natural")
                     .takeUnless { it == "personal" && salutation.isBlank() } ?: "natural",
                 salutation = salutation, custom = obj.optString("custom").take(800).trim(),
-                model = obj.optString("model").takeIf { it in models } ?: models.firstOrNull(),
+                model = if (migrate) LIVE_12 else saved ?: models.firstOrNull(),
+                eagerness = option("eagerness", replyTiming, "medium"),
             )
         }
     }

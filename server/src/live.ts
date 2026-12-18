@@ -2,7 +2,7 @@ import { spawn } from "node:child_process";
 import { tmpdir } from "node:os";
 import { createInterface } from "node:readline";
 import { invalid, PublicError } from "./errors.js";
-import { accountVoices, apiVoices, delivery, speechOptions, voices, type Speech, type VoiceAuth, type VoiceList } from "./speech.js";
+import { accountVoices, apiVoices, delivery, live12, speechOptions, voices, type Speech, type VoiceAuth, type VoiceList } from "./speech.js";
 export { voices, type VoiceAuth } from "./speech.js";
 
 export type LiveConfig = { mode: VoiceAuth; codex: string; apiKey?: string; direct?: boolean; speech?: Speech };
@@ -264,7 +264,9 @@ async function apiSession(key: string | undefined, sdp: string, voice: string, s
   if (!key) throw noKey();
   const session = {
     model: speech.model, instructions: instructions(speech, direct),
-    audio: { output: { voice } }, delegation: { type: "client" },
+    audio: { output: { voice } },
+    ...(speech.model === live12 ? { speech_eagerness: speech.eagerness } : {}),
+    delegation: { type: "client", ...(speech.reactions === "quiet" ? { acknowledgement_delay_ms: 800 } : {}) },
   };
   const response = await request("https://api.openai.com/v1/live/sessions", {
     method: "POST", headers: { "Content-Type": "application/json", Authorization: "Bearer " + key },

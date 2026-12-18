@@ -28,7 +28,7 @@ internal class VoiceSettings(private val host: MainActivity) {
         headline.setOnClickListener { voices() }
         val model = s.model ?: catalog.liveModels.firstOrNull()
         box.add(row(R.drawable.language, "Sprache", s.languageName) {
-            select("Sprache", languages, s.language) { s.copy(language = it) }
+            select("Sprache", if (LIVE_12 in models) liveLanguages else languages, s.language) { s.copy(language = it) }
         }, top = 8)
         box.add(row(R.drawable.wave, "Live-Modell", listOfNotNull(model?.let(::liveName), catalog.source).joinToString(" · "),
             action = if (models.size < 2) null else ({
@@ -38,6 +38,18 @@ internal class VoiceSettings(private val host: MainActivity) {
             welcome()
         })
         box.add(label("Gesprächsfluss", 14, lilac, true), top = 20)
+        if (model == LIVE_12) {
+            box.add(row(R.drawable.timer, "Antwortbeginn", replyTiming[s.eagerness]) {
+                select("Antwortbeginn", replyTiming, s.eagerness, mapOf(
+                    "low" to "Lässt dir bei Pausen mehr Zeit, etwa für längere Diktate oder Zahlen.",
+                    "medium" to "Wartet auf eine natürliche Gesprächspause.",
+                    "high" to "Antwortet schon bei kurzen Pausen. Kann dich beim Nachdenken unterbrechen.",
+                )) { s.copy(eagerness = it) }
+            })
+            if (catalog.mode == "chatgpt") box.add(label(
+                "Über Codex gilt der Antwortbeginn als Gesprächswunsch. Die OpenAI API bietet dafür eine feste Einstellung.",
+                13, soft))
+        }
         box.add(row(R.drawable.mic, "Beim Zuhören", reactions[s.reactions]) {
             select("Beim Zuhören", reactions, s.reactions, mapOf(
                 "quiet" to "Lass mich ohne hörbare Reaktionen erzählen.",
@@ -191,7 +203,13 @@ internal class VoiceSettings(private val host: MainActivity) {
                     box.add(label("Hörproben von OpenAI. Die gewählte Stimme gilt für dein ChatGPT-Konto, auch außerhalb von Purple Prompt.", 14, soft))
                     if (Talk.call != null) box.add(label("Hörproben sind nach dem Gespräch verfügbar.", 14, lilac), top = 8)
                 }
-                data.voices.sortedByDescending { it.id == selected }.forEach { voice ->
+                val accent = if (current.language.startsWith("de")) "Deutsch" else current.languageName.substringBefore(" ·")
+                data.voices.sortedBy { when {
+                    it.id == selected -> 0
+                    it.accent == current.languageName -> 1
+                    it.accent.startsWith(accent) -> 2
+                    else -> 3
+                } }.forEach { voice ->
                     val entry = box.add(line(), top = 6)
                     if (voice.preview != null && Talk.call == null) {
                         lateinit var play: ImageView

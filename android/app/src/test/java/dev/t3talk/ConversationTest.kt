@@ -140,6 +140,27 @@ class ConversationTest {
         assertTrue(peer.outbound.isEmpty())
     }
 
+    @Test fun liveUpgradeKeepsSpeakingPreferencesAndLaterModelChoices() {
+        for (old in listOf("gpt-live-1.1", "gpt-live-1.1-codex")) {
+            val models = listOf(LIVE_12, old)
+            val s = Speech.read("""{"model":"$old","style":"calm","pace":"slow","language":"de-AT"}""", models)
+            assertEquals(LIVE_12, s.model)
+            assertEquals("calm", s.style)
+            assertEquals("slow", s.pace)
+            assertEquals("de-AT", s.language)
+            assertEquals("medium", s.forSession().getString("eagerness"))
+            val alternate = s.copy(model = old, eagerness = "low")
+            assertFalse(alternate.forSession().has("eagerness"))
+            assertEquals(alternate, Speech.read(alternate.save(), models))
+            assertEquals(old, Speech.read(s.save(), listOf(old)).model)
+            assertEquals("medium", Speech.read("""{"eagerness":"bogus"}""", models).eagerness)
+            val mandarin = s.copy(language = "zh", eagerness = "high")
+            assertEquals(mandarin, Speech.read(mandarin.save(), models))
+            assertEquals("de", Speech.read(mandarin.save(), listOf(old)).language)
+        }
+        assertEquals("gpt-live-1", Speech.read("""{"model":"gpt-live-1"}""", listOf(LIVE_12, "gpt-live-1")).model)
+    }
+
     @Test fun publicApiUsesInstructionsForGreetingAndAcknowledgementCanBeSilent() {
         begin(subscription = false, s = Speech(reactions = "quiet"))
         advance(650)

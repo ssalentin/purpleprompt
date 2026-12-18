@@ -6,11 +6,11 @@
 
 ### Android app (APK)
 
-No changes yet.
+- GPT-Live 1.2 is the default with an updated service. Choose when replies start independently of speaking speed, find matching voices first and select new regional language options. Previous speaking preferences carry over. [#7](https://github.com/ssalentin/purpleprompt/issues/7)
 
 ### Server (Linux kit)
 
-No changes yet.
+- Request GPT-Live 1.2 on the selected provider. The API offers 48 named voices and native reply timing. Codex uses the account’s voice list and a timing instruction. The service keeps older audio models available. [#7](https://github.com/ssalentin/purpleprompt/issues/7)
 
 ## 0.9.0 · Purple Prompt
 

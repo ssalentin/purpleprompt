@@ -19,7 +19,7 @@ sealed interface LiveEvent {
 }
 
 /**
- * Pure JSON wire translator for both OpenAI API GPT-Live 1.1 (`subscription = false`)
+ * Pure JSON wire translator for both OpenAI API GPT-Live (`subscription = false`)
  * and ChatGPT Codex frameless bidi (`subscription = true`) voice sessions.
  *
  * Design and protocol assumptions:

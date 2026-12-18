@@ -115,7 +115,7 @@ class LiveWireTest {
     }
 
     // -------------------------------------------------------------------------
-    // OpenAI API GPT-Live 1.1 inbound parsing
+    // OpenAI API GPT-Live inbound parsing
     // -------------------------------------------------------------------------
 
     @Test

@@ -12,6 +12,7 @@ import { Devices } from "../src/devices.js";
 import { PublicError } from "../src/errors.js";
 import { createLiveRuntime, createCall, liveInstructions, voices, type LiveConfig } from "../src/live.js";
 import { gateway } from "../src/server.js";
+import { accountVoices, liveModels, speechOptions, spokenLanguage } from "../src/speech.js";
 import { T3, type T3Transport } from "../src/t3.js";
 
 const VALID_OFFER_SDP = [
@@ -441,13 +442,42 @@ describe("mocked GPT-Live API (mode: api)", () => {
     };
     assert.deepEqual(body, {
       session: {
-        model: "gpt-live-1.1",
+        model: "gpt-live-1.2",
+        speech_eagerness: "medium",
         instructions: liveInstructions,
         audio: { output: { voice: "marin" } },
         delegation: { type: "client" },
       },
       transport: { type: "webrtc", sdp: VALID_OFFER_SDP },
     });
+  });
+
+  it("offers the current API voices independently of the account catalogue", () => {
+    assert.equal(new Set(voices.api).size, 48);
+    for (const id of ["tanyang", "bailin", "senda", "lino", "yaz", "orkun", "sandeul", "aabha", "yomna", "nader"])
+      assert.ok(voices.api.includes(id));
+    assert.deepEqual(voices.chatgpt, ["default"]);
+    assert.equal(accountVoices({selected: "noor", voices: [{voice: "noor", accent: "Arabic (Egypt)"}]}).voices[0].accent,
+      "Arabisch · Ägypten");
+    for (const code of ["zh", "ar-EG", "en-IN", "en-AU", "es-ES", "en-GB", "en-IE"])
+      assert.equal(spokenLanguage(code), code.split("-")[0]);
+  });
+
+  it("sets native timing for 1.2, preserves legacy requests and keeps delegation client-owned", async () => {
+    for (const model of liveModels.api) for (const eagerness of ["low", "medium", "high"]) {
+      const speech = speechOptions({model, eagerness, reactions: "quiet"}, "api");
+      await createCall({mode: "api", apiKey: SECRET_API_KEY, codex: "", speech}, VALID_OFFER_SDP, "nuri",
+        new AbortController().signal, async (_url, init) => {
+          const {session} = JSON.parse(String(init?.body));
+          assert.equal(session.model, model);
+          assert.equal(session.speech_eagerness, model === "gpt-live-1.2" ? eagerness : undefined);
+          assert.deepEqual(session.delegation, {type:"client", acknowledgement_delay_ms:800});
+          assert.equal(session.store, undefined);
+          return new Response(JSON.stringify({transport: {sdp: VALID_ANSWER_SDP}}));
+        });
+    }
+    for (const eagerness of ["ultra", "constructor", 1, null])
+      assert.throws(() => speechOptions({eagerness}, "api"), PublicError);
   });
 
   it("maps network, HTTP error, abort, and invalid answer payloads cleanly without echoing secrets", async () => {
@@ -680,7 +710,7 @@ describe("fake Codex RPC (mode: chatgpt)", () => {
       initialItems: [{ role: "developer", text: liveInstructions.split("\nDelegation policy:")[0] }],
       delegationAckFiller: true,
       includeStartupContext: false,
-      model: "gpt-live-1.1-codex",
+      model: "gpt-live-1.2",
       outputModality: "audio",
     });
   });
@@ -855,6 +885,22 @@ describe("Phone speech settings and ChatGPT voice scope", () => {
     assert.equal(start.includeStartupContext, false);
     for (const part of ["French", "warm", "briskly", "lower", "Stay silent", "briefly interject",
       "Use short questions.", "Direktmodus"]) assert.ok(String(start.prompt).includes(part), part);
+    assert.equal((await messages("account/voiceSettings/write")).length, 0);
+  });
+
+  it("uses the Codex prompt for reply timing and leaves account settings alone", async () => {
+    const {base, auth, messages} = await paired();
+    const meta = await (await fetch(base + "/v1/bootstrap", {headers: auth})).json() as { liveModels: string[] };
+    assert.deepEqual(meta.liveModels, ["gpt-live-1.2", "gpt-live-1.1-codex"]);
+    const result = await httpPostJson(base, "/v1/session", {sdp: VALID_OFFER_SDP, voice: "default",
+      speech: {language: "en-IN", eagerness: "low"}}, auth);
+    assert.equal(result.status, 201);
+    const [start] = await messages("thread/realtime/start");
+    assert.equal(start.model, "gpt-live-1.2");
+    assert.match(String(start.prompt), /Indian English/);
+    assert.match(String(start.prompt), /Wait through thinking pauses/);
+    assert.equal(start.speech_eagerness, undefined);
+    assert.equal(start.speechEagerness, undefined);
     assert.equal((await messages("account/voiceSettings/write")).length, 0);
   });
 
