@@ -63,7 +63,7 @@ const LOCAL_MCP_URL = `${LOCAL_MCP_ORIGIN}/mcp`;
 const OAUTH_REDIRECT_URI = "http://127.0.0.1/callback";
 const OAUTH_CLIENT_NAME = "Purple Prompt";
 const MCP_PROTOCOL_VERSION = "2025-06-18";
-const MCP_CLIENT_INFO = { name: "purpleprompt", version: "0.9.3" } as const;
+const MCP_CLIENT_INFO = { name: "purpleprompt", version: "0.9.4" } as const;
 
 const ACCESS_LEVELS = new Set<McpAccessLevel>(["auto", "approval-required", "full-access"]);
 
