@@ -23,9 +23,22 @@ internal class DemoCamera : CameraPort {
         callback = state
         if (ready) state(true)
     }
-    override fun stop() { started = null }
+    var flash = true
+    var lit = false
+    var lightResult: (Boolean, (Boolean) -> Unit) -> Unit = { on, done -> lit = on; done(true) }
+    override val hasTorch get() = started == Lens.BACK && flash
+    override fun torch(enabled: Boolean, done: (Boolean) -> Unit) = lightResult(enabled, done)
+    override fun stop() { started = null; lit = false }
     var color = 50
-    override fun frame(receive: (CameraStill?) -> Unit) = receive(CameraStill(byteArrayOf(1, 2, 3), IntArray(12) { color }))
+    var frames = 0
+    var images = 0
+    var noFrames = false
+    override fun frame(includeImage: Boolean, receive: (CameraStill?) -> Unit) {
+        frames++
+        if (noFrames) return
+        val image = if (includeImage) { images++; byteArrayOf(1, 2, 3) } else null
+        receive(CameraStill(image, IntArray(12) { color }))
+    }
     override fun preview(context: Context, lens: Lens): CameraPreview {
         val chart = object : View(context) {
             private val brush = Paint(Paint.ANTI_ALIAS_FLAG)

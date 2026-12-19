@@ -6,11 +6,15 @@
 
 ### Android app (APK)
 
-No changes yet.
+- For the complete camera update, install service 0.9.4 first and then install **Purple-Prompt.apk** over your current Android app. Pairing and settings stay in place. Basic camera transport requires service 0.9.2 or newer. Android voice and direct connections to T3 Code remain audio-only.
+- Switch on the camera and ask about the view. With **Check images automatically** enabled, the phone checks the first view and significant changes for as long as you share. Existing users also get this choice. The status shows when a check is ready. Tap it for a manual check or spoken updates. [#13](https://github.com/ssalentin/purpleprompt/issues/13)
+- The preview now uses the camera before network scaling, up to 1080p on supported phones. Hardware-encoded video targets up to 720p. Actual quality depends on the device and connection. [#17](https://github.com/ssalentin/purpleprompt/issues/17)
+- Tap the light beside the camera switch or say “Camera light on” or “Camera light off” on supported rear cameras. Switching to the front camera or stopping video releases the light. [#17](https://github.com/ssalentin/purpleprompt/issues/17)
 
 ### Server (Linux kit)
 
-No changes yet.
+- Run `./install.sh` from **Purple-Prompt-linux.tar.gz** between calls, then update the APK. Both components at 0.9.4 provide the new camera behavior. Older 0.9.2 and 0.9.3 clients can still call.
+- ChatGPT via Codex uses a current image description to answer visual questions. Each check sends one JPEG through the paired service to a temporary Codex request, up to six per minute from your ChatGPT allowance. Checks can take several seconds. Purple Prompt does not save the images or send them to T3. API calls use the live video track and its video rate. [#13](https://github.com/ssalentin/purpleprompt/issues/13)
 
 ## 0.9.3 · Switch projects during a call
 

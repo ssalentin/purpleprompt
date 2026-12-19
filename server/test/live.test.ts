@@ -344,6 +344,8 @@ describe("createCall SDP and voice validation", () => {
       const { session, transport } = JSON.parse(String(init?.body));
       assert.equal(session.model, "gpt-live-1.2");
       assert.match(session.instructions, /Kameraregeln/);
+      assert.match(session.instructions, /aktuelle Videobilder/);
+      assert.doesNotMatch(session.instructions, /CAMERA FACTS/);
       assert.equal(transport.sdp, offer);
       assert.deepEqual(session.delegation, { type: "client" });
       return new Response(JSON.stringify({ transport: { sdp: VALID_ANSWER_SDP } }));
@@ -362,6 +364,10 @@ describe("createCall SDP and voice validation", () => {
     const log = await fake.readLog();
     const params = log.find(m => m.data?.method === "thread/realtime/start")?.data?.params as Record<string, unknown>;
     assert.match(String(params.prompt), /Kameraregeln/);
+    assert.match(String(params.prompt), /CAMERA FACTS/);
+    assert.match(String(params.prompt), /Beantworte Bildfragen selbst.*auch im Direktmodus/);
+    assert.match(String(params.prompt), /CAMERA PENDING.*CAMERA UNAVAILABLE/);
+    assert.match(String(params.prompt), /verfallen alle bisherigen Befunde/);
     assert.equal(params.model, "gpt-live-1.2");
     assert.deepEqual(params.transport, { type:"webrtc", sdp: offer });
   });

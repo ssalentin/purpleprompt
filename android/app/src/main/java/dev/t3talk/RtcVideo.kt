@@ -15,6 +15,8 @@ import org.webrtc.MediaStreamTrack.MediaType.MEDIA_TYPE_VIDEO
 import org.webrtc.PeerConnection
 import org.webrtc.PeerConnectionFactory
 import org.webrtc.RtpTransceiver
+import org.webrtc.RearCameraCapturer
+import org.webrtc.RtpParameters
 import org.webrtc.RtpTransceiver.RtpTransceiverDirection.SEND_ONLY
 import org.webrtc.SurfaceTextureHelper
 import org.webrtc.SurfaceViewRenderer
@@ -24,6 +26,7 @@ import org.webrtc.VideoSink
 import org.webrtc.VideoSource
 import org.webrtc.VideoTrack
 import java.util.concurrent.Executor
+import java.util.concurrent.atomic.AtomicReference
 
 internal enum class Lens { FRONT, BACK }
 
@@ -38,7 +41,9 @@ internal interface CameraPort {
     val lenses: Set<Lens>
     fun preview(context: Context, lens: Lens): CameraPreview
     fun start(lens: Lens, preview: VideoSink, state: (Boolean) -> Unit)
-    fun frame(receive: (CameraStill?) -> Unit)
+    val hasTorch: Boolean
+    fun torch(enabled: Boolean, done: (Boolean) -> Unit)
+    fun frame(includeImage: Boolean, receive: (CameraStill?) -> Unit)
     fun stop()
 }
 
@@ -65,7 +70,7 @@ internal class RtcVideo(private val app: Context, private val engine: Executor) 
     private var factory: PeerConnectionFactory? = null
     private var pc: PeerConnection? = null
     private var video: RtpTransceiver? = null
-    private var capture: Capture? = null
+    @Volatile private var capture: Capture? = null
     @Volatile private var generation = 0L // Written on the main looper.
 
     fun configure(builder: PeerConnectionFactory.Builder) {
@@ -105,7 +110,7 @@ internal class RtcVideo(private val app: Context, private val engine: Executor) 
             surface.setSecure(true)
             surface.init(checkNotNull(this.context), null)
             surface.setScalingType(RendererCommon.ScalingType.SCALE_ASPECT_FILL)
-            surface.setEnableHardwareScaler(true)
+            surface.setEnableHardwareScaler(false)
             surface.setMirror(lens == Lens.FRONT)
             return CameraPreview(surface, surface, surface::release) { ready ->
                 // A zero-size listener fires after the EGL swap without reading back a bitmap.
@@ -128,10 +133,20 @@ internal class RtcVideo(private val app: Context, private val engine: Executor) 
         }
     }
 
-    override fun frame(receive: (CameraStill?) -> Unit) {
+    override val hasTorch get() = capture?.rear?.hasTorch() == true
+    override fun torch(enabled: Boolean, done: (Boolean) -> Unit) {
+        val token = generation
+        val rear = capture?.rear ?: return done(false)
+        rear.torch(enabled, { token == generation }) { applied ->
+            main.post { if (token == generation) done(applied) }
+        }
+    }
+
+    private class Sample(val image: Boolean, val receive: (CameraStill?) -> Unit)
+    override fun frame(includeImage: Boolean, receive: (CameraStill?) -> Unit) {
         val token = generation
         engine.execute {
-            if (generation == token) capture?.frame = receive
+            if (generation == token) capture?.frame?.set(Sample(includeImage, receive))
         }
     }
 
@@ -158,12 +173,15 @@ internal class RtcVideo(private val app: Context, private val engine: Executor) 
 
     private inner class Capture(private val token: Long, private val state: (Boolean) -> Unit) :
         CameraVideoCapturer.CameraEventsHandler {
-        @Volatile var frame: ((CameraStill?) -> Unit)? = null
+        val frame = AtomicReference<Sample?>()
+        @Volatile var rear: RearCameraCapturer? = null
+            private set
         private var capturer: CameraVideoCapturer? = null
         private var helper: SurfaceTextureHelper? = null
         private var source: VideoSource? = null
         private var track: VideoTrack? = null
         @Volatile private var closed = false
+        @Volatile private var captureSize = ""
         private val valid get() = !closed && token == generation
 
         fun open(lens: Lens, preview: VideoSink) {
@@ -172,37 +190,63 @@ internal class RtcVideo(private val app: Context, private val engine: Executor) 
                 else Camera1Enumerator(true)
             val name = cameras.deviceNames.first { if (lens == Lens.FRONT) cameras.isFrontFacing(it) else cameras.isBackFacing(it) }
             val maker = checkNotNull(factory)
-            val device = checkNotNull(cameras.createCapturer(name, this)).also { capturer = it }
+            val device = if (lens == Lens.BACK && cameras is Camera2Enumerator)
+                RearCameraCapturer(app, name, this).also { rear = it }
+            else checkNotNull(cameras.createCapturer(name, this))
+            capturer = device
             val texture = checkNotNull(SurfaceTextureHelper.create("PurplePromptCamera", context)).also { helper = it }
             val input = maker.createVideoSource(false).also { source = it }
-            val width = if (softwareAvc) 640 else 960
-            val height = if (softwareAvc) 480 else 540
-            input.adaptOutputFormat(width, height, 12)
+            // Capture and preview at the sensor's detail level. Only the uplink is adapted.
+            val supported = runCatching { cameras.getSupportedFormats(name) }.getOrNull().orEmpty()
+            val fullHd = supported.any { it.width == 1920 && it.height == 1080 &&
+                (it.framerate.max <= 0 || it.framerate.max >= 24000) }
+            val fps = if (softwareAvc) 15 else 24
+            if (softwareAvc) input.adaptOutputFormat(960, 540, fps)
+            else input.adaptOutputFormat(1280, 720, fps)
             val observer = input.capturerObserver
             device.initialize(texture, app, object : CapturerObserver {
                 override fun onCapturerStarted(success: Boolean) {
+                    // WebRTC reports false for each attempt, including a rejected custom
+                    // session before the stock Camera2 fallback. Its final error or our
+                    // start deadline is responsible for closing a failed capture.
                     if (valid) observer.onCapturerStarted(success)
-                    if (!success) fail()
                 }
                 override fun onCapturerStopped() {
                     if (valid) fail()
                 }
                 override fun onFrameCaptured(frame: VideoFrame) {
-                    if (valid) observer.onFrameCaptured(frame)
+                    if (!valid) return
+                    if (BuildConfig.TEST_TONE && captureSize.isEmpty())
+                        captureSize = "capture=" + frame.buffer.width + "x" + frame.buffer.height
+                    preview.onFrame(frame)
+                    if (!valid) return
+                    observer.onFrameCaptured(frame)
+                    val request = this@Capture.frame.getAndSet(null) ?: return
+                    if (!valid) return
+                    val sample = runCatching { cameraSample(frame, request.image) }.getOrNull()
+                    if (sample == null || !request.image) {
+                        main.post { if (valid) request.receive(sample?.let { CameraStill(null, it.colors) }) }
+                    } else async({ if (valid) sample.encode() else null }) { result ->
+                        if (valid) request.receive(result.getOrNull())
+                    }
                 }
             })
             if (!valid) return
             val outgoing = maker.createVideoTrack("camera-$token", input).also { track = it }
-            outgoing.addSink { sample ->
-                if (!valid) return@addSink
-                preview.onFrame(sample)
-                val receiver = frame ?: return@addSink
-                frame = null
-                val jpeg = runCatching { cameraJpeg(sample) }.getOrNull()
-                main.post { if (valid) receiver(jpeg) }
+            val sender = checkNotNull(video).sender
+            check(sender.setTrack(outgoing, false))
+            // Let WebRTC reduce the frame rate before dropping fine detail. Never force
+            // a minimum bandwidth at the expense of the voice connection.
+            runCatching {
+                val parameters = sender.parameters
+                parameters.degradationPreference = RtpParameters.DegradationPreference.MAINTAIN_RESOLUTION
+                for (encoding in parameters.encodings) {
+                    encoding.maxFramerate = fps
+                    encoding.maxBitrateBps = if (softwareAvc) 1_500_000 else 3_000_000
+                }
+                sender.setParameters(parameters)
             }
-            check(checkNotNull(video).sender.setTrack(outgoing, false))
-            if (valid) device.startCapture(width, height, 15)
+            if (valid) device.startCapture(if (fullHd) 1920 else 1280, if (fullHd) 1080 else 720, 30)
         }
 
         // A preview alone cannot establish that the encoder is sending video.
@@ -221,7 +265,8 @@ internal class RtcVideo(private val app: Context, private val engine: Executor) 
                         val frames = count("framesSent")
                         if (BuildConfig.TEST_TONE) testCounters = listOf("framesEncoded", "framesSent", "keyFramesEncoded",
                             "packetsSent", "bytesSent", "nackCount", "pliCount", "frameWidth", "frameHeight")
-                            .joinToString(" ") { it + "=" + count(it) }
+                            .joinToString(" ") { it + "=" + count(it) } +
+                            " $captureSize rearSession=" + (rear?.hasSession() == true) + " torch=" + hasTorch
                         main.post {
                             if (!valid) return@post
                             val moving = previous != null && frames > previous && count("bytesSent") > 0L
@@ -250,7 +295,8 @@ internal class RtcVideo(private val app: Context, private val engine: Executor) 
 
         fun close() {
             closed = true
-            frame = null
+            frame.set(null)
+            rear = null
             runCatching { track?.setEnabled(false) }
             runCatching { video?.sender?.setTrack(null, false) }
             runCatching { capturer?.stopCapture() }

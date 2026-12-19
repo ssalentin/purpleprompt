@@ -85,7 +85,7 @@ class EmulatorPeer:
         self.channel = None
         self.main: str | None = None
         self.counters = {k: 0 for k in ("paired", "started", "receivedAudio", "dispatches", "answered", "muted", "resumed", "closed")}
-        self.counters.update(videoFrames=0, videoOffers=0, snapshots=0, mainLaunches=0, mainResumes=0, goodbyeTailMs=0, openingLow=0, openingHigh=0)
+        self.counters.update(videoFrames=0, videoOffers=0, snapshots=0, visualUpdates=0, mainLaunches=0, mainResumes=0, goodbyeTailMs=0, openingLow=0, openingHigh=0)
         self.threads: dict[str, dict[str, Any]] = {}
         self.receipts: dict[str, dict[str, Any]] = {}
         self.pcs: set[RTCPeerConnection] = set()
@@ -272,6 +272,10 @@ class EmulatorPeer:
                     self.counters["answered"] += 1
                     send({"type": "output_transcript.added", "event_id": self._id("evt"),
                           "item": {"id": self._id("out"), "type": "output_transcript", "text": ANSWER_TEXT}})
+            elif typ == "session.context.append" and msg.get("channel") == "commentary":
+                text = " ".join(p.get("text", "") for p in (msg.get("content") or []) if isinstance(p, dict))
+                if text.startswith("CAMERA FACTS.") and "Emulator-Testbild" in text:
+                    self.counters["visualUpdates"] += 1
             elif typ in ("input_audio.pause", "input_audio.resume"):
                 self.counters["muted" if typ.endswith("pause") else "resumed"] += 1
             elif typ == "session.close":
@@ -325,6 +329,8 @@ class EmulatorPeer:
                         frame = await track.recv()
                         if track.kind == "video":
                             self.counters["videoFrames"] += 1
+                            self.counters["videoWidth"] = frame.width
+                            self.counters["videoHeight"] = frame.height
                             continue
                         if probe:
                             import numpy as np

@@ -55,9 +55,10 @@ class ConversationTest {
         Talk.catalog = null
     }
 
-    private fun attachCamera() {
+    private fun attachCamera(automatic: Boolean = false) {
         call.camera.host = object : CameraHost {
             override val visible = true
+            override val automaticChecks = automatic
             override fun authorize(camera: LiveCamera, voice: Boolean, allow: () -> Unit) = allow()
             override fun show(port: CameraPort, lens: Lens) =
                 port.preview(org.robolectric.RuntimeEnvironment.getApplication(), lens)
@@ -79,6 +80,72 @@ class ConversationTest {
         assertEquals(CameraCommand.OFF, CameraCommand.parse("Kamera aus, bitte!"))
         assertEquals(CameraCommand.OFF, CameraCommand.parse("Turn off the camera."))
         assertEquals(CameraCommand.DESCRIBE, CameraCommand.parse("Bild prüfen!"))
+        assertEquals(CameraCommand.LIGHT_ON, CameraCommand.parse("Kameralicht an."))
+        assertEquals(CameraCommand.LIGHT_OFF, CameraCommand.parse("Turn off the camera light."))
+        assertNull(CameraCommand.parse("Mach bitte das Licht an und starte die Kamera"))
+        assertNull(CameraCommand.parse("Camera light on?"))
+    }
+
+    @Test fun automaticFactsStayInLiveAndAreInvalidatedAfterReconnecting() {
+        begin(direct = true)
+        attachCamera(automatic = true)
+        turn("Rückkamera an.")
+        until { call.camera.checks.status == SceneStatus.CURRENT }
+        fun context() = peer.outbound.filter { it.optString("type") == "session.context.append" }
+        val update = context().last()
+        assertEquals("commentary", update.getString("channel"))
+        assertTrue(update.toString().contains("CAMERA FACTS"))
+        assertTrue(update.toString().contains("7248"))
+        assertFalse(context().any { it.toString().contains("rear camera", ignoreCase = true) })
+        peer.video.color += 60
+        turn("Was steht da?", "question")
+        delegate("image", "question")
+        advance(500)
+        until { call.camera.checks.status == SceneStatus.CURRENT }
+        assertEquals(2, peer.video.images)
+        assertEquals("speakable", context().last().getString("channel"))
+        call.network(false)
+        call.network(true)
+        assertTrue(context().last().toString().contains("Camera is OFF"))
+        advance(20000)
+        assertFalse(call.camera.active)
+        assertTrue(api.submitted.isEmpty())
+        assertEquals(2, peer.video.images)
+    }
+
+    @Test fun lightRequiresARearFlashAndCannotSurviveALensChangeOrMute() {
+        begin()
+        attachCamera()
+        val camera = call.camera
+        fun light() = camera.command(CameraCommand.LIGHT_ON, voice = false)
+        turn("Kamera an")
+        light()
+        assertFalse(camera.hasTorch || peer.video.lit)
+        peer.video.flash = false
+        turn("Rückkamera an", "back")
+        light()
+        assertFalse(camera.hasTorch || peer.video.lit)
+        peer.video.flash = true
+        var apply: ((Boolean) -> Unit)? = null
+        peer.video.lightResult = { _, done -> assertNull(apply); apply = done }
+        light()
+        light()
+        assertTrue(camera.changingLight)
+        assertFalse(camera.lightOn)
+        turn("Kamera wechseln", "flip")
+        checkNotNull(apply)(true)
+        assertFalse(camera.changingLight || camera.lightOn || camera.hasTorch)
+        turn("Rückkamera an", "back2")
+        peer.video.lightResult = { _, done -> done(false) }
+        light()
+        assertFalse(camera.lightOn || camera.changingLight)
+        assertTrue(camera.sending && peer.mic)
+        peer.video.lightResult = { on, done -> peer.video.lit = on; done(true) }
+        light()
+        assertTrue(camera.lightOn && peer.video.lit)
+        call.toggleMute()
+        assertFalse(camera.active || camera.lightOn || peer.video.lit)
+        assertTrue(api.submitted.isEmpty())
     }
 
     @Test fun cameraCommandsAndVisualQuestionsNeverBecomeProjectJobs() {

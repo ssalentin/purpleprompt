@@ -33,20 +33,22 @@ Damit ist die Einrichtung abgeschlossen. Die folgenden Abschnitte erklären die 
 
 Die [Übersicht zu GPT-Live 1.2](live-1.2.md) erklärt die Unterschiede zwischen ChatGPT und der API, den Antwortbeginn, die Stimmen und die Videokosten.
 
-Aktualisiere zuerst den Sprachdienst und dann die App. Wähle **GPT-Live 1.2**. Tippe im laufenden Gespräch unten neben dem Mikrofon auf die Kamera und wähle **Mit Sprache und Taste** oder **Nur per Taste**. Android fragt beim ersten Einschalten nach der Berechtigung. Die Auswahl lässt sich unter **Stimme & Gespräch → Kamera** ändern.
+Aktualisiere zuerst den Sprachdienst und dann die App auf **0.9.4**. Wähle **GPT-Live 1.2**. Tippe im Gespräch neben dem Mikrofon auf die Kamera. Wähle **Mit Sprache und Taste** oder **Nur per Taste** und erlaube den Kamerazugriff in Android. Beim ersten Start nach dem Update fragt die App auch bei bestehender Kamerafreigabe nach der automatischen Bildprüfung. Du kannst die Auswahl unter **Stimme & Gespräch → Kamera** ändern.
 
 - **„Kamera an“** öffnet die Frontkamera. Mit **„Rückkamera an“**, **„Frontkamera an“**, **„Kamera wechseln“** oder dem Pfeilsymbol wechselst du die Seite. **„Kamera aus“** oder die Kamerataste beendet die Übertragung.
 - Sobald das erste Bild da ist, öffnet sich der Sprachring und umrahmt die Vorschau. Die Linien reagieren weiter auf deine Stimme und die Antwort. Beim Ausschalten stoppt das Bild sofort. Der Ring zieht sich wieder zusammen. Sind Animationen in Android deaktiviert, wechselt die Ansicht direkt.
-- Das Video geht direkt an OpenAI. Bei der API gilt während der Übertragung der Videotarif. Die Live-Anzeige bestätigt die Übertragung. Das Modell kann Bewegungen oder kleine Schrift übersehen. Über Codex ist die fortlaufende Bilderkennung experimentell.
-- **„Bild prüfen“** sendet im ChatGPT-Modus gezielt ein einzelnes Bild über den gekoppelten Server an eine separate, temporäre Codex-Anfrage. Das nutzt dein Abo. Purple Prompt speichert das Bild nicht und übergibt es keinem Projekt. Es sind höchstens sechs Prüfungen pro Minute möglich.
-- **„Szene beobachten“** oder **1 Min. beobachten** startet eine einminütige Beobachtung. Bei ChatGPT prüft Codex ein erstes Bild und dann bis zu vier deutlich veränderte Ansichten, frühestens zwölf Sekunden nach der vorigen Antwort. Das Handy vergleicht die Farben lokal. Kurzzeitige Ereignisse können entgehen. Die API nutzt den laufenden Videokanal. **„Beobachtung aus“** beendet die Beobachtung und lässt die Kamera an. Ein Kamerawechsel beendet die Beobachtung ebenfalls.
+- Über das Lampensymbol neben dem Kamerawechsel oder mit **„Kameralicht an“** und **„Kameralicht aus“** steuerst du das Dauerlicht einer unterstützten Rückkamera. Die Taste wird gelb, sobald die Kamera das Licht bestätigt. Beim Wechsel zur Frontkamera und beim Beenden geht es aus.
+- Das Video geht direkt an OpenAI. **Live** bestätigt die Übertragung. Die API rechnet zum Videotarif ab und nutzt den laufenden Videokanal für Bildfragen.
+- Mit **Bilder automatisch prüfen** kannst du im ChatGPT-Modus direkt fragen, etwa „Was steht auf dem Schild?“. Die erste Prüfung dauert meist einige Sekunden. **Bild geprüft** zeigt an, dass eine aktuelle Beschreibung vorliegt. Beim Wechsel des Motivs oder der Kamera prüft die App erneut, solange die Kamera an ist. Halte das Handy dafür kurz ruhig.
+- Das Handy vergleicht kleine Vorschaubilder lokal. Für eine Prüfung sendet es ein einzelnes JPEG über den gekoppelten Server an eine temporäre Codex-Anfrage. Maximal sechs Prüfungen pro Minute nutzen dein ChatGPT-Kontingent. Purple Prompt speichert die Bilder nicht und übergibt sie keinem Projekt. Kurze Ereignisse und kleine Details können entgehen.
+- Tippe unten in der Vorschau auf den Bildstatus. **Bild prüfen** fordert gezielt ein Bild an. **Änderungen ansagen** oder **„Szene beobachten“** lässt dir Änderungen mitteilen, bis du die Ansagen beendest, die Kamera wechselst oder ausschaltest. **„Beobachtung aus“** beendet nur die Ansagen. Ohne Automatik startest du jede Prüfung oder Beobachtung selbst.
 - Bei aktiver Kamera beginnen Projektaufträge mit **„T3, …“**. Private Bildfragen bleiben so im Gespräch. Nach dem Einschalten übermittelt die App für den restlichen Anruf keine Gesprächsauszüge als zusätzlichen Projektkontext.
 - Stummschalten, Navigationsansagen, Verbindungsabbrüche, App-Wechsel, Kompaktansicht und Auflegen beenden die Übertragung. Sie startet nie selbstständig neu. Bereits übertragene Bilder können im laufenden Gespräch berücksichtigt werden. Ein neuer Anruf beginnt ohne diese Bilder.
 
 <p align="center">
   <img src="../assets/screens/camera-off.webp" width="31%" alt="Kamerataste neben dem Mikrofon im Gespräch">
   &nbsp;&nbsp;<img src="../assets/screens/camera-consent.webp" width="31%" alt="Freigabe für Sprache oder Tastenbedienung">
-  &nbsp;&nbsp;<img src="../assets/screens/camera-on.webp" width="31%" alt="Vorschau mit simuliertem Testbild und Kamerawechsel">
+  &nbsp;&nbsp;<img src="../assets/screens/camera-on.webp" width="31%" alt="Rückkamera mit simuliertem Testbild, bestätigtem Bildbefund und eingeschaltetem Kameralicht">
 </p>
 
 [In sechs Sekunden vom Sprachring zum Kamerabild und wieder zurück](../assets/purpleprompt-camera.mp4) · Android-Ansicht mit einem simulierten Testmotiv

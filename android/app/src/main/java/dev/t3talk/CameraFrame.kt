@@ -7,37 +7,68 @@ import org.webrtc.VideoFrame
 import org.webrtc.YuvHelper
 import java.io.ByteArrayOutputStream
 import java.nio.ByteBuffer
+import kotlin.math.max
 
-/** One unmirrored, upright JPEG, made in memory only for an explicit image check. */
-internal fun cameraJpeg(sample: VideoFrame): CameraStill {
-    val width = sample.rotatedWidth
-    val height = sample.rotatedHeight
-    require(width in 2..1280 && height in 2..1280 && width % 2 == 0 && height % 2 == 0)
+/** Compare only a small local thumbnail. Read the larger texture only for an actual check. */
+internal fun cameraSample(sample: VideoFrame, includeImage: Boolean): CameraPixels {
+    val small = sample.upright(64, 64)
+    val colors = IntArray(32 * 32 * 3)
+    var index = 0
+    for (row in 0 until 32) for (col in 0 until 32) {
+        val y = 128 * row + 2 * col
+        val uv = 4096 + 64 * row + 2 * col
+        fun value(i: Int) = small[i].toInt() and 255
+        colors[index++] = (value(y) + value(y + 1) + value(y + 64) + value(y + 65)) / 4
+        colors[index++] = value(uv)
+        colors[index++] = value(uv + 1)
+    }
+    if (!includeImage) return CameraPixels(colors)
+    val (w, h) = frameDimensions(sample.buffer.width, sample.buffer.height)
+    val nv21 = sample.upright(w, h)
+    val rotated = sample.rotation % 180 != 0
+    val width = if (rotated) h else w
+    val height = if (rotated) w else h
+    return CameraPixels(colors, nv21, width, height)
+}
+
+/** The native texture has been released before JPEG compression runs on a worker. */
+internal class CameraPixels(
+    val colors: IntArray, private val nv21: ByteArray? = null,
+    private val width: Int = 0, private val height: Int = 0,
+) {
+    fun encode(): CameraStill {
+        val image = YuvImage(checkNotNull(nv21), ImageFormat.NV21, width, height, null)
+        val rect = Rect(0, 0, width, height)
+        val jpeg = ByteArrayOutputStream()
+        for (quality in intArrayOf(92, 83, 70, 55)) {
+            jpeg.reset()
+            check(image.compressToJpeg(rect, quality, jpeg))
+            if (jpeg.size() <= 512 * 1024) return CameraStill(jpeg.toByteArray(), colors)
+        }
+        error("Camera frame exceeds the service limit")
+    }
+}
+
+/** Fit both axes within the service limit, preserving aspect ratio and 4:2:0 alignment. */
+internal fun frameDimensions(width: Int, height: Int): Pair<Int, Int> {
+    require(width >= 2 && height >= 2)
+    val longest = max(1280, max(width, height))
+    fun scale(edge: Int) = (edge * 1280 / longest and -2).coerceAtLeast(2)
+    return scale(width) to scale(height)
+}
+
+private fun VideoFrame.upright(width: Int, height: Int): ByteArray {
     val pixels = width * height
     val i420 = ByteBuffer.allocateDirect(pixels * 3 / 2)
-    val input = checkNotNull(sample.buffer.toI420())
+    val scaled = buffer.cropAndScale(0, 0, buffer.width, buffer.height, width, height)
     try {
-        YuvHelper.I420Rotate(input.dataY, input.strideY, input.dataU, input.strideU, input.dataV,
-            input.strideV, i420, input.width, input.height, sample.rotation)
-    } finally {
-        input.release()
-    }
-    val nv21 = rotatedNv21(i420, pixels)
-    val jpeg = ByteArrayOutputStream()
-    check(YuvImage(nv21, ImageFormat.NV21, width, height, null)
-        .compressToJpeg(Rect(0, 0, width, height), 80, jpeg))
-    require(jpeg.size() <= 512 * 1024)
-    val grid = IntArray(12 * 12 * 3)
-    var index = 0
-    for (row in 0 until 12) for (col in 0 until 12) {
-        val x = (2 * col + 1) * width / 24
-        val y = (2 * row + 1) * height / 24
-        val uv = pixels + y / 2 * width + (x and -2)
-        grid[index++] = nv21[y * width + x].toInt() and 255
-        grid[index++] = nv21[uv].toInt() and 255
-        grid[index++] = nv21[uv + 1].toInt() and 255
-    }
-    return CameraStill(jpeg.toByteArray(), grid)
+        val input = checkNotNull(scaled.toI420())
+        try {
+            YuvHelper.I420Rotate(input.dataY, input.strideY, input.dataU, input.strideU, input.dataV,
+                input.strideV, i420, input.width, input.height, rotation)
+        } finally { input.release() }
+    } finally { scaled.release() }
+    return rotatedNv21(i420, pixels)
 }
 
 /** I420Rotate leaves the output positioned at the V plane. Read Y from the start. */

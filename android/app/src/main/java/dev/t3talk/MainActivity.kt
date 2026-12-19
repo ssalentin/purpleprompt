@@ -878,7 +878,6 @@ class MainActivity : Activity() {
 
         // A ticking clock should never rebind the project, jobs and control row.
         fun renderStatus() {
-            camera.countdown()
             val call = Talk.call
             val catalog = Talk.catalog
             val connected = catalog != null

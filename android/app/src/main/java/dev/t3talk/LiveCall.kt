@@ -61,6 +61,11 @@ internal class LiveCall(
     private val cameraTurns = linkedSetOf<String>()
     private var utterance = ""
     private var visualTurn = false
+    // Helps a question that arrives before the first result. Scene updates themselves
+    // are independent of language and never require a spoken command.
+    private val visualQuestion = Regex(
+        """(?i)\b(siehst|sehen|erkennst|erkennen|lies|lesen|steht (da|hier|auf)|was (ist|sind) (das|hier|da)|welche farbe|wie viele|im bild|vor der kamera|can you (see|read)|what('s| is| are| do you see)|how many|what colou?r|in (the )?(picture|image|frame))\b"""
+    )
     private var cameraEpoch = -1L
     private var localReceipt = -1
     private var latestTurn: String? = null
@@ -230,9 +235,11 @@ internal class LiveCall(
 
     override fun network(connected: Boolean) {
         if (ended) return
+        val recovering = disconnected && connected
         disconnected = !connected
         syncMic()
         if (connected) {
+            if (recovering && camera.used) camera.confirmOff()
             VoiceTiming.mark("dtls")
             if (!navigation) flush()
         } else {
@@ -383,6 +390,8 @@ internal class LiveCall(
                 if (local) {
                     if (command != null && (command == CameraCommand.OFF || eligible && canRecord))
                         camera.command(command)
+                    else if (command == null && eligible && canRecord && camera.sending && visualQuestion.containsMatchIn(e.text))
+                        camera.checks.question()
                     return
                 }
                 val selection = questionTarget ?: Talk.current

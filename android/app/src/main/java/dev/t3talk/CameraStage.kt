@@ -10,7 +10,9 @@ import android.os.SystemClock
 import android.view.Gravity
 import android.view.View
 import android.view.animation.PathInterpolator
+import android.widget.CheckBox
 import android.widget.FrameLayout
+import android.widget.ImageView
 import android.widget.TextView
 
 internal const val REQUEST_CAMERA = 12
@@ -19,6 +21,12 @@ internal const val REQUEST_CAMERA = 12
 internal class CameraStage(private val activity: MainActivity, private val orbit: Orbit) :
     FrameLayout(activity), CameraHost {
     private val flip: View
+    private val torch: ImageView
+    private val scene: TextView
+    private val actions: View
+    private var expanded = false
+    private val shade = 0xe5130f1d.toInt()
+    override val automaticChecks get() = Talk.automaticCamera == true
     private val badge: TextView
     private val describe: TextView
     private val observe: TextView
@@ -54,7 +62,6 @@ internal class CameraStage(private val activity: MainActivity, private val orbit
             addView(starting, LayoutParams(WRAP, WRAP, Gravity.CENTER))
             card.addView(viewport, LayoutParams(WIDE, WIDE))
             card.addView(controls, LayoutParams(WIDE, WIDE))
-            val shade = 0xe5130f1d.toInt()
             val live = line().apply {
                 pad(13, 0)
                 background = rounded(shade, 22)
@@ -63,32 +70,58 @@ internal class CameraStage(private val activity: MainActivity, private val orbit
             badge = live.add(label("", 13, light, true).single(), WRAP)
             badge.accessibilityLiveRegion = ACCESSIBILITY_LIVE_REGION_POLITE
             controls.addView(live, LayoutParams(WRAP, dp(if (compact) 30 else 36), Gravity.TOP or Gravity.START).apply {
-                topMargin = dp(if (compact) 12 else 18); marginStart = dp(14)
+                topMargin = dp(if (compact) 12 else 18)
+                marginStart = dp(14)
+                marginEnd = dp(120) // Two 48dp controls and room for the gaps.
             })
             flip = circle(R.drawable.flip_camera, ui("Kamera wechseln", "Switch camera"), 24, 48, light, shade) {
                 current?.command(CameraCommand.FLIP, voice = false)
             }
-            controls.addView(flip, LayoutParams(dp(48), dp(48), Gravity.TOP or Gravity.END).apply {
+            val switches = line()
+            torch = switches.add(circle(R.drawable.torch_off, "", 23, 48, light, shade) {
+                val camera = current ?: return@circle
+                camera.command(if (camera.lightOn) CameraCommand.LIGHT_OFF else CameraCommand.LIGHT_ON, voice = false)
+            }, 48, 48, end = 6)
+            switches.add(flip, 48, 48)
+            controls.addView(switches, LayoutParams(WRAP, dp(48), Gravity.TOP or Gravity.END).apply {
                 topMargin = dp(if (compact) 5 else 12); marginEnd = dp(if (compact) 6 else 12)
             })
-            val tools = line().apply { gravity = Gravity.CENTER }
+
             fun action(onTap: () -> Unit) = label("", 13, light, true).single().apply {
-                val pill = press(shade, 28)
-                background = if (compact) InsetDrawable(pill, 0, dp(7), 0, dp(7)) else pill
-                pad(if (compact) 10 else 13, 0)
-                maxWidth = dp((resources.configuration.screenWidthDp / 2 - 32).coerceIn(100, 175))
+                background = InsetDrawable(press(shade, 28), 0, dp(5), 0, dp(5))
+                pad(if (compact) 10 else 14, 0)
                 gravity = Gravity.CENTER
                 isFocusable = true
                 setOnClickListener { onTap() }
             }
-            describe = tools.add(action { current?.command(CameraCommand.DESCRIBE, voice = false) }, WRAP, 48, end = 8)
-            observe = tools.add(action {
-                val camera = current ?: return@action
-                camera.command(if (camera.checks.watching) CameraCommand.END_WATCH else CameraCommand.WATCH, voice = false)
-            }, WRAP, 48)
-            controls.addView(tools, LayoutParams(WIDE, WRAP, Gravity.BOTTOM).apply {
+            fun bottom() = LayoutParams(WRAP, dp(48), Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply {
                 bottomMargin = dp(if (compact) 3 else 14)
-            })
+            }
+            scene = action {
+                expanded = true
+                render(current)
+            }.apply {
+                accessibilityLiveRegion = ACCESSIBILITY_LIVE_REGION_POLITE
+                compoundDrawablePadding = dp(8)
+                maxWidth = dp(resources.configuration.screenWidthDp - 64)
+            }
+            controls.addView(scene, bottom())
+            val tools = line().apply { gravity = Gravity.CENTER }
+            actions = tools
+            fun choose(command: CameraCommand?) {
+                expanded = false
+                if (command != null) current?.command(command, voice = false)
+                render(current)
+            }
+            describe = tools.add(action { choose(CameraCommand.DESCRIBE) }, WRAP, 48, end = 6)
+            describe.text = ui("Bild prüfen", "Check image")
+            observe = tools.add(action {
+                choose(if (current?.checks?.watching == true) CameraCommand.END_WATCH else CameraCommand.WATCH)
+            }, WRAP, 48, end = 6)
+            tools.add(circle(R.drawable.close, ui("Optionen schließen", "Close options"), 20, 48, light, shade) {
+                choose(null)
+            }, 48, 48)
+            controls.addView(tools, bottom())
         }
     }
 
@@ -101,36 +134,75 @@ internal class CameraStage(private val activity: MainActivity, private val orbit
         if (camera == null) return
         with(activity) {
             flip.visibility = if (camera.lenses.size > 1) VISIBLE else GONE
-            badge.text = when {
+            val lens = when {
                 !camera.sending -> ui("Kamera startet …", "Starting camera…")
                 camera.lens == Lens.BACK -> ui("Rückkamera · Live", "Rear camera · Live")
                 else -> ui("Frontkamera · Live", "Front camera · Live")
             }
+            badge.contentDescription = lens
+            badge.text = when {
+                !compact -> lens
+                !camera.sending -> ui("Start …", "Starting…")
+                resources.configuration.fontScale > 1.15f || resources.configuration.screenWidthDp < 350 -> "Live"
+                camera.lens == Lens.BACK -> ui("Hinten · Live", "Rear · Live")
+                else -> ui("Vorne · Live", "Front · Live")
+            }
+            torch.visibility = if (camera.hasTorch) VISIBLE else GONE
+            torch.isEnabled = !camera.changingLight
+            torch.alpha = if (camera.changingLight) .55f else 1f
+            torch.contentDescription = if (camera.lightOn) ui("Kameralicht ausschalten", "Turn camera light off")
+                else ui("Kameralicht einschalten", "Turn camera light on")
+            if (torch.tag != camera.lightOn) {
+                torch.tag = camera.lightOn
+                torch.setImageResource(if (camera.lightOn) R.drawable.torch else R.drawable.torch_off)
+                torch.setColorFilter(if (camera.lightOn) ink else light)
+                torch.background = press(if (camera.lightOn) 0xffffdc8c.toInt() else shade, 99)
+            }
             val checks = camera.checks
-            describe.visibility = if (checks.canDescribe && camera.sending && !checks.watching) VISIBLE else GONE
+            val showTools = camera.sending && (checks.canDescribe || camera.mode == "api")
+            scene.visibility = if (showTools && !expanded) VISIBLE else GONE
+            actions.visibility = if (showTools && expanded) VISIBLE else GONE
+            describe.visibility = if (checks.canDescribe) VISIBLE else GONE
             describe.isEnabled = !checks.inspecting
-            describe.text = if (checks.inspecting) ui("Prüfe Bild …", "Checking…") else ui("Bild prüfen", "Check image")
-            observe.visibility = if (camera.sending && (checks.canDescribe || camera.mode == "api")) VISIBLE else GONE
-            observe.isEnabled = !checks.inspecting || checks.watching
+            describe.alpha = if (checks.inspecting) .55f else 1f
+            observe.text = when {
+                checks.watching -> ui("Ansagen aus", "Stop alerts")
+                compact -> ui("Ansagen", "Announce")
+                else -> ui("Änderungen ansagen", "Announce changes")
+            }
             observe.setTextColor(if (checks.watching) pink else light)
             observe.contentDescription = if (checks.watching) ui("Beobachtung aus", "Stop watching") else ui("Szene beobachten", "Watch for changes")
-            countdown()
+            val title = when (checks.status) {
+                SceneStatus.IDLE -> if (checks.watching) ui("Ansagen aktiv", "Alerts on") else ui("Kameraoptionen", "Camera options")
+                SceneStatus.CHECKING -> ui("Prüfe Bild …", "Checking view…")
+                SceneStatus.CURRENT -> if (checks.watching) ui("Bild geprüft · Ansagen an", "View checked · Alerts on")
+                    else ui("Bild geprüft", "View checked")
+                SceneStatus.CHANGED -> ui("Neues Motiv", "View changed")
+                SceneStatus.LIMITED -> ui("Warte auf Bildprüfung", "Waiting to check")
+                SceneStatus.UNAVAILABLE -> ui("Kein aktuelles Bild", "No current view")
+            }
+            if (scene.text != title) {
+                scene.text = title
+                scene.contentDescription = title + " · " + ui("Optionen", "Options")
+                val checked = checks.status == SceneStatus.CURRENT
+                val icon = getDrawable(if (checked) R.drawable.check else R.drawable.video)?.mutate()?.apply {
+                    setTint(if (checked) green else lilac)
+                    setBounds(0, 0, dp(17), dp(17))
+                }
+                val more = getDrawable(R.drawable.down)?.mutate()?.apply {
+                    setTint(soft)
+                    setBounds(0, 0, dp(15), dp(15))
+                }
+                scene.setCompoundDrawablesRelative(icon, null, more, null)
+            }
         }
         resumeGrant()
-    }
-
-    fun countdown() {
-        val checks = current?.checks ?: return
-        if (observe.visibility != VISIBLE) return
-        val title = if (checks.watching) activity.ui("Stopp", "Stop") + " · ${checks.seconds} s"
-            else if (compact) activity.ui("Beobachten", "Watch")
-            else activity.ui("1 Min. beobachten", "Watch for 1 min")
-        if (observe.text != title) observe.text = title
     }
 
     override fun show(port: CameraPort, lens: Lens): CameraPreview {
         val next = port.preview(activity, lens)
         preview = next
+        expanded = false
         rendered = false
         controls.visibility = INVISIBLE
         starting.visibility = VISIBLE
@@ -231,7 +303,8 @@ internal class CameraStage(private val activity: MainActivity, private val orbit
                 activity.requestPermissions(arrayOf(Manifest.permission.CAMERA), REQUEST_CAMERA)
             }
         }
-        if (control != CameraControl.ASK) return request()
+        val needsConsent = camera.checks.canDescribe && Talk.automaticCamera == null
+        if (control != CameraControl.ASK && !needsConsent) return request()
         consent = activity.cameraChoices(camera.mode, camera.checks.canDescribe, { request() }) { consent = null }
     }
 
@@ -258,16 +331,30 @@ internal fun MainActivity.cameraChoices(mode: String?, frameCheck: Boolean, star
     val box = panel.column
     box.add(label(ui("Die Kamera startet immer ausgeschaltet. Wenn du sie einschaltest, geht Livevideo direkt an OpenAI. Stummschalten und Verlassen der Ansicht stoppen die Kamera.",
         "The camera starts off. When you turn it on, live video goes directly to OpenAI. Muting or leaving this screen stops the camera."), 15))
-    if (mode == "chatgpt") {
-        box.add(label(ui("Live-Bilderkennung über Codex ist experimentell.", "Live vision via Codex is experimental."), 14, soft), top = 10)
-        if (frameCheck) box.add(label(ui("„Bild prüfen“ sendet ein Bild über deinen Server an Codex. „Szene beobachten“ sendet für eine Minute bis zu fünf Bilder bei Veränderungen. Beides nutzt dein Abo.",
-            "“Check image” sends one frame through your server to Codex. “Watch for changes” sends up to five frames over one minute. Both use your subscription."), 14, soft), top = 8)
-    } else box.add(label(ui("Die OpenAI API berechnet bei aktiver Kamera den Videotarif.",
-        "The OpenAI API charges the video rate while sharing."), 14, soft), top = 10)
+    val automatic = if (mode == "chatgpt" && frameCheck) {
+        val choice = CheckBox(this).apply {
+            text = ui("Bilder automatisch prüfen", "Check images automatically")
+            setTextColor(light)
+            textSize = 16f
+            typeface = resources.getFont(R.font.manrope)
+            buttonTintList = android.content.res.ColorStateList.valueOf(lilac)
+            isChecked = Talk.automaticCamera ?: true
+            minHeight = dp(48)
+        }
+        box.add(choice, top = 8)
+        box.add(label(ui("Beim Start, bei Motivwechseln und bei Bildfragen sendet dein Handy einzelne Bilder über deinen Server an Codex. Bis zu sechs pro Minute nutzen dein ChatGPT-Kontingent. Ohne Automatik kannst du Bilder über die Kameraoptionen prüfen.",
+            "When sharing starts, the view changes or you ask about the scene, your phone sends individual frames through your server to Codex. Up to six per minute use your ChatGPT allowance. Turn this off to check images manually in camera options."), 14, soft))
+        choice
+    } else {
+        box.add(label(if (mode == "chatgpt") ui("Live-Bilderkennung über Codex ist experimentell.",
+            "Live vision via Codex is experimental.") else ui("Die OpenAI API berechnet bei aktiver Kamera den Videotarif.",
+            "The OpenAI API charges the video rate while sharing."), 14, soft), top = 10)
+        null
+    }
     box.add(label(ui("„Kamera an“ · „Kamera wechseln“ · „Kamera aus“",
         "“Camera on” · “Switch camera” · “Camera off”"), 14, lilac, true), top = 16)
     fun choose(control: CameraControl) {
-        Talk.cameraControl(mode, control)
+        Talk.cameraControl(mode, control, automatic?.isChecked)
         panel.dismiss()
         start?.invoke()
     }

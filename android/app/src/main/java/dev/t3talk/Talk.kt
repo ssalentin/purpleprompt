@@ -64,8 +64,15 @@ internal object Talk {
     fun cameraControl(mode: String?): CameraControl =
         CameraControl.entries.find { it.name == prefs.getString("camera-$mode", null) } ?: CameraControl.ASK
 
-    fun cameraControl(mode: String?, control: CameraControl) {
-        prefs.edit().putString("camera-$mode", control.name).apply()
+    // Older camera permissions covered manual snapshots only. Never infer consent to
+    // automatic checks from an Android permission or the old voice/touch preference.
+    val automaticCamera: Boolean?
+        get() = if (prefs.contains("autoCameraChecks")) prefs.getBoolean("autoCameraChecks", false) else null
+
+    fun cameraControl(mode: String?, control: CameraControl, automatic: Boolean? = null) {
+        prefs.edit().putString("camera-$mode", control.name).apply {
+            if (mode == "chatgpt" && automatic != null) putBoolean("autoCameraChecks", automatic)
+        }.apply()
     }
 
     var speech = Speech()

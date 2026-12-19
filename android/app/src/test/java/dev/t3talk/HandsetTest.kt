@@ -328,6 +328,11 @@ class HandsetTest {
         advance(1200)
         assertEquals(Lens.FRONT, peer.video.started)
         assertTrue(live.camera.sending)
+        until { live.camera.checks.status == SceneStatus.CURRENT }
+        assertEquals(1, peer.video.images)
+        assertTrue(live.camera.checks.automatic)
+        assertTrue(root.hasText("Bild geprüft"))
+        assertFalse(root.text("Bild prüfen").isShown)
         root.capture("camera-on")
         live.event("""{"type":"turn.done","turn":{"role":"user","id":"watch","end_ms":8,"transcript":"Szene beobachten."}}""")
         until { live.camera.checks.watching && !live.camera.checks.inspecting }
@@ -337,8 +342,16 @@ class HandsetTest {
         assertEquals(Lens.BACK, peer.video.started)
         assertFalse(live.camera.checks.watching)
         advance(850)
+        until { live.camera.checks.status == SceneStatus.CURRENT }
         root.capture("camera-back")
+        root.press("Kameralicht einschalten")
+        assertTrue(live.camera.lightOn && peer.video.lit)
+        root.capture("camera-light-on")
+        root.press("Kameralicht ausschalten")
+        assertFalse(live.camera.lightOn || peer.video.lit)
+        root.press("Kameralicht einschalten")
         root.press("Kamera aus")
+        assertFalse(live.camera.lightOn || peer.video.lit)
         assertNull(peer.video.started)
         val mic = root.elements().single { it.contentDescription == "Stummschalten" }
         val camera = root.elements().single { it.contentDescription == "Frontkamera einschalten" }
@@ -385,7 +398,13 @@ class HandsetTest {
         root.press("Switch camera")
         advance(950)
         assertTrue(root.hasText("Rear camera · Live"))
+        until { live.camera.checks.status == SceneStatus.CURRENT }
         root.capture("camera-back-en")
+        spoken("lamp", "Camera light on.")
+        assertFalse(peer.video.lit)
+        root.press("Turn camera light on")
+        assertTrue(peer.video.lit)
+        root.capture("camera-light-on-en")
         spoken("off", "Camera off.")
         assertNull(peer.video.started)
         spoken("on", "Camera on.")
@@ -403,7 +422,7 @@ class HandsetTest {
         val root = start().content()
         screen!!.windowFocusChanged(true)
         withCatalog(api)
-        Talk.cameraControl("chatgpt", CameraControl.TOUCH)
+        Talk.cameraControl("chatgpt", CameraControl.TOUCH, automatic = true)
         shadowOf(app).grantPermissions(Manifest.permission.CAMERA)
         val peer = DemoPeer()
         val live = peer.newCall(api)
@@ -497,7 +516,7 @@ class HandsetTest {
         val root = start().content()
         screen!!.windowFocusChanged(true)
         withCatalog(api)
-        Talk.cameraControl("chatgpt", CameraControl.VOICE)
+        Talk.cameraControl("chatgpt", CameraControl.VOICE, automatic = true)
         shadowOf(app).grantPermissions(Manifest.permission.CAMERA)
         val peer = DemoPeer()
         val live = peer.newCall(api)
@@ -516,8 +535,12 @@ class HandsetTest {
         val start = android.os.SystemClock.elapsedRealtime()
         for (i in 0 until 180) {
             when (i) {
-                29 -> live.event("""{"type":"turn.done","turn":{"role":"user","id":"start","end_ms":967,"transcript":"Kamera an."}}""")
+                29 -> live.event("""{"type":"turn.done","turn":{"role":"user","id":"start","end_ms":967,"transcript":"Rückkamera an."}}""")
                 39 -> checkNotNull(first)()
+                70 -> live.camera.command(CameraCommand.LIGHT_ON, voice = false)
+                71 -> assertTrue(peer.video.lit)
+                113 -> live.camera.command(CameraCommand.LIGHT_OFF, voice = false)
+                114 -> assertFalse(peer.video.lit)
                 135 -> live.event("""{"type":"turn.done","turn":{"role":"user","id":"stop","end_ms":4500,"transcript":"Kamera aus."}}""")
             }
             val level = (.34 + .22 * kotlin.math.sin(.33 * i) + .21 * kotlin.math.sin(.77 * i)).toFloat()
@@ -537,12 +560,49 @@ class HandsetTest {
         assertFalse(live.camera.active)
     }
 
+    @Test fun legacyPermissionNeedsANewChoiceAndManualModeKeepsImagesLocal() {
+        val root = start().content()
+        screen!!.windowFocusChanged(true)
+        withCatalog(api)
+        shadowOf(app).grantPermissions(Manifest.permission.CAMERA)
+        Talk.cameraControl("chatgpt", CameraControl.TOUCH)
+        assertNull(Talk.automaticCamera)
+        val peer = DemoPeer()
+        val live = peer.newCall(api)
+        Talk.call = live
+        live.start()
+        until { live.listening }
+        root.press("Frontkamera einschalten")
+        val consent = ShadowDialog.getLatestDialog()
+        assertTrue(consent.isShowing)
+        assertEquals(0, peer.video.starts)
+        val automatic = consent.content().text("Bilder automatisch prüfen") as android.widget.CheckBox
+        assertTrue(automatic.isChecked)
+        automatic.performClick()
+        assertFalse(automatic.isChecked)
+        consent.content().press("Nur per Taste")
+        screen!!.windowFocusChanged(true)
+        advance(70000)
+        assertTrue(live.camera.sending)
+        assertEquals(false, Talk.automaticCamera)
+        assertEquals(0, peer.video.frames)
+        root.press("Kameraoptionen")
+        root.press("Bild prüfen")
+        until { live.camera.checks.status == SceneStatus.CURRENT }
+        assertEquals(1, peer.video.images)
+        root.press("Kamera aus")
+        root.press("Frontkamera einschalten")
+        advance(1200)
+        assertTrue(live.camera.sending)
+        assertEquals(1, peer.video.images)
+    }
+
     @Test fun cameraPermissionDoesNotSurviveCancellationOrStartByItself() {
         val activity = start()
         screen!!.windowFocusChanged(true)
         withCatalog(api)
         shadowOf(app).denyPermissions(Manifest.permission.CAMERA)
-        Talk.cameraControl("chatgpt", CameraControl.TOUCH)
+        Talk.cameraControl("chatgpt", CameraControl.TOUCH, automatic = true)
         val peer = DemoPeer()
         val live = peer.newCall(api)
         Talk.call = live
@@ -1360,16 +1420,32 @@ class HandsetTest {
         assertTrue("Hang-up must stay visible", button.height >= button.context.dp(48) && coords[1] + button.height <= root.height)
 
         screen!!.windowFocusChanged(true)
-        Talk.cameraControl("chatgpt", CameraControl.TOUCH)
+        Talk.cameraControl("chatgpt", CameraControl.TOUCH, automatic = true)
         shadowOf(app).grantPermissions(Manifest.permission.CAMERA)
         root.press("Frontkamera einschalten")
         advance(850)
         assertTrue(call.camera.sending)
+        until { call.camera.checks.status == SceneStatus.CURRENT }
         root.capture("camera-" + name)
+        root.press("Kamera wechseln")
+        until { call.camera.checks.status == SceneStatus.CURRENT }
+        advance(850)
+        root.press("Kameralicht einschalten")
+        root.capture("camera-light-" + name)
+        val badge = root.elements().single { it.contentDescription == "Rückkamera · Live" } as TextView
+        assertEquals(0, badge.layout.getEllipsisCount(0))
+        val label = android.graphics.Rect()
+        val lamp = android.graphics.Rect()
+        assertTrue((badge.parent as View).getGlobalVisibleRect(label))
+        assertTrue(root.elements().single { it.contentDescription == "Kameralicht ausschalten" }.getGlobalVisibleRect(lamp))
+        assertTrue("The light may not cover the live status", label.right < lamp.left)
+        root.press("Bild geprüft")
+        root.capture("camera-options-" + name)
         val mic = root.elements().single { it.contentDescription == "Stummschalten" }
         val video = root.elements().single { it.contentDescription == "Kamera aus" }
         assertEquals(mic.top + mic.height / 2, video.top + video.height / 2)
-        for (control in listOf(video, mic, root.text("Bild prüfen"), root.text("Beobachten"),
+        for (control in listOf(video, mic, root.text("Bild prüfen"), root.text("Ansagen"),
+                root.elements().single { it.contentDescription == "Kameralicht ausschalten" },
                 root.elements().single { it.contentDescription == "Kamera wechseln" })) {
             val rect = android.graphics.Rect()
             if (control is TextView) assertEquals(0, control.layout.getEllipsisCount(0))
@@ -1377,6 +1453,10 @@ class HandsetTest {
             assertTrue(rect.width() >= root.context.dp(48) && rect.height() >= root.context.dp(48))
             assertTrue(rect.left >= 0 && rect.right <= root.width && rect.bottom <= root.height)
         }
+        root.press("Optionen schließen")
+        root.press("Kamera wechseln")
+        assertFalse(call.camera.hasTorch || call.camera.lightOn)
+        assertTrue(call.listening)
     }
 
     private fun MainActivity.content() = findViewById<ViewGroup>(android.R.id.content).getChildAt(0)

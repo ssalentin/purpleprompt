@@ -224,16 +224,22 @@ def test_camera():
     until("front camera transmitting", lambda: locate("Frontkamera · Live"), 25)
     shot("camera-active")
     video_stats()
-    assert counters()["snapshots"] == 0
-    arm_peer("/camera/check")
+    # No image or watch command. A checked result must reach the conversation silently.
     wait_state("snapshots", 1, 15)
+    wait_state("visualUpdates", 1, 15)
     wait_state("videoFrames", 3, 12)
     video_stats()
+    front = counters()
     arm_peer("/camera/flip")
     until("rear camera transmitting", lambda: locate("Rückkamera · Live"), 25)
     wait_state("videoFrames", counters()["videoFrames"] + 3)
+    wait_state("snapshots", front["snapshots"] + 1, 15)
+    wait_state("visualUpdates", front["visualUpdates"] + 1, 15)
+    video_stats()
+    rear = counters()
     tap("Kamera wechseln")
     until("front camera resumed", lambda: locate("Frontkamera · Live"), 25)
+    wait_state("visualUpdates", rear["visualUpdates"] + 1, 15)
     arm_peer("/camera/off")
     until("voice stopped video", lambda: locate("Frontkamera einschalten"))
     time.sleep(.8)
@@ -242,11 +248,12 @@ def test_camera():
     summary = counters()
     assert summary["videoFrames"] == stopped["videoFrames"], "Camera did not stop"
     assert summary["receivedAudio"] > stopped["receivedAudio"], "Audio stopped with camera"
-    assert summary["started"] == summary["dispatches"] == summary["snapshots"] == 1
+    assert summary["started"] == summary["dispatches"] == 1
+    assert summary["snapshots"] == stopped["snapshots"] and summary["visualUpdates"] >= 3
     arm_peer("/camera/on")
     until("voice restarted video", lambda: locate("Frontkamera · Live"), 25)
     shell("settings", "put", "global", "animator_duration_scale", "0")
-    print("PASS video, JPEG validation, switch and hands-free stop", summary["videoFrames"], flush=True)
+    print("PASS video, automatic JPEG checks on both lenses, switch and hands-free stop", summary["videoFrames"], flush=True)
 
 
 def test_gain():
