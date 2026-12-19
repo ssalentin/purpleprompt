@@ -95,6 +95,18 @@ internal fun MainActivity.diagnostics() {
         box.add(row(R.drawable.speaker, ui("Android-Sprachausgabe", "Android text-to-speech"),
             if (tts) ui("Dienst gefunden", "Service found") else ui("Sprachausgabe installieren oder aktivieren.", "Install or enable text-to-speech."),
             if (tts) green else pink))
+        if (direct) {
+            if (!Talk.hasOpenAiKey) {
+                box.add(row(R.drawable.key, "OpenAI API-Schlüssel",
+                    ui("Nicht hinterlegt · Tippen für GPT-Live & Kamera", "Not configured · Tap for GPT-Live & camera"),
+                    pink) { openAiKeyPanel { diagnostics() } })
+            } else {
+                box.add(row(R.drawable.key, "OpenAI API-Schlüssel",
+                    ui("${Talk.openAiKeyMasked} · Android-Stimme aktiv (kein Kamera-Button)",
+                        "${Talk.openAiKeyMasked} · Android voice active (no camera button)"),
+                    lilac) { voiceMode() })
+            }
+        }
     }
     if (client == null) {
         box.add(row(R.drawable.link, ui("Keine Verbindung eingerichtet", "No connection set up"),

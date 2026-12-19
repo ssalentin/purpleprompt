@@ -345,7 +345,7 @@ class MainActivity : Activity() {
             .onFailure { toast("Bitte öffne die Einrichtungsseite in deinem Browser.") }
     }
 
-    private fun openAiKeyPanel(onSaved: (() -> Unit)? = null) {
+    internal fun openAiKeyPanel(onSaved: (() -> Unit)? = null) {
         val p = open(ui("OpenAI API-Schlüssel", "OpenAI API key"))
         val box = p.column
         val currentMask = Talk.openAiKeyMasked
@@ -571,7 +571,7 @@ class MainActivity : Activity() {
         p.show()
     }
 
-    private fun voiceMode() {
+    internal fun voiceMode() {
         val p = open(ui("Sprachmodus", "Voice mode"))
         val direct = Talk.directConnection
         val needsKey = direct && !Talk.hasOpenAiKey
@@ -1199,9 +1199,43 @@ class MainActivity : Activity() {
         }
 
         private fun renderCostBar(call: LiveCall?, connected: Boolean) {
+            if (connected && Talk.directConnection && !Talk.hasOpenAiKey && call == null) {
+                costBar.visibility = View.VISIBLE
+                costText.text = ui(
+                    "Android-Stimme · Key für GPT-Live & Kamera",
+                    "Android voice · Add key for GPT-Live & camera",
+                )
+                costBadge.text = ui("Einrichten", "Set up")
+                costBadge.setTextColor(lilac)
+                costBadge.visibility = View.VISIBLE
+                costBar.contentDescription = ui(
+                    "OpenAI API-Schlüssel für GPT-Live und Kamera einrichten",
+                    "Set up OpenAI API key for GPT-Live and camera",
+                )
+                costBar.setOnClickListener { openAiKeyPanel { /* return to Home ready for GPT-Live + camera */ } }
+                return
+            }
+            if (connected && Talk.directConnection && Talk.hasOpenAiKey && Talk.androidVoice && call == null) {
+                costBar.visibility = View.VISIBLE
+                costText.text = ui(
+                    "Android-Stimme aktiv · Kein Kamera-Button",
+                    "Android voice active · No camera button",
+                )
+                costBadge.text = "GPT-Live"
+                costBadge.setTextColor(lilac)
+                costBadge.visibility = View.VISIBLE
+                costBar.contentDescription = ui(
+                    "Sprachmodus auf GPT-Live wechseln",
+                    "Switch voice mode to GPT-Live",
+                )
+                costBar.setOnClickListener { voiceMode() }
+                return
+            }
             val show = connected && (Talk.usingDirectOpenAi || Talk.costs.hasRecords()) && call?.camera?.active != true
             costBar.visibility = if (show) View.VISIBLE else View.GONE
             if (!show) return
+            costBar.contentDescription = ui("Kosten und Budgetkontrolle öffnen", "Open costs and budget controls")
+            costBar.setOnClickListener { showCostPanel() }
             val policy = Talk.costs.policy
             val scopeKey = if (policy.currentKeyOnly) Talk.openAiKeyFingerprint else null
             val liveSnap = call?.meterSnapshot()

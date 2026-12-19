@@ -138,21 +138,28 @@ internal class T3Transport(private val device: DeviceCredentials) : DirectTransp
         }
     }
 
-    private fun upstream(payload: JSONObject?): Nothing {
-        val tag = (payload?.optJSONObject("error")?.string("code") ?: payload?.string("code")).orEmpty()
-        if ("not_found" in tag) throw Problem("t3_not_found", "T3 hat diesen Thread nicht gefunden.")
-        if ("denied" in tag || "forbidden" in tag) throw Problem("t3_forbidden", "Bitte die T3-Zugriffsrechte prüfen.")
-        throw Problem("tool", "T3 konnte die Anfrage nicht ausführen. Bitte prüfe die Aufgabe in T3 Code.")
-    }
+    private fun upstream(payload: JSONObject?): Nothing = throw parseUpstreamProblem(payload)
 
     private fun invalid(): Nothing = throw Problem("protocol", "Unerwartete Antwort von T3 Code. Bitte die MCP-Adresse prüfen.")
 
-    private companion object {
+    internal companion object {
         const val VERSION = "2025-06-18"
         const val MAX = 4L * 1024 * 1024
         val json = "application/json".toMediaType()
         val http = OkHttpClient.Builder().connectTimeout(12, TimeUnit.SECONDS).callTimeout(50, TimeUnit.SECONDS)
             .readTimeout(45, TimeUnit.SECONDS).retryOnConnectionFailure(false).followRedirects(false)
             .followSslRedirects(false).build()
+
+        fun parseUpstreamProblem(payload: JSONObject?): Problem {
+            val errorObj = payload?.optJSONObject("error")
+            val tag = (errorObj?.string("code") ?: payload?.string("code")).orEmpty()
+            val msg = (errorObj?.string("message") ?: payload?.string("message")).orEmpty()
+            if ("not_found" in tag) return Problem("t3_not_found", "T3 hat diesen Thread nicht gefunden.")
+            if ("denied" in tag || "forbidden" in tag) return Problem("t3_forbidden", "Bitte die T3-Zugriffsrechte prüfen.")
+            if (msg.contains("modelSelection", ignoreCase = true) || msg.contains("default model", ignoreCase = true)) {
+                return Problem("t3_model_required", "Wähle in den Einstellungen ein Modell für neue Threads.")
+            }
+            return Problem("tool", "T3 konnte die Anfrage nicht ausführen. Bitte prüfe die Aufgabe in T3 Code.")
+        }
     }
 }

@@ -359,4 +359,44 @@ class DirectApiTest {
         assertEquals("/v1/live/sessions", lastPath)
         assertTrue(ans.sdp.startsWith("v=0"))
     }
+
+    @Test fun retriesThreadLaunchWithFavoriteModelWhenProjectHasNoDefaultModel() {
+        val rawError = JSONObject(
+            """{"_tag":"OrchestratorMcpFailure","code":"invalid_request","message":"Pass modelSelection: the project has no default model. orchestrator_capabilities lists providers and models."}""",
+        )
+        val mapped = T3Transport.parseUpstreamProblem(rawError)
+        assertEquals("t3_model_required", mapped.code)
+
+        val launchedArgs = mutableListOf<JSONObject>()
+        val retryMcp = object : DirectTransport {
+            override fun call(name: String, args: JSONObject, cancel: CancellationSignal?): JSONObject {
+                return when (name) {
+                    "t3_project_list" -> obj("projects" to JSONArray(projects.map { obj("id" to it.key, "title" to it.value) }))
+                    "orchestrator_capabilities" -> JSONObject(
+                        """{"runtimeMode":"full-access","providers":[
+                          {"canRunChildTask":true,"providerInstanceId":"owner","models":[
+                            {"id":"first","label":"First"},
+                            {"id":"fav","label":"Favorite","favorite":true}
+                          ]}]}""",
+                    )
+                    "t3_thread_launch" -> {
+                        launchedArgs.add(JSONObject(args.toString()))
+                        if (args.optJSONObject("modelSelection") == null) throw mapped
+                        obj("threadId" to "voice-retry", "runId" to "run-retry")
+                    }
+                    else -> throw AssertionError("Unexpected MCP call: $name")
+                }
+            }
+        }
+        val retryApi = DirectApi(device, state, retryMcp, { revoked = true }, settle = scheduler)
+        retryApi.catalog()
+        val dispatched = retryApi.dispatch("sess-retry", "key-retry", home, "Prüfe die Aufgabe", "", true)
+        assertEquals("voice-retry", dispatched.id)
+        assertEquals(2, launchedArgs.size)
+        assertNull(launchedArgs[0].optJSONObject("modelSelection"))
+        val selected = launchedArgs[1].getJSONObject("modelSelection")
+        assertEquals("owner", selected.getString("instanceId"))
+        assertEquals("fav", selected.getString("model"))
+        assertFalse(selected.has("provider"))
+    }
 }

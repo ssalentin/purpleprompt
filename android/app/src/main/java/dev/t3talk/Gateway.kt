@@ -54,7 +54,7 @@ internal data class Project(val id: String, val title: String) {
 internal data class Agent(
     val provider: String, val model: String, val label: String,
     val levels: List<String> = emptyList(), val defaultLevel: String? = null, val effort: String? = null,
-    val effortId: String? = null,
+    val effortId: String? = null, val favorite: Boolean = false,
 ) {
     val display get() = if (effort == null) label else "$label · $effort"
 }

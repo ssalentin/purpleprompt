@@ -13,7 +13,11 @@ import dev.t3talk.costs.CostPolicy
 import dev.t3talk.costs.CostRecord
 import dev.t3talk.costs.LimitAction
 import dev.t3talk.costs.showCostPanel
+import dev.t3talk.live.ActivatablePeer
+import dev.t3talk.live.InstantConfig
+import dev.t3talk.live.InstantTicket
 import dev.t3talk.live.OpenAiLiveClient
+import dev.t3talk.live.PreparedCall
 import dev.t3talk.security.DeviceCredentials
 import dev.t3talk.security.DeviceStore
 import dev.t3talk.security.OpenAiKeyStore
@@ -295,6 +299,88 @@ class ByokUiTest {
         until { call.listening }
         Talk.notifyUi()
         advance(50)
+        val cameraButton = activity.content().elements().firstOrNull { it.contentDescription == "Frontkamera einschalten" }
+        assertNotNull(cameraButton)
+        assertEquals(View.VISIBLE, cameraButton!!.visibility)
+    }
+
+    @Test fun homeShowsActionableBannerWhenDirectModeLacksOpenAiKey() {
+        val activity = start()
+        val demoApi = DemoApi(subscription = false)
+        Talk.api = demoApi
+        Talk.catalog = demoApi.catalog().copy(
+            mode = "android",
+            voices = listOf("android"),
+            liveModels = emptyList(),
+            liveVideo = false,
+            frameCheck = false,
+            mainThreads = emptyMap(),
+        )
+        Talk.projectId = Talk.catalog!!.defaultProject
+        Talk.notifyUi()
+        advance(50)
+
+        val root = activity.content()
+        val banner = root.elements().firstOrNull {
+            it.contentDescription == "OpenAI API-Schlüssel für GPT-Live und Kamera einrichten"
+        }
+        assertNotNull(banner)
+        assertEquals(View.VISIBLE, banner!!.visibility)
+        assertTrue(root.hasText("Android-Stimme · Key für GPT-Live & Kamera"))
+        assertTrue(root.hasText("Einrichten"))
+        root.capture("home-needs-key")
+
+        assertTrue(banner.performClick())
+        advance(50)
+        val dialog = ShadowDialog.getLatestDialog()
+        assertTrue(dialog.isShowing)
+        assertTrue(dialog.content().hasText("OpenAI API-Schlüssel"))
+        dialog.dismiss()
+    }
+
+    @Test fun instantConnectCallShowsCameraButtonWhenVideoEnabled() {
+        val activity = start()
+        val demoApi = DemoApi(subscription = false)
+        Talk.api = demoApi
+        Talk.catalog = demoApi.catalog().copy(
+            mode = "api",
+            voices = OpenAiLiveClient.voiceIds,
+            liveModels = OpenAiLiveClient.liveModels,
+            liveVideo = true,
+            frameCheck = false,
+            mainThreads = emptyMap(),
+        )
+        Talk.projectId = Talk.catalog!!.defaultProject
+        Talk.chooseVoice("nuri")
+
+        val fakePeer = object : VoicePeer, ActivatablePeer {
+            override val video = DemoCamera()
+            private var listener: VoiceListener? = null
+            override fun prepareOffer(videoRequested: Boolean, dcid: Int?, onOffer: (String) -> Unit, onError: (String) -> Unit) = Unit
+            override fun activate(listener: VoiceListener, answerSdp: String) {
+                this.listener = listener
+                listener.network(true)
+                listener.event("""{"type":"session.started","session":{"model":"gpt-live-1.2"}}""")
+            }
+            override fun discard() = Unit
+            override fun connect() = Unit
+            override fun answer(sdp: String) = Unit
+            override fun send(text: String) = Unit
+            override fun microphone(enabled: Boolean) = Unit
+            override fun shutdown(closeFrame: String?, onFinalEvent: ((String) -> Unit)?) = Unit
+        }
+        val prepared = PreparedCall(
+            peer = fakePeer,
+            ticket = InstantTicket("t1", 9_999_999_999L, "sample-answer"),
+            config = InstantConfig("fp", "nuri", false, LIVE_12, "{}", true, null, 4),
+        )
+        val call = LiveCall(demoApi, "nuri", { error("Should reuse prepared peer") }, {}, {}, preparedCall = prepared)
+        Talk.call = call
+        call.start()
+        until { call.listening }
+        Talk.notifyUi()
+        advance(50)
+
         val cameraButton = activity.content().elements().firstOrNull { it.contentDescription == "Frontkamera einschalten" }
         assertNotNull(cameraButton)
         assertEquals(View.VISIBLE, cameraButton!!.visibility)

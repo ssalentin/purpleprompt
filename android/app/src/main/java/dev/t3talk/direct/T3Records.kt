@@ -56,7 +56,7 @@ internal class T3Records(private val mcp: DirectTransport) {
                     it.string("id") in setOf("thought_level", "reasoningEffort", "effort") && it.texts("values").isNotEmpty()
                 }
                 choices += Agent(instance, name, model.string("label") ?: name, level?.texts("values").orEmpty(),
-                    level?.string("default"), effortId = level?.string("id"))
+                    level?.string("default"), effortId = level?.string("id"), favorite = model.optBoolean("favorite"))
             }
         }
         return choices to (caps.string("runtimeMode") ?: "T3-Standard")

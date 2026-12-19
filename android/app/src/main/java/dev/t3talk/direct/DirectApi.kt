@@ -231,22 +231,20 @@ internal class DirectApi(
             return Dispatch(targetId, sent.string("runId"), "In „$label“ fortgesetzt.", true, project.id,
                 main = isMain, title = label, subject = heading)
         }
-        val model = target.agent?.let { agent ->
-            val known = c.models.firstOrNull { it.provider == agent.provider && it.model == agent.model }
-                ?: throw Problem("model", "Bitte wähle das Modell erneut.")
-            val opts = agent.effort?.let { level ->
-                val field = known.effortId?.takeIf { level in known.levels }
-                    ?: throw Problem("effort", "Bitte wähle die Denkstufe erneut.")
-                obj(field to level)
-            }
-            obj("instanceId" to agent.provider, "provider" to agent.provider, "model" to agent.model, "options" to opts)
-        }
+        val model = target.agent?.let { modelPayload(it, c) }
         val title = taskSubject(message, displayProject(project.title))
-        val result = mcp.call("t3_thread_launch", obj(
+        fun launch(selected: JSONObject?) = mcp.call("t3_thread_launch", obj(
             "projectId" to project.id, "clientRequestId" to key, "message" to message, "title" to title,
             "generateTitle" to true, "workspaceStrategy" to if (project.free) null else obj("type" to "root"),
-            "runtimeMode" to c.access.takeIf { it in supportedModes }, "interactionMode" to "default", "modelSelection" to model,
+            "runtimeMode" to c.access.takeIf { it in supportedModes }, "interactionMode" to "default", "modelSelection" to selected,
         ))
+        val result = if (model != null) launch(model) else try {
+            launch(null)
+        } catch (e: Problem) {
+            if (e.code != "t3_model_required") throw e
+            val fallback = c.models.firstOrNull { it.favorite } ?: c.models.firstOrNull() ?: throw e
+            launch(modelPayload(fallback, c))
+        }
         val thread = result.string("threadId") ?: throw Problem("invalid", "T3 hat keine Thread-ID übermittelt.")
         val run = result.string("runId")
         focusOn(thread)
@@ -255,6 +253,17 @@ internal class DirectApi(
         return Dispatch(thread, run, if (saved) "Gestartet in " + displayProject(project.title) + "."
             else "Der Auftrag läuft. Android konnte den Hauptthread für den nächsten Anruf nicht speichern.",
             true, project.id, scheduled, main = persistent, title = title, subject = heading)
+    }
+
+    private fun modelPayload(agent: Agent, catalog: Catalog): JSONObject {
+        val known = catalog.models.firstOrNull { it.provider == agent.provider && it.model == agent.model }
+            ?: throw Problem("model", "Bitte wähle das Modell erneut.")
+        val opts = agent.effort?.let { level ->
+            val field = known.effortId?.takeIf { level in known.levels }
+                ?: throw Problem("effort", "Bitte wähle die Denkstufe erneut.")
+            obj(field to level)
+        }
+        return obj("instanceId" to agent.provider, "model" to agent.model, "options" to opts)
     }
 
     private fun stop(thread: String, run: String?, key: String): Dispatch {
