@@ -7,6 +7,7 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.view.View
 import android.view.ViewGroup
+import android.widget.EditText
 import android.widget.TextView
 import dev.t3talk.costs.CostPolicy
 import dev.t3talk.costs.CostRecord
@@ -14,6 +15,18 @@ import dev.t3talk.costs.LimitAction
 import dev.t3talk.costs.showCostPanel
 import dev.t3talk.live.OpenAiLiveClient
 import dev.t3talk.security.DeviceCredentials
+import dev.t3talk.security.DeviceStore
+import dev.t3talk.security.OpenAiKeyStore
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
+import java.security.SecureRandom
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Test
@@ -35,6 +48,40 @@ import java.io.File
 class ByokUiTest {
     private val app: Application get() = RuntimeEnvironment.getApplication()
     private var screen: ActivityController<MainActivity>? = null
+    private var savedKeyStore: OpenAiKeyStore? = null
+
+    private fun memoryKeyStore(): OpenAiKeyStore {
+        val storage = object : DeviceStore.KeyValueStorage {
+            var value: String? = null
+            override fun readEnvelope(): DeviceStore.StorageRead =
+                value?.let { DeviceStore.StorageRead.Present(it) } ?: DeviceStore.StorageRead.Empty
+            override fun writeEnvelope(envelope: String): Boolean { value = envelope; return true }
+            override fun clear(): Boolean { value = null; return true }
+        }
+        val box = object : DeviceStore.SecretBox {
+            private var key: SecretKey? = null
+            private val rng = SecureRandom()
+            private fun ensureKey(): SecretKey = key ?: KeyGenerator.getInstance("AES").run {
+                init(256, rng); generateKey().also { key = it }
+            }
+            override fun encrypt(plaintext: ByteArray, aad: ByteArray): DeviceStore.EncryptedBlob {
+                val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+                val iv = ByteArray(12).also(rng::nextBytes)
+                cipher.init(Cipher.ENCRYPT_MODE, ensureKey(), GCMParameterSpec(128, iv))
+                cipher.updateAAD(aad)
+                return DeviceStore.EncryptedBlob(iv, cipher.doFinal(plaintext))
+            }
+            override fun decrypt(blob: DeviceStore.EncryptedBlob, aad: ByteArray): ByteArray? {
+                val k = key ?: return null
+                val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+                cipher.init(Cipher.DECRYPT_MODE, k, GCMParameterSpec(128, blob.iv))
+                cipher.updateAAD(aad)
+                return cipher.doFinal(blob.ciphertextWithTag)
+            }
+            override fun destroyKey() { key = null }
+        }
+        return OpenAiKeyStore(storage, box, OpenAiKeyStore.buildAadForScope("dev.t3talk.test"))
+    }
 
     private fun start(): MainActivity {
         val controller = Robolectric.buildActivity(MainActivity::class.java, Intent(app, MainActivity::class.java).setAction(Intent.ACTION_MAIN)).setup()
@@ -91,11 +138,18 @@ class ByokUiTest {
         Talk.call?.close()
         Talk.call = null
         Talk.previous = null
+        Talk.pendingSetupContinue = false
         Talk.costs.clearHistory()
         Talk.voiceName = null
-        screen?.pause()?.stop()?.destroy()
         Talk.api = null
         Talk.catalog = null
+        if (Talk.hasOpenAiKey) Talk.clearOpenAiKey()
+        Talk.openAiClient = OpenAiLiveClient()
+        savedKeyStore?.let {
+            Talk.keyStore = it
+            savedKeyStore = null
+        }
+        screen?.pause()?.stop()?.destroy()
         Talk.jobs = emptyList()
         Talk.activeCount = 0
         Talk.target = null
@@ -109,10 +163,141 @@ class ByokUiTest {
         val panel = ShadowDialog.getLatestDialog()
         val view = panel.content()
         assertTrue(view.hasText("Direkt mit T3 + OpenAI API  ·  Empfohlen"))
-        assertTrue(view.hasText("1. T3 MCP-Adresse einfügen"))
+        assertTrue(view.hasText("1. Mit T3 Code verbinden"))
+        val mcpInput = view.elements().filterIsInstance<EditText>().firstOrNull { it.hint?.toString() == "https://…/mcp" }
+        assertNotNull(mcpInput)
+        assertTrue(view.hasText("Einfügen"))
+        assertTrue(view.hasText("Mit T3 verbinden"))
         assertTrue(view.hasText("2. OpenAI API-Schlüssel hinterlegen"))
         assertTrue(view.hasText("Sprachdienst (optional · Testphase)"))
         root.capture("setup-api", panel)
+
+        // Direct typing into the field must work without touching the clipboard.
+        mcpInput!!.setText("https://t3.example.org/mcp")
+        view.press("Mit T3 verbinden")
+        val confirm = ShadowDialog.getLatestDialog()
+        assertTrue(confirm.content().hasText("Bei T3 anmelden"))
+        assertTrue(confirm.content().hasText("https://t3.example.org/mcp"))
+        confirm.dismiss()
+    }
+
+    @Test @Config(qualifiers = "de-rDE-w320dp-h568dp-xhdpi")
+    fun onboardingInputRowFitsNarrowPhone() {
+        val activity = start()
+        val root = activity.content()
+        root.press("Purple Prompt einrichten")
+        val panel = ShadowDialog.getLatestDialog()
+        val view = panel.content()
+        val w = activity.resources.displayMetrics.widthPixels
+        val h = activity.resources.displayMetrics.heightPixels
+        view.measure(
+            View.MeasureSpec.makeMeasureSpec(w, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec((h * .85).toInt(), View.MeasureSpec.AT_MOST),
+        )
+        view.layout(0, 0, w, view.measuredHeight)
+        val paste = view.elements().filterIsInstance<TextView>().first { it.text.toString() == "Einfügen" }
+        val connect = view.elements().filterIsInstance<TextView>().first { it.text.toString() == "Mit T3 verbinden" }
+        assertTrue("Paste button must have positive width", paste.width > 0)
+        assertTrue("Connect button must have positive width", connect.width > 0)
+        val pasteRect = android.graphics.Rect()
+        val connectRect = android.graphics.Rect()
+        assertTrue(paste.getGlobalVisibleRect(pasteRect))
+        assertTrue(connect.getGlobalVisibleRect(connectRect))
+        assertTrue(pasteRect.left >= 0 && pasteRect.right <= connectRect.left && connectRect.right <= view.width)
+    }
+
+    @Test fun returnsToSetupStep2AfterDirectT3LoginWithoutApiKey() {
+        val activity = start()
+        val demoApi = DemoApi(subscription = false)
+        Talk.api = demoApi
+        Talk.catalog = demoApi.catalog().copy(
+            mode = "android",
+            voices = listOf("android"),
+            liveModels = emptyList(),
+            liveVideo = false,
+            frameCheck = false,
+            mainThreads = emptyMap(),
+        )
+        Talk.projectId = Talk.catalog!!.defaultProject
+        Talk.pendingSetupContinue = true
+        Talk.notifyUi()
+        advance(50)
+
+        assertFalse(Talk.pendingSetupContinue)
+        val panel = ShadowDialog.getLatestDialog()
+        assertTrue(panel.isShowing)
+        val view = panel.content()
+        assertTrue(view.hasText("1. T3 Code verbunden"))
+        assertTrue(view.hasText("2. OpenAI API-Schlüssel hinterlegen"))
+        assertTrue(view.hasText("Ohne Schlüssel fortfahren (Android-Stimme)"))
+        assertFalse(view.hasText("Sprachdienst (optional · Testphase)"))
+        activity.content().capture("setup-step2", panel)
+
+        view.press("Ohne Schlüssel fortfahren (Android-Stimme)")
+        assertFalse(panel.isShowing)
+        Talk.notifyUi()
+        advance(50)
+        assertFalse(ShadowDialog.getLatestDialog().isShowing)
+    }
+
+    @Test fun savingOpenAiKeyImmediatelyEnablesGptLiveAndCameraButton() {
+        val activity = start()
+        savedKeyStore = Talk.keyStore
+        Talk.keyStore = memoryKeyStore()
+        val fakeHttp = OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                Response.Builder()
+                    .request(chain.request())
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("OK")
+                    .body("""{"id":"gpt-live-1.2"}""".toResponseBody("application/json".toMediaType()))
+                    .build()
+            }
+            .build()
+        Talk.openAiClient = OpenAiLiveClient("https://api.openai.test", fakeHttp)
+        val demoApi = DemoApi(subscription = false)
+        Talk.api = demoApi
+        Talk.catalog = demoApi.catalog().copy(
+            mode = "android",
+            voices = listOf("android"),
+            liveModels = emptyList(),
+            liveVideo = false,
+            frameCheck = false,
+            mainThreads = emptyMap(),
+        )
+        Talk.projectId = Talk.catalog!!.defaultProject
+        Talk.notifyUi()
+        advance(50)
+        assertTrue(Talk.androidVoice)
+        assertFalse(Talk.catalog!!.liveVideo)
+
+        var done = false
+        var savedOk = false
+        Talk.setOpenAiKey("sk-proj-fake1234567890123456") { result ->
+            savedOk = result.isSuccess
+            assertEquals("api", Talk.catalog?.mode)
+            assertTrue(Talk.catalog?.liveVideo == true)
+            assertFalse(Talk.androidVoice)
+            assertEquals(LIVE_12, Talk.speech.model)
+            done = true
+        }
+        until { done }
+        assertTrue(savedOk)
+        assertEquals("api", Talk.catalog?.mode)
+        assertTrue(Talk.catalog?.liveVideo == true)
+        assertFalse(Talk.androidVoice)
+
+        val peer = DemoPeer()
+        val call = peer.newCall(demoApi)
+        Talk.call = call
+        call.start()
+        until { call.listening }
+        Talk.notifyUi()
+        advance(50)
+        val cameraButton = activity.content().elements().firstOrNull { it.contentDescription == "Frontkamera einschalten" }
+        assertNotNull(cameraButton)
+        assertEquals(View.VISIBLE, cameraButton!!.visibility)
     }
 
     @Test fun homeCostBarAndCostPanelRenderCleanlyWithSafeDemoData() {

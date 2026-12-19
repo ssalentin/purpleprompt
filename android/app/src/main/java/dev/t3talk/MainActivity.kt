@@ -21,6 +21,7 @@ import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
 import android.view.WindowInsets
+import android.view.inputmethod.EditorInfo
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.ImageView
@@ -218,6 +219,13 @@ class MainActivity : Activity() {
             confirmPair(data)
             return
         }
+        if (Talk.pendingSetupContinue) {
+            Talk.pendingSetupContinue = false
+            if (Talk.directConnection && !Talk.hasOpenAiKey && Talk.call == null && !Talk.starting) {
+                connect(afterT3Login = true)
+                return
+            }
+        }
         if (compactStart && Talk.call != null && overlayAllowed()) {
             compactStart = false
             moveTaskToBack(true)
@@ -350,11 +358,13 @@ class MainActivity : Activity() {
         ), 14, soft), top = 6)
         val input = EditText(this).apply {
             hint = "sk-proj-…"
+            contentDescription = ui("OpenAI API-Schlüssel", "OpenAI API key")
             setHintTextColor(soft)
             setTextColor(light)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
             typeface = resources.getFont(R.font.plex_mono)
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+            imeOptions = EditorInfo.IME_ACTION_DONE
             isSingleLine = true
             background = rounded(quiet, 16, 0x22ffffff)
             pad(14, 13)
@@ -366,6 +376,7 @@ class MainActivity : Activity() {
             val clip = pastedText()
             if (clip.isNotEmpty()) {
                 input.setText(clip)
+                input.setSelection(clip.length)
                 statusMsg.visibility = View.GONE
             } else {
                 statusMsg.visibility = View.VISIBLE
@@ -396,6 +407,12 @@ class MainActivity : Activity() {
                 })
             }
         }, top = 10)
+        input.setOnEditorActionListener { _, actionId, _ ->
+            if (actionId == EditorInfo.IME_ACTION_DONE || actionId == EditorInfo.IME_ACTION_GO) {
+                saveBtn.performClick()
+                true
+            } else false
+        }
         if (currentMask != null && Talk.call == null) {
             box.add(button(ui("Schlüssel entfernen", "Remove key"), false) {
                 Talk.clearOpenAiKey()
@@ -406,7 +423,7 @@ class MainActivity : Activity() {
         p.show()
     }
 
-    private fun connect() {
+    private fun connect(editMcp: Boolean = false, afterT3Login: Boolean = false) {
         if (Talk.awaitingBrowser) { Talk.cancelLogin(); return }
         if (Talk.pairing || Talk.loading || Talk.starting) return
         if (Talk.call != null) {
@@ -423,46 +440,134 @@ class MainActivity : Activity() {
             "Kein eigener Sprachdienst nötig: Natives Live-Video, Instant Connect und Kostenkontrolle direkt auf dem Handy.",
             "No voice service needed: native live video, Instant Connect and cost controls directly on your phone.",
         ), 14, light), top = 7)
-        val mcpStep = ui("1. T3 MCP-Adresse einfügen", "1. Paste T3 MCP URL") +
-            if (Talk.directConnection) "  ✓" else ""
-        val fallbackError = primary.add(label("", 14, pink), top = 8)
-        fallbackError.visibility = View.GONE
-        primary.add(button(mcpStep, positive = !Talk.directConnection) {
-            runCatching { T3Login.canonical(pastedText()) }.fold(::confirmLogin) {
-                fallbackError.visibility = View.VISIBLE
-                fallbackError.text = ui("Kopiere die vollständige HTTPS-Adresse mit /mcp am Ende.",
-                    "Copy the full HTTPS URL ending in /mcp.")
-            }
-        }, top = 12)
-        val keyStep = ui("2. OpenAI API-Schlüssel hinterlegen", "2. Add OpenAI API key") +
-            if (Talk.hasOpenAiKey) "  ✓" else ""
-        primary.add(button(keyStep, positive = Talk.directConnection && !Talk.hasOpenAiKey) {
-            openAiKeyPanel { connect() }
-        }, top = 8)
-        primary.add(label(ui(
-            "Ohne API-Schlüssel nutzt die Direktverbindung Android-Stimme (abwechselnd sprechen und zuhören).",
-            "Without an API key, direct mode uses Android voice (turn-taking).",
-        ), 13, soft), top = 9)
 
-        val legacy = box.add(line(false).apply { background = rounded(quiet, 22); pad(17, 15) }, top = 16)
-        legacy.add(label(ui("Sprachdienst (optional · Testphase)", "Voice service (optional · legacy)"), 16, light, true))
-        if (BuildConfig.DEFAULT_SERVER.isNotBlank()) {
-            legacy.add(label(ui("Öffne die Einrichtungsseite in deinem privaten Netz und bestätige die Kopplung.",
-                "Open the setup page on your private network and confirm pairing."), 14, soft), top = 6)
-            legacy.add(button(ui("Einrichtungsseite öffnen", "Open pairing page"), false) { openSetup() }, top = 12)
+        if (Talk.directConnection && !editMcp) {
+            val connectedHost = Talk.api?.address
+            val hostDetail = if (!connectedHost.isNullOrBlank())
+                connectedHost + " · " + ui("Tippen zum Ändern", "Tap to change")
+            else ui("Tippen zum Ändern", "Tap to change")
+            primary.add(
+                row(R.drawable.check, ui("1. T3 Code verbunden", "1. Connected to T3 Code"), hostDetail, green, checked = true) {
+                    connect(editMcp = true, afterT3Login = false)
+                },
+                top = 10,
+            )
         } else {
-            legacy.add(label(ui("Verbinde einen vorhandenen Purple-Prompt-Sprachdienst per Kopplungslink.",
-                "Connect an existing Purple Prompt voice service via pairing link."), 14, soft), top = 6)
-        }
-        val error = legacy.add(label("", 14, pink), top = 8)
-        error.visibility = View.GONE
-        legacy.add(button(ui("Kopplungslink einfügen", "Paste pairing link"), false) {
-            runCatching { PairingInput.parse(pastedText()) }.fold(::confirmPair) {
-                error.visibility = View.VISIBLE
-                error.text = ui("Kopiere den vollständigen Link, den der Installer anzeigt.",
-                    "Copy the complete pairing link from the installer.")
+            primary.add(label(ui("1. Mit T3 Code verbinden", "1. Connect to T3 Code"), 15, light, true), top = 12)
+            val mcpInput = EditText(this).apply {
+                hint = "https://…/mcp"
+                contentDescription = ui("T3 MCP-Adresse", "T3 MCP URL")
+                setHintTextColor(soft)
+                setTextColor(light)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+                typeface = resources.getFont(R.font.plex_mono)
+                inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+                imeOptions = EditorInfo.IME_ACTION_GO
+                isSingleLine = true
+                background = rounded(0xff1c1528.toInt(), 16, 0x2cffffff)
+                pad(14, 13)
+                if (Talk.directConnection && !Talk.api?.address.isNullOrBlank()) {
+                    val existing = Talk.api?.address.orEmpty()
+                    setText(existing)
+                    setSelection(existing.length)
+                }
             }
-        }, top = 10)
+            primary.add(mcpInput, WIDE, WRAP, top = 8)
+            val fallbackError = primary.add(label("", 13, pink), top = 8)
+            fallbackError.visibility = View.GONE
+            fun submitMcp() {
+                val raw = mcpInput.text?.toString().orEmpty().trim()
+                if (raw.isEmpty()) {
+                    fallbackError.visibility = View.VISIBLE
+                    fallbackError.text = ui(
+                        "Gib die vollständige HTTPS-Adresse mit /mcp am Ende ein oder tippe auf „Einfügen“.",
+                        "Enter the full HTTPS URL ending in /mcp or tap Paste.",
+                    )
+                    return
+                }
+                runCatching { T3Login.canonical(raw) }.fold(::confirmLogin) {
+                    fallbackError.visibility = View.VISIBLE
+                    fallbackError.text = ui(
+                        "Gib die vollständige HTTPS-Adresse mit /mcp am Ende ein.",
+                        "Enter the full HTTPS URL ending in /mcp.",
+                    )
+                }
+            }
+            mcpInput.setOnEditorActionListener { _, actionId, _ ->
+                if (actionId == EditorInfo.IME_ACTION_GO || actionId == EditorInfo.IME_ACTION_DONE) {
+                    submitMcp()
+                    true
+                } else false
+            }
+            val mcpActions = primary.add(line(), WIDE, WRAP, top = 10)
+            mcpActions.add(button(ui("Einfügen", "Paste"), positive = false) {
+                val clip = pastedText()
+                if (clip.isNotEmpty()) {
+                    mcpInput.setText(clip)
+                    mcpInput.setSelection(clip.length)
+                    fallbackError.visibility = View.GONE
+                } else {
+                    fallbackError.visibility = View.VISIBLE
+                    fallbackError.text = ui("Die Zwischenablage ist leer.", "Clipboard is empty.")
+                }
+            }, WRAP, WRAP, end = 8)
+            mcpActions.add(button(ui("Mit T3 verbinden", "Connect to T3"), positive = !Talk.directConnection) {
+                submitMcp()
+            }, 0, WRAP, weight = 1f)
+        }
+
+        if (Talk.hasOpenAiKey) {
+            primary.add(
+                row(R.drawable.check, ui("2. OpenAI API-Schlüssel gespeichert", "2. OpenAI API key saved"), Talk.openAiKeyMasked, green, checked = true) {
+                    openAiKeyPanel { if (!Talk.directConnection) connect() }
+                },
+                top = 10,
+            )
+            if (Talk.directConnection) {
+                primary.add(button(ui("Fertig", "Done"), positive = true) { p.dismiss() }, top = 10)
+            }
+        } else {
+            primary.add(
+                button(ui("2. OpenAI API-Schlüssel hinterlegen", "2. Add OpenAI API key"), positive = Talk.directConnection) {
+                    openAiKeyPanel { if (!Talk.directConnection) connect() }
+                },
+                top = 12,
+            )
+            if (Talk.directConnection) {
+                primary.add(
+                    button(ui("Ohne Schlüssel fortfahren (Android-Stimme)", "Continue without key (Android voice)"), positive = false) {
+                        p.dismiss()
+                    },
+                    top = 8,
+                )
+            }
+            primary.add(label(ui(
+                "Mit OpenAI API-Schlüssel bekommst du GPT-Live 1.2 und natives Live-Video. Ohne Schlüssel nutzt die Direktverbindung Android-Stimme (nur Audio).",
+                "With an OpenAI API key you get GPT-Live 1.2 and native live video. Without a key, direct mode uses Android voice (audio only).",
+            ), 13, soft), top = 9)
+        }
+
+        if (!afterT3Login) {
+            val legacy = box.add(line(false).apply { background = rounded(quiet, 22); pad(17, 15) }, top = 16)
+            legacy.add(label(ui("Sprachdienst (optional · Testphase)", "Voice service (optional · legacy)"), 16, light, true))
+            if (BuildConfig.DEFAULT_SERVER.isNotBlank()) {
+                legacy.add(label(ui("Öffne die Einrichtungsseite in deinem privaten Netz und bestätige die Kopplung.",
+                    "Open the setup page on your private network and confirm pairing."), 14, soft), top = 6)
+                legacy.add(button(ui("Einrichtungsseite öffnen", "Open pairing page"), false) { openSetup() }, top = 12)
+            } else {
+                legacy.add(label(ui("Verbinde einen vorhandenen Purple-Prompt-Sprachdienst per Kopplungslink.",
+                    "Connect an existing Purple Prompt voice service via pairing link."), 14, soft), top = 6)
+            }
+            val error = legacy.add(label("", 14, pink), top = 8)
+            error.visibility = View.GONE
+            legacy.add(button(ui("Kopplungslink einfügen", "Paste pairing link"), false) {
+                runCatching { PairingInput.parse(pastedText()) }.fold(::confirmPair) {
+                    error.visibility = View.VISIBLE
+                    error.text = ui("Kopiere den vollständigen Link, den der Installer anzeigt.",
+                        "Copy the complete pairing link from the installer.")
+                }
+            }, top = 10)
+        }
         p.show()
     }
 

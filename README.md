@@ -36,10 +36,10 @@ For the simplest setup — **no extra Purple Prompt server, no Node.js and no Co
 2. **Connect directly to T3 Code.**
    - In T3 Code, open **Settings → Sharing & access** and enable the built-in MCP server.
    - Make its `/mcp` endpoint reachable from your phone over private HTTPS (for example via Tailscale Serve / a private reverse proxy or T3 Connect — keep it off the public internet).
-   - In Purple Prompt, tap **Set up Purple Prompt → 1. Paste T3 MCP URL**, verify the host name and approve the access level in your browser.
+   - In Purple Prompt, tap **Set up Purple Prompt**, enter or paste your T3 MCP URL into the input field, tap **Connect to T3**, verify the host name and approve the access level in your browser.
 3. **Add your OpenAI API key *(optional, BYOK)*.**
-   - In your [OpenAI Platform](https://platform.openai.com/api-keys) account, create a **project API key** (`sk-proj-…`, ideally with a monthly spending limit). Never use an organization Admin key (`sk-admin-…`).
-   - In Purple Prompt, tap **2. Add OpenAI API key**, paste the key and tap **Check & save**. The app encrypts it in Android Keystore and runs a free read-only check against `GET /v1/models/gpt-live-1.2` before saving.
+   - After browser approval, Purple Prompt returns directly to step 2. Create a **project API key** (`sk-proj-…`, ideally with a monthly spending limit) in your [OpenAI Platform](https://platform.openai.com/api-keys) account. Never use an organization Admin key (`sk-admin-…`).
+   - Tap **2. Add OpenAI API key**, paste the key and tap **Check & save**. The app encrypts it in Android Keystore, checks `GET /v1/models/gpt-live-1.2` for free and immediately switches to **GPT-Live 1.2** with native live video — or tap **Continue without key (Android voice)** for audio-only turn-taking.
 
 Select a project, tap the microphone and try **“Which projects do I have in T3?”**
 

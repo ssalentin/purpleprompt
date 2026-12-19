@@ -96,6 +96,8 @@ ALTERNATES = {"Bereit": "Ready", "Hauptthread fortsetzen": "Continue main thread
               "Kopplungslink einfügen": "Paste pairing link",
               "Mit diesem Server verbinden": "Pair with this server",
               "Purple Prompt einrichten": "Set up Purple Prompt", "MCP-Adresse einfügen": "Paste MCP URL",
+              "Einfügen": "Paste", "Mit T3 verbinden": "Connect to T3",
+              "Ohne Schlüssel fortfahren (Android-Stimme)": "Continue without key (Android voice)",
               "Im Browser anmelden": "Continue in browser"}
 
 
@@ -457,10 +459,12 @@ def direct_voice(apk):
     shell("am", "start", "-W", "-n", probe + "/.Setup", "-a", probe + ".COPY")
     start_launcher()
     activate("Purple Prompt einrichten")
-    activate("MCP-Adresse einfügen")
+    activate("Einfügen")
+    activate("Mit T3 verbinden")
     activate("Im Browser anmelden")
     wait_state("approved", timeout=50)
     wait_state("directCatalog")
+    activate("Ohne Schlüssel fortfahren (Android-Stimme)")
     until("signed in directly with Android speech", lambda: locate("Telescopes"))
     shot("direct")
     before = counters()

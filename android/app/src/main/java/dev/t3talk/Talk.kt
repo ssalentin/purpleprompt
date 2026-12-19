@@ -22,10 +22,11 @@ import dev.t3talk.security.PairingData
 /** Only preferences, encrypted credentials, cost ledger and encrypted project metadata survive process death. */
 internal object Talk {
     private lateinit var store: DeviceStore
-    private lateinit var keyStore: OpenAiKeyStore
+    internal lateinit var keyStore: OpenAiKeyStore
     private lateinit var prefs: android.content.SharedPreferences
     private var application: Context? = null
-    private val openAiClient = OpenAiLiveClient()
+    internal var openAiClient = OpenAiLiveClient()
+    var pendingSetupContinue = false
     lateinit var costs: CostTracker
         private set
     @Volatile private var cachedOpenAiKey: String? = null
@@ -155,6 +156,16 @@ internal object Talk {
                 phoneFallback = false
                 prefs.edit().putBoolean("phoneFallback", false).apply()
                 markAndroidVoice(false)
+                val current = catalog
+                if (directConnection && current != null && current.mode != "api") {
+                    useCatalog(current.copy(
+                        mode = "api",
+                        voices = OpenAiLiveClient.voiceIds,
+                        liveModels = OpenAiLiveClient.liveModels,
+                        liveVideo = true,
+                        frameCheck = false,
+                    ))
+                }
                 if (directConnection) {
                     refresh(fresh = true)
                 }
@@ -169,6 +180,16 @@ internal object Talk {
         instantManager?.discard()
         runCatching { keyStore.clear() }
         cachedOpenAiKey = null
+        val current = catalog
+        if (directConnection && current != null && current.mode == "api") {
+            useCatalog(current.copy(
+                mode = "android",
+                voices = listOf("android"),
+                liveModels = emptyList(),
+                liveVideo = false,
+                frameCheck = false,
+            ))
+        }
         if (directConnection) {
             markAndroidVoice(true)
             refresh(fresh = true)
@@ -451,6 +472,7 @@ internal object Talk {
                     api = client
                     markAndroidVoice(!hasOpenAiKey)
                     useCatalog(data)
+                    pendingSetupContinue = !hasOpenAiKey
                     notifyUi()
                     refreshJobs()
                     maybeWarmInstantConnect()
@@ -465,6 +487,7 @@ internal object Talk {
         ++epoch
         login = null
         pairing = false
+        pendingSetupContinue = false
         error = null
         attempt.cancel()
         notifyUi()
@@ -473,6 +496,7 @@ internal object Talk {
     fun pair(data: PairingData) {
         if (pairing || call != null || starting) return
         pairing = true
+        pendingSetupContinue = false
         error = null
         val token = ++epoch
         notifyUi()
@@ -517,6 +541,7 @@ internal object Talk {
                 api = null
                 resetCatalog()
                 markAndroidVoice(false)
+                pendingSetupContinue = false
                 error = null
             }, { error = it.display() })
             notifyUi()

@@ -172,6 +172,11 @@ internal class Panel(val host: Activity, title: String) : Dialog(host, android.R
             setGravity(Gravity.BOTTOM)
             setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
             setDimAmount(.58f)
+            @Suppress("DEPRECATION")
+            setSoftInputMode(
+                android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_HIDDEN or
+                    android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE,
+            )
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) setDecorFitsSystemWindows(true)
         }
         setCanceledOnTouchOutside(true)
