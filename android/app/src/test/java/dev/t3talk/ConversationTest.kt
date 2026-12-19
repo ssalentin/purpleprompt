@@ -1023,4 +1023,46 @@ class ConversationTest {
         advance(200)
         assertEquals(listOf("one"), api.regenerated.toList())
     }
+
+    @Test fun apiFarewellWorksAfterPriorUserSpeechWithoutAssistantTurnAndWithEsszett() {
+        // 1. Consecutive user turns with no assistant output in between + German ß spelling.
+        begin(subscription = false, direct = true)
+        apiDelta("Puppenhaus erstmal geheim sein. Die sollen sich da entlang hangeln")
+        advance(1300)
+        apiDelta("Tschüß!")
+        advance(1300)
+        assertTrue("Expected farewell to start after prior user speech + Tschüß", call.finishing)
+        call.playback(.4f)
+        advance(1500)
+        assertEquals(1, ends)
+        assertTrue(api.submitted.isEmpty())
+        assertEquals("session.close", JSONObject(requireNotNull(peer.closed)).getString("type"))
+
+        // 2. Natural farewell phrases including reset right after assistant output (< 1150ms).
+        for (phrase in listOf("Danke dir, tschüss Purple Prompt!", "Bis morgen!", "Gute Nacht!", "Tschö!")) {
+            val before = ends
+            begin(subscription = false, direct = true)
+            apiDelta("Kurze Frage")
+            advance(200)
+            apiOutputDelta("Alles klar!")
+            advance(150) // Shorter than COMMAND_PAUSE; assistant turn must still reset utterance.
+            apiDelta(phrase)
+            advance(1300)
+            assertTrue("Expected farewell for '$phrase'", call.finishing)
+            call.playback(.4f)
+            advance(1500)
+            assertEquals("Expected hang-up for '$phrase'", before + 1, ends)
+            assertTrue(api.submitted.isEmpty())
+        }
+
+        // 3. Non-farewell mentions must never hang up.
+        val beforeNeg = ends
+        begin(subscription = false, direct = true)
+        apiDelta("Wie sagt man Tschüß auf Englisch?")
+        advance(1400)
+        apiDelta("Tschüß ist unser Stichwort")
+        advance(1400)
+        assertFalse(call.finishing)
+        assertEquals(beforeNeg, ends)
+    }
 }

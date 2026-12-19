@@ -391,7 +391,8 @@ internal class LiveCall(
                     farewell?.words(now)
                 }
                 if (finishing) return
-                if (e.user && (lastSpeech == 0L || latestTurn != null || !subscription && now - lastSpeech >= COMMAND_PAUSE)) {
+                if (e.user && (lastSpeech == 0L || latestTurn != null ||
+                        !subscription && (now - lastSpeech >= COMMAND_PAUSE || lastOutputText > lastSpeech))) {
                     if (visualTurn) words.takeRequest()
                     utterance = ""
                     visualTurn = false
@@ -430,8 +431,13 @@ internal class LiveCall(
                             }
                         }
                     }
-                    if (!subscription && hangUp(words.tail())) later(1150) {
-                        if (version == signalCount && hangUp(words.tail())) sayGoodbye(words.tail())
+                    val goodbye = utterance.takeIf(::hangUp) ?: words.tail().takeIf(::hangUp)
+                    if (!subscription && goodbye != null) later(COMMAND_PAUSE) {
+                        val current = utterance.takeIf(::hangUp) ?: words.tail().takeIf(::hangUp)
+                        if (version == signalCount && !finishing && current != null) {
+                            words.takeRequest()
+                            sayGoodbye(current)
+                        }
                     }
                 } else {
                     startedSpeaking = true
@@ -563,13 +569,19 @@ internal class LiveCall(
 
     private fun hangUp(text: String): Boolean {
         if (text.length > 95) return false
-        val phrase = text.lowercase().replace(Regex("[^\\p{L}\\p{N}]+"), " ").trim()
+        val phrase = text.lowercase(java.util.Locale.ROOT)
+            .replace("ß", "ss")
+            .replace(Regex("[^\\p{L}\\p{N}]+"), " ")
+            .trim()
         return hangUpPattern.matches(phrase)
     }
 
     private fun sayGoodbye(text: String) {
         if (ended || finishing) return
-        val phrase = text.lowercase().replace(Regex("[^\\p{L}\\p{N}]+"), " ").trim()
+        val phrase = text.lowercase(java.util.Locale.ROOT)
+            .replace("ß", "ss")
+            .replace(Regex("[^\\p{L}\\p{N}]+"), " ")
+            .trim()
         if (immediateEnd.containsMatchIn(phrase)) { end(null); return }
         val now = SystemClock.elapsedRealtime()
         // The assistant may have started replying before turn.done reached the data channel.
@@ -959,10 +971,10 @@ internal class LiveCall(
         const val COMMAND_PAUSE = 1150L
         val addressesT3 = Regex("""^\s*(?:t\s*(?:3|drei|three))\b[\s,.:!-]+\S""", RegexOption.IGNORE_CASE)
         val immediateEnd = Regex("\\b(?:auflegen|leg(?:e)? (?:jetzt |sofort |bitte )*auf|beenden|beende|stoppe|hang up|end (?:this |the )?call|sofort)\\b")
-        val hangUpPattern = Regex("(?:(?:t3 talk|bitte|okay|ok|danke(?:schön| schoen| schön)?|vielen dank|alles klar|super|perfekt|gut|so|ja|jetzt|sofort|dann|also|und|das war s|das wars|bis dann) )*" +
+        val hangUpPattern = Regex("(?:(?:purple prompt|t3 talk|bitte|okay|ok|danke(?: dir| sehr|schön| schoen| schön)?|vielen dank|alles klar|alles gut|passt|super|prima|perfekt|gut|so|ja|jetzt|sofort|dann|also|und|das war s|das wars|das reicht|fertig|bis dann) )*" +
             "(?:(?:leg(?:e)? (?:jetzt |sofort |bitte )*auf|auflegen|(?:beende|stoppe) (?:bitte )?(?:das |unser |dieses )?" +
             "(?:gespräch|gespraech|telefonat|den anruf)|(?:gespräch|gespraech|anruf) beenden|hang up|end (?:this |the )?call)" +
-            "|tschü+s+(?:i|chen)?|tschue+s+|tsch[au]+|ciao|auf wiedersehen|auf wiederhören|mach s gut|machs gut|bis dann|bis später|goodbye|bye(?: bye)?)" +
-            "(?: (?:jetzt|sofort|bitte|danke|tschüss|tschüssi|ciao|bis dann|bis später|t3 talk|für heute|mach s gut|machs gut))*")
+            "|tschü+ss?(?:i|chen)?|tschue+ss?(?:i|chen)?|tschö+|tschoe+|tsch[au]+|ciao|auf wiedersehen|auf wiederhören|mach s gut|machs gut|bis bald|bis morgen|bis gleich|bis dann|bis später|gute nacht|schönen (?:tag|abend|nachmittag)(?: noch)?|goodbye|bye(?: bye)?|see you(?: later)?)" +
+            "(?: (?:jetzt|sofort|bitte|danke(?: dir)?|tschüss|tschüssi|tschö|ciao|bis bald|bis morgen|bis dann|bis später|gute nacht|noch|purple prompt|t3 talk|für heute|mach s gut|machs gut))*")
     }
 }
