@@ -7,7 +7,7 @@ Binds HTTP and WebRTC UDP sockets strictly to 127.0.0.1 (default port 19131 for
 """
 from __future__ import annotations
 
-import argparse, array, asyncio, hmac, ipaddress, json, math, re, secrets, time, uuid
+import argparse, array, asyncio, base64, hmac, ipaddress, json, math, re, secrets, time, uuid
 from datetime import UTC, datetime
 from fractions import Fraction
 from typing import Any
@@ -16,7 +16,7 @@ from aiohttp import web
 import aioice.ice
 from aiortc import AudioStreamTrack, RTCConfiguration, RTCPeerConnection, RTCSessionDescription
 from aiortc.mediastreams import MediaStreamError
-from av import AudioFrame
+from av import AudioFrame, CodecContext, Packet
 
 PAIR_CODE = "emu_only_1234567890"
 PROJECT_ID, PROJECT_TITLE = "proj-emu", "Android Builds"
@@ -276,6 +276,7 @@ class EmulatorPeer:
                 text = " ".join(p.get("text", "") for p in (msg.get("content") or []) if isinstance(p, dict))
                 if text.startswith("CAMERA FACTS.") and "Emulator-Testbild" in text:
                     self.counters["visualUpdates"] += 1
+                    self.counters["lastView"] = "front" if "green" in text else "rear" if "purple" in text else "unknown"
             elif typ in ("input_audio.pause", "input_audio.resume"):
                 self.counters["muted" if typ.endswith("pause") else "resumed"] += 1
             elif typ == "session.close":
@@ -418,11 +419,19 @@ class EmulatorPeer:
                 "import {cameraFrame} from './server/dist/src/video.js';"
                 "import {readFileSync} from 'node:fs';cameraFrame(JSON.parse(readFileSync(0,'utf8')))",
                 stdin=asyncio.subprocess.PIPE)
-            await checker.communicate(await req.read())
+            request = await req.read()
+            await checker.communicate(request)
             if checker.returncode:
                 return jresp({"error": "invalid"}, 400)
+            # Derive the fixture description from the JPEG instead of guessing the lens
+            # from the command order. No image content or data channel payload is logged.
+            jpeg = base64.b64decode(json.loads(request)["image"])
+            frame, = CodecContext.create("mjpeg", "r").decode(Packet(jpeg))
+            red, green, blue = frame.to_ndarray(format="rgb24").mean(axis=(0, 1))
+            color = "green" if green > max(red, blue) + 15 else "purple" if min(red, blue) > green + 15 else "unknown"
+            self.counters.update(snapshotWidth=frame.width, snapshotHeight=frame.height, snapshotColor=color)
             self.counters["snapshots"] += 1
-            return jresp({"description": "Emulator-Testbild."})
+            return jresp({"description": "Emulator-Testbild " + color + "."})
 
         async def revoke(req: web.Request) -> web.Response:
             self.tokens.discard(req["token"])

@@ -178,6 +178,7 @@ internal class CameraStage(private val activity: MainActivity, private val orbit
                 SceneStatus.CURRENT -> if (checks.watching) ui("Bild geprüft · Ansagen an", "View checked · Alerts on")
                     else ui("Bild geprüft", "View checked")
                 SceneStatus.CHANGED -> ui("Neues Motiv", "View changed")
+                SceneStatus.MOVING -> ui("Kurz ruhig halten", "Hold still briefly")
                 SceneStatus.LIMITED -> ui("Warte auf Bildprüfung", "Waiting to check")
                 SceneStatus.UNAVAILABLE -> ui("Kein aktuelles Bild", "No current view")
             }

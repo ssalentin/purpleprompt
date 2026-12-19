@@ -37,16 +37,47 @@ internal class CameraPixels(
     private val width: Int = 0, private val height: Int = 0,
 ) {
     fun encode(): CameraStill {
-        val image = YuvImage(checkNotNull(nv21), ImageFormat.NV21, width, height, null)
-        val rect = Rect(0, 0, width, height)
-        val jpeg = ByteArrayOutputStream()
-        for (quality in intArrayOf(92, 83, 70, 55)) {
-            jpeg.reset()
-            check(image.compressToJpeg(rect, quality, jpeg))
-            if (jpeg.size() <= 512 * 1024) return CameraStill(jpeg.toByteArray(), colors)
+        val jpeg = boundedCameraJpeg(checkNotNull(nv21), width, height) { bytes, w, h, quality, output ->
+            YuvImage(bytes, ImageFormat.NV21, w, h, null).compressToJpeg(Rect(0, 0, w, h), quality, output)
         }
-        error("Camera frame exceeds the service limit")
+        return CameraStill(jpeg, colors)
     }
+}
+
+/** Keep all available detail in normal light. If sensor noise defeats even the lowest
+ * quality, average adjacent samples once instead of discarding the check. This affects
+ * the isolated still only, never the preview or the WebRTC sender. */
+internal fun boundedCameraJpeg(
+    source: ByteArray, width: Int, height: Int,
+    compress: (ByteArray, Int, Int, Int, ByteArrayOutputStream) -> Boolean,
+): ByteArray {
+    val output = ByteArrayOutputStream()
+    fun attempt(bytes: ByteArray, w: Int, h: Int): ByteArray? {
+        for (quality in intArrayOf(92, 83, 70, 55)) {
+            output.reset()
+            if (compress(bytes, w, h, quality, output) && output.size() in 1..512 * 1024)
+                return output.toByteArray()
+        }
+        return null
+    }
+    attempt(source, width, height)?.let { return it }
+    val w = width / 2 and -2
+    val h = height / 2 and -2
+    require(w > 0 && h > 0)
+    val smaller = ByteArray(w * h * 3 / 2)
+    fun value(i: Int) = source[i].toInt() and 255
+    fun mean(i: Int, step: Int) = ((value(i) + value(i + step) + value(i + width) +
+        value(i + width + step) + 2) / 4).toByte()
+    for (row in 0 until h) for (col in 0 until w)
+        smaller[row * w + col] = mean(2 * (row * width + col), 1)
+    // Keep interleaved V and U independent. Each channel has half the luma resolution.
+    for (row in 0 until h / 2) for (col in 0 until w step 2) {
+        val i = width * height + 2 * (row * width + col)
+        val out = w * h + row * w + col
+        smaller[out] = mean(i, 2)
+        smaller[out + 1] = mean(i + 1, 2)
+    }
+    return checkNotNull(attempt(smaller, w, h)) { "Camera frame exceeds the service limit" }
 }
 
 /** Fit both axes within the service limit, preserving aspect ratio and 4:2:0 alignment. */

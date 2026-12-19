@@ -47,6 +47,32 @@ class CameraChecksTest {
         assertEquals(2 to 1280, frameDimensions(2, 2000))
     }
 
+    @Test fun imageBudgetKeepsNormalFramesAndAveragesNoisyLumaAndChromaSeparately() {
+        val source = ByteArray(24) { (it * 10).toByte() }
+        var attempts = 0
+        val large = ByteArray(512 * 1024 + 1)
+        val small = boundedCameraJpeg(source, 4, 4) { pixels, width, height, _, out ->
+            attempts++
+            if (width == 4) out.write(large)
+            else {
+                assertEquals(2, width)
+                assertEquals(2, height)
+                assertArrayEquals(byteArrayOf(25, 45, 105, 125, 190.toByte(), 200.toByte()), pixels)
+                out.write(42)
+            }
+            true
+        }
+        assertEquals(5, attempts)
+        assertArrayEquals(byteArrayOf(42), small)
+        val atLimit = boundedCameraJpeg(source, 4, 4) { pixels, _, _, quality, out ->
+            assertSame(source, pixels)
+            assertEquals(92, quality)
+            out.write(large, 0, 512 * 1024)
+            true
+        }
+        assertEquals(512 * 1024, atLimit.size)
+    }
+
     @Test fun autoStartsSilentlyAndChangesStillWorkAfterOneMinute() {
         val camera = checks()
         advance(60000)
@@ -224,6 +250,28 @@ class CameraChecksTest {
         assertTrue(differentView(reference, scene))
         val color = IntArray(reference.size) { if (it % 3 == 2) 146 else 90 }
         assertTrue(differentView(reference, color))
+    }
+
+    @Test fun panningUsesOnlyLocalThumbnailsUntilANewSceneSettles() {
+        val camera = checks()
+        camera.begin(true)
+        until { camera.status == SceneStatus.CURRENT }
+        source.color = 125
+        advance(900)
+        assertEquals(SceneStatus.CHANGED, camera.status)
+        repeat(150) { index ->
+            source.color = if (index % 2 == 0) 30 else 125
+            advance(450)
+            assertEquals(SceneStatus.MOVING, camera.status)
+        }
+        assertEquals(1, source.images)
+        assertTrue(guidance.last().contains("CAMERA PENDING"))
+        read = { "The stable view." }
+        advance(450)
+        until { camera.status == SceneStatus.CURRENT }
+        assertEquals(2, source.images)
+        assertTrue(guidance.last().contains("The stable view"))
+        camera.stop()
     }
 
     @Test fun smallHandMovementKeepsTheSameViewButMovingAnObjectRechecks() {

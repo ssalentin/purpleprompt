@@ -7,7 +7,7 @@ import org.json.JSONObject
 import kotlin.math.abs
 
 internal class CameraStill(val jpeg: ByteArray?, val colors: IntArray)
-internal enum class SceneStatus { IDLE, CHECKING, CURRENT, CHANGED, LIMITED, UNAVAILABLE }
+internal enum class SceneStatus { IDLE, CHECKING, CURRENT, CHANGED, MOVING, LIMITED, UNAVAILABLE }
 
 /** Small local YUV samples, including chroma. Ignore minor exposure and autofocus fluctuations. */
 internal fun differentView(previous: IntArray, current: IntArray): Boolean {
@@ -156,12 +156,12 @@ internal class CameraChecks(
                     answer = true
                     priority = true
                 }
-                changed()
+                changed(sample.colors)
             } else schedule(900) { poll() }
         }
     }
 
-    private fun changed() {
+    private fun changed(view: IntArray) {
         verified = null
         display(SceneStatus.CHANGED)
         if (!continuous && !answer) {
@@ -169,8 +169,20 @@ internal class CameraChecks(
             return
         }
         guidance("CAMERA PENDING. Scene changed. Forget prior camera facts. Wait for a new check, never guess.")
-        // Let the new view settle. Capture it then, never enqueue intermediate pictures.
-        schedule(450, ::checkFrame)
+        settle(view)
+    }
+
+    // Never spend the remaining checks on a pan. Compare local thumbnails until
+    // the caller steadies the camera, then request the next full-resolution frame.
+    private fun settle(view: IntArray) {
+        schedule(450) {
+            read(false) { next ->
+                if (differentView(view, next.colors)) {
+                    display(SceneStatus.MOVING)
+                    settle(next.colors)
+                } else checkFrame()
+            }
+        }
     }
 
     private fun checkFrame() {
@@ -219,7 +231,7 @@ internal class CameraChecks(
                 }
                 // During the round trip the phone may have moved without changing lenses.
                 read(false) compare@{ latest ->
-                    if (differentView(colors, latest.colors)) return@compare changed()
+                    if (differentView(colors, latest.colors)) return@compare changed(latest.colors)
                     verified = colors
                     lastCheck = now()
                     failures = 0
@@ -271,7 +283,7 @@ internal class CameraChecks(
             read(false) { view ->
                 if (differentView(failedView, view.colors)) {
                     failures = 0
-                    changed()
+                    changed(view.colors)
                 } else waitForChange(failedView)
             }
         }

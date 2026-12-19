@@ -230,6 +230,7 @@ def test_camera():
     wait_state("videoFrames", 3, 12)
     video_stats()
     front = counters()
+    assert front["lastView"] == "front", "Expected green front camera card"
     arm_peer("/camera/flip")
     until("rear camera transmitting", lambda: locate("Rückkamera · Live"), 25)
     wait_state("videoFrames", counters()["videoFrames"] + 3)
@@ -237,9 +238,11 @@ def test_camera():
     wait_state("visualUpdates", front["visualUpdates"] + 1, 15)
     video_stats()
     rear = counters()
+    assert rear["lastView"] == "rear", "Expected purple rear camera card"
     tap("Kamera wechseln")
     until("front camera resumed", lambda: locate("Frontkamera · Live"), 25)
     wait_state("visualUpdates", rear["visualUpdates"] + 1, 15)
+    assert counters()["lastView"] == "front", "Stale image after switching back"
     arm_peer("/camera/off")
     until("voice stopped video", lambda: locate("Frontkamera einschalten"))
     time.sleep(.8)
