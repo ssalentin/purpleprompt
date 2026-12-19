@@ -444,4 +444,28 @@ class DirectApiTest {
         )
         assertTrue("Should stay concise: $rambling", rambling.length <= 52 && !rambling.contains('…'))
     }
+
+    @Test fun regenerateTitleCallsThreadUpdateAndIgnoresUnsupportedServerErrors() {
+        val updateCalls = mutableListOf<JSONObject>()
+        var fail = false
+        val regenMcp = object : DirectTransport {
+            override fun call(name: String, args: JSONObject, cancel: CancellationSignal?): JSONObject {
+                if (name == "t3_thread_update") {
+                    updateCalls.add(JSONObject(args.toString()))
+                    if (fail) throw Problem("t3_error", "unsupported")
+                    return obj("status" to "ok")
+                }
+                return mcp.call(name, args, cancel)
+            }
+        }
+        val regenApi = DirectApi(device, state, regenMcp, { revoked = true }, settle = scheduler)
+        assertTrue(regenApi.regenerateTitle("thread-1"))
+        assertEquals("thread-1", updateCalls.single().string("threadId"))
+        assertEquals("regenerate_title", updateCalls.single().string("action"))
+
+        fail = true
+        assertFalse(regenApi.regenerateTitle("thread-1"))
+        regenApi.revoke()
+        assertFalse(regenApi.regenerateTitle("thread-1"))
+    }
 }

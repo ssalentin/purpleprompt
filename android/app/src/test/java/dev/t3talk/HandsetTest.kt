@@ -727,9 +727,9 @@ class HandsetTest {
         val layout = root.text(question).layout
         assertTrue(layout.lineCount in 1..2)
         assertEquals(0, layout.getEllipsisCount(layout.lineCount - 1))
-        root.press("1 läuft · 1 fertig")
+        root.press("1 läuft")
         val list = ShadowDialog.getLatestDialog().content()
-        assertTrue(list.hasText("Termine für heute"))
+        assertFalse("Same-thread prior run must not appear as a duplicate row", list.hasText("Termine für heute"))
         list.press(question)
         val details = ShadowDialog.getLatestDialog().content()
         until { details.hasText("Hier weitersprechen") }

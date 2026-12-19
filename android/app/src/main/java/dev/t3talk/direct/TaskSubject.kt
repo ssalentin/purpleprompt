@@ -122,7 +122,7 @@ private fun isBareConfirmation(text: String): Boolean {
 }
 
 private fun cleanConcise(text: String): String {
-    var result = redactPrivate(text).replace(Regex("""\s+"""), " ").trim()
+    var result = redactPrivate(text).replace(Regex("""\s+"""), " ").replaceFirst(Regex("""^[?.!,;:\s]+"""), "").trim()
     result = result.replaceFirst(micCheckAndLead, "")
     result = result.replaceFirst(preamble, "")
     while (leadIn.containsMatchIn(result)) result = result.replaceFirst(leadIn, "")

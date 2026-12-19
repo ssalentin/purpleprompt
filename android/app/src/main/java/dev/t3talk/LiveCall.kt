@@ -84,6 +84,7 @@ internal class LiveCall(
     private val words = TranscriptWindow()
     val jobs = ConversationJobs()
     private val watches = mutableMapOf<ConversationJobs.Key, Watch>()
+    private val regeneratedRuns = mutableSetOf<String>()
     private var startedSpeaking = false
     private var inputFrames = 0
     private var interruptedSpeech = false
@@ -689,6 +690,7 @@ internal class LiveCall(
             !direct && target.threadMode == null -> words.context()
             else -> ""
         }
+        val titleContext = context.ifBlank { if (message.trim().length <= 48) words.context() else "" }
         localVisualContext = false
         words.markDispatched()
         if (target.threadMode == "side" && session == conversation) {
@@ -712,7 +714,7 @@ internal class LiveCall(
                     Talk.refreshJobs()
                     val refiner = titleRefiner
                     if (refiner != null && it.subject != "Zugangsdaten") {
-                        async({ refiner(message, context) }) { titleResult ->
+                        async({ refiner(message, titleContext) }) { titleResult ->
                             val refined = titleResult.getOrNull()?.takeIf { s -> s.isNotBlank() } ?: return@async
                             if (Talk.call === this@LiveCall || Talk.previous === jobs) {
                                 if (jobs.refineSubject(it.id, watch.key.run ?: it.runId, refined)) {
@@ -768,6 +770,17 @@ internal class LiveCall(
                     hint = if (job.waiting) "Rückfrage · " + job.project else job.state + " · " + job.project
                     feedback(w.delegation, if (phone != null) answer else job.project + " · " + job.model + ". " + answer, true)
                     Talk.refreshJobs()
+                    if (job.status == "completed" && !job.waiting && jobs.subjectOf(job) != "Zugangsdaten") {
+                        val runKey = "${job.id}:${job.runId.orEmpty()}"
+                        if (regeneratedRuns.add(runKey)) {
+                            async({ api.regenerateTitle(job.id) }) { regenResult ->
+                                if (regenResult.getOrNull() == true) {
+                                    jobs.markTitleRegenerated(job.id)
+                                    main.postDelayed({ if (Talk.paired) Talk.refreshJobs() }, 3500L)
+                                }
+                            }
+                        }
+                    }
                 } else {
                     val line = job.activity.lastOrNull()?.text
                     if (!line.isNullOrBlank() && line != w.lastUpdate) {

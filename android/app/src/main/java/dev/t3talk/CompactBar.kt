@@ -107,7 +107,7 @@ internal class CompactBar(
         val project = Talk.target?.title ?: Talk.catalog?.project(Talk.projectId) ?: "GPT-Live"
         val clock = if (elapsed == null) project else String.format(Locale.ROOT, "%s · %02d:%02d", project, elapsed / 60, elapsed % 60)
         if (subtitle.text != clock) subtitle.text = clock
-        val work = call?.let { WorkStatus.current(it.jobs.entries, it.sending, Talk.catalog) }
+        val work = call?.let { WorkStatus.current(it.jobs.threads, it.sending, Talk.catalog) }
         val visible = work?.takeUnless { call?.navigation == true || call?.buffered == true }
         val info = when {
             call == null -> Talk.error ?: project

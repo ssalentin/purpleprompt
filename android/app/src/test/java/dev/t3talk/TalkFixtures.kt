@@ -11,6 +11,7 @@ internal class DemoApi(val subscription: Boolean = true) : TalkApi {
     override val address = "https://talk.example.org"
     val submitted = CopyOnWriteArrayList<Pair<Selection, String>>()
     val contexts = CopyOnWriteArrayList<String>()
+    val regenerated = CopyOnWriteArrayList<String>()
     val conversations = CopyOnWriteArrayList<String>()
     val jobs = listOf(
         job("one", "Build für Android prüfen", "Purple Prompt", "Gemini Neon", "running"),
@@ -60,6 +61,10 @@ internal class DemoApi(val subscription: Boolean = true) : TalkApi {
     }
     override fun setMain(projectId: String, threadId: String?) {
         if (threadId == null) mainThreads.remove(projectId) else mainThreads[projectId] = threadId
+    }
+    override fun regenerateTitle(thread: String): Boolean {
+        regenerated += thread
+        return true
     }
     override fun interrupt(job: Job) { result = job.copy(status = "interrupted") }
     override fun revoke() { revoked = true }

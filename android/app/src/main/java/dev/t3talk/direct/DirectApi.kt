@@ -286,6 +286,14 @@ internal class DirectApi(
         return Dispatch(null, null, text, false, source = "mcp")
     }
 
+    override fun regenerateTitle(thread: String): Boolean {
+        if (closed || thread.isBlank()) return false
+        return runCatching {
+            mcp.call("t3_thread_update", obj("threadId" to thread, "action" to "regenerate_title"))
+            true
+        }.getOrDefault(false)
+    }
+
     override fun interrupt(job: Job) {
         ensureOpen()
         stop(job.id, job.runId, id())

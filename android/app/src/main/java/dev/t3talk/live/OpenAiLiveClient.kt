@@ -71,7 +71,7 @@ internal class OpenAiLiveClient(
     ): String? {
         if (apiKey.isBlank() || message.isBlank()) return null
         if (containsCredentials(message) || (context.isNotBlank() && containsCredentials(context))) return null
-        val safeMessage = redactPrivate(message.trim()).take(700)
+        val safeMessage = redactPrivate(message.replaceFirst(Regex("""^[?.!,;:\s]+"""), "").trim()).take(700)
         val safeContext = redactPrivate(context.trim()).take(700)
         if (safeMessage.none(Char::isLetterOrDigit)) return null
         val userContent = if (safeContext.isNotEmpty()) {

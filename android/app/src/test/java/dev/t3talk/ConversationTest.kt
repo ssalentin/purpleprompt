@@ -944,4 +944,83 @@ class ConversationTest {
         assertEquals(1, calls)
         assertEquals("Zugangsdaten", call.jobs.entries.first().taskTitle)
     }
+
+    @Test fun projectSwitchHandlesTrailingProjectNaturalVerbsAndSttFuzzyMatch() {
+        begin(subscription = false, direct = true)
+        val extra = api.catalog().copy(
+            projects = api.catalog().projects + Project("wichtel", "weihnachtswichtel"),
+        )
+        Talk.catalog = extra
+        api.fetchProjects = { extra }
+
+        val phrases = listOf(
+            "Wechsle zum Weihnachtswichtel-Projekt",
+            "Wechsel ich zu Weihnachts-Ich-Spiel-Projekt",
+            "Kannst du bitte auf das Weihnachtswichtel Projekt umschalten?",
+            "Kannst du auf Weihnachtswichtel umswitchen?",
+            "Switch to weihnachtswichtel project",
+        )
+        for (phrase in phrases) {
+            val requested = ProjectSwitch.requested(phrase, extra)
+            assertNotNull("Expected switch request for '$phrase'", requested)
+            val matched = ProjectSwitch.matches(requested!!, extra)
+            assertEquals("Expected unique match for '$phrase' (extracted='$requested')",
+                listOf("wichtel"), matched.map { it.id })
+        }
+        assertEquals(listOf("wichtel"), ProjectSwitch.matches("Das Weihnachtswichtel-Projekt", extra).map { it.id })
+
+        // Negatives remain untouched.
+        assertNull(ProjectSwitch.requested("Wechsle zu Branch main", extra))
+        assertNull(ProjectSwitch.requested("Geh auf die Webseite", extra))
+        assertNull(ProjectSwitch.requested("Prüfe den Build im Projekt Webshop", extra))
+        assertTrue(ProjectSwitch.matches("Unbekannt", extra).isEmpty())
+
+        // Full LiveCall API-mode switch using the exact real-phone STT transcript.
+        Talk.chooseProject("personal")
+        apiDelta("Wechsel ich zu Weihnachts-Ich-Spiel-Projekt")
+        advance(1250)
+        until { Talk.projectId == "wichtel" }
+        assertTrue("Voice switch must not dispatch a T3 job", api.submitted.isEmpty())
+    }
+
+    @Test fun shortFollowUpPassesPriorContextToTitleRefinerWithoutLeakingItToT3() {
+        var refinerMsg = ""
+        var refinerCtx = ""
+        begin(subscription = false, direct = true, refiner = { msg, ctx ->
+            refinerMsg = msg
+            refinerCtx = ctx
+            if (msg.contains("Montag")) "Termine am Montag" else "Termine für morgen"
+        })
+        apiDelta("Hallo, welche Termine habe ich morgen")
+        advance(1250)
+        call.submit("Hallo, welche Termine habe ich morgen", direct = true)
+        until { api.submitted.size == 1 }
+        assertEquals("", api.contexts[0])
+
+        apiDelta("? Und am Montag")
+        advance(1250)
+        call.submit("? Und am Montag", target = Selection("personal", null, "two"), direct = true)
+        until { api.submitted.size == 2 && refinerMsg == "? Und am Montag" }
+        assertEquals("T3 direct context must stay empty for non-camera follow-up", "", api.contexts[1])
+        assertTrue("Title refiner should receive prior turn context, got: $refinerCtx",
+            refinerCtx.contains("welche Termine habe ich morgen"))
+        assertEquals("Termine am Montag", call.jobs.entries.first().taskTitle)
+    }
+
+    @Test fun completedRunTriggersTitleRegenerationOnceAndSkipsCredentials() {
+        begin(subscription = false, direct = true)
+        val completedOne = api.jobs.first { it.id == "one" }.copy(status = "completed")
+        api.result = completedOne
+        call.submit("Erstelle eine Schatzkarte.", direct = true)
+        until { api.regenerated.size == 1 }
+        assertEquals(listOf("one"), api.regenerated.toList())
+
+        val completedTwo = api.jobs.first { it.id == "two" }.copy(status = "completed")
+        api.result = completedTwo
+        api.receiptSubject = "Zugangsdaten"
+        call.submit("Mein Passwort ist geheim.", target = Selection("shop", null, "two"), direct = true)
+        until { call.jobs.entries.any { it.id == "two" && !it.live } }
+        advance(200)
+        assertEquals(listOf("one"), api.regenerated.toList())
+    }
 }

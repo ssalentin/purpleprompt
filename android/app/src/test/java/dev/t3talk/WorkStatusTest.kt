@@ -143,4 +143,40 @@ class WorkStatusTest {
         assertEquals("Frühstück für Sonntag planen", jobs.entries.single().taskTitle)
         assertTrue(jobs.spoken().contains("Frühstück für Sonntag planen"))
     }
+
+    @Test fun threadViewCollapsesSameThreadRunsAndAdoptsRegeneratedTitle() {
+        val jobs = ConversationJobs()
+        val first = Dispatch(run.id, "run-a", "Start", true, run.projectId, main = true,
+            title = "Wechsel bestätigt", subject = "Wechsel bestätigt")
+        val second = Dispatch(run.id, "run-b", "Weiter", true, run.projectId, main = true,
+            title = "Wechsel bestätigt", subject = "Brief 19 planen")
+        val keyA = jobs.accepted(first, "Wechsel bestätigt", Selection(run.projectId, null))
+        val keyB = jobs.accepted(second, "Wechsel bestätigt", Selection(run.projectId, null))
+        jobs.observed(keyA, run.copy(runId = "run-a", status = "completed"))
+        jobs.observed(keyB, run.copy(runId = "run-b", status = "running"))
+
+        // Two runs in one thread collapse to a single thread row and count.
+        assertEquals(2, jobs.entries.size)
+        assertEquals(1, jobs.threads.size)
+        assertEquals("1 läuft", jobs.threadSummary)
+        assertEquals("Brief 19 planen", jobs.threads.single().taskTitle)
+
+        // A second distinct thread counts separately.
+        val otherKey = jobs.accepted(Dispatch(other.id, "run-c", "Start", true, other.projectId,
+            title = "Build prüfen", subject = "Build prüfen"), "Build prüfen", Selection(other.projectId, null))
+        jobs.observed(otherKey, other.copy(runId = "run-c", status = "running"))
+        assertEquals(2, jobs.threads.size)
+        assertEquals("2 laufen", jobs.threadSummary)
+
+        // Regenerated T3 title replaces stale run subject (but never "Zugangsdaten").
+        jobs.markTitleRegenerated(run.id)
+        jobs.refreshTitles(listOf(run.copy(title = "Weihnachtswichtel: Brief 19 & Schatzsuche")))
+        assertEquals("Weihnachtswichtel: Brief 19 & Schatzsuche", jobs.threads.first { it.id == run.id }.taskTitle)
+
+        val secret = Dispatch("secret-thread", "run-s", "Start", true, run.projectId, title = "Alt", subject = "Zugangsdaten")
+        jobs.accepted(secret, "Alt", Selection(run.projectId, null))
+        jobs.markTitleRegenerated("secret-thread")
+        jobs.refreshTitles(listOf(run.copy(id = "secret-thread", title = "Passwort-Thread")))
+        assertEquals("Zugangsdaten", jobs.threads.first { it.id == "secret-thread" }.taskTitle)
+    }
 }

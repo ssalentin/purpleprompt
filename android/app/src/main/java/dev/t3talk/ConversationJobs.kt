@@ -7,7 +7,26 @@ internal class ConversationJobs {
     data class Key(val thread: String, val run: String?)
     private val byRun = linkedMapOf<Key, Job>()
     private val checks = mutableMapOf<Key, VoiceCheck>()
+    private val regeneratedThreads = mutableSetOf<String>()
     val entries get() = byRun.values.toList().asReversed()
+    val threads: List<Job> get() {
+        val grouped = linkedMapOf<String, MutableList<Job>>()
+        for (job in entries) {
+            grouped.getOrPut(job.id) { mutableListOf() }.add(job)
+        }
+        return grouped.values.map { runs ->
+            // `runs` is newest-first. Prefer attention > active > failed/unknown > newest finished.
+            runs.minByOrNull { run ->
+                when {
+                    run.waiting -> 0
+                    run.phase == JobPhase.RUNNING -> 1
+                    run.phase == JobPhase.WAITING -> 2
+                    run.phase == JobPhase.FAILED || run.phase == JobPhase.UNKNOWN -> 3
+                    else -> 4
+                }
+            } ?: runs.first()
+        }
+    }
     val size get() = byRun.size
     var revision = 0
         private set
@@ -90,18 +109,27 @@ internal class ConversationJobs {
         return byRun.filter { (key, job) -> job.live && key !in visible }.keys.toList()
     }
 
+    fun markTitleRegenerated(thread: String) {
+        if (thread.isNotBlank()) regeneratedThreads.add(thread)
+    }
+
     /** Dashboard metadata may change after a native title job or auto-settle. Status
      * during a call still comes exclusively from its per-run observer. */
     fun refreshTitles(rows: List<Job>) {
         val threads = rows.associateBy { it.id }
+        val consumed = mutableSetOf<String>()
         byRun.entries.forEach { entry ->
             val old = entry.value
             val latest = threads[old.id] ?: return@forEach
-            if (old.title != latest.title || old.settled != latest.settled) {
-                entry.setValue(old.copy(title = latest.title, settled = latest.settled))
+            val adoptTitle = old.id in regeneratedThreads && old.subject != "Zugangsdaten"
+            if (old.title != latest.title || old.settled != latest.settled || (adoptTitle && old.subject != latest.title)) {
+                val nextSubject = if (adoptTitle && old.title != latest.title) latest.title else old.subject
+                if (adoptTitle && old.title != latest.title) consumed.add(old.id)
+                entry.setValue(old.copy(title = latest.title, settled = latest.settled, subject = nextSubject))
                 revision++
             }
         }
+        regeneratedThreads.removeAll(consumed)
     }
 
     fun refresh(rows: List<Job>) {
@@ -119,8 +147,11 @@ internal class ConversationJobs {
         }
     }
 
-    val summary: String get() {
-        val counts = byRun.values.groupingBy { it.phase }.eachCount()
+    val summary: String get() = formatSummary(byRun.values)
+    val threadSummary: String get() = formatSummary(threads)
+
+    private fun formatSummary(items: Collection<Job>): String {
+        val counts = items.groupingBy { it.phase }.eachCount()
         val running = counts[JobPhase.RUNNING] ?: 0
         val waiting = counts[JobPhase.WAITING] ?: 0
         val done = counts[JobPhase.FINISHED] ?: 0

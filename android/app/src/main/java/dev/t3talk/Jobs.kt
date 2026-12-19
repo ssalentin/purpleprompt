@@ -50,7 +50,7 @@ internal class Jobs(private val host: MainActivity) {
                 page = 0
                 revision = conversation.revision
                 results.removeAllViews()
-                val items = conversation.entries
+                val items = conversation.threads
                 if (items.isEmpty()) {
                     results.add(label(ui("Hier erscheinen die Aufträge aus diesem Gespräch. Andere T3-Threads findest du unter „Alle Projekte“.", "Tasks from this call will appear here. See All projects for other T3 threads."), 15, soft), top = 18)
                 } else {

@@ -241,9 +241,9 @@ internal data class CallNotice(val title: String, val summary: String, val line:
                 else -> "Purple Prompt · Im Gespräch"
             }
             val route = call?.route.orEmpty()
-            val work = call?.let { WorkStatus.current(it.jobs.entries, it.sending, Talk.catalog) }
+            val work = call?.let { WorkStatus.current(it.jobs.threads, it.sending, Talk.catalog) }
                 ?: return CallNotice(title, route, route, route)
-            val summary = if (call.jobs.size == 0) "Übergabe an T3" else call.jobs.summary
+            val summary = if (call.jobs.threads.isEmpty()) "Übergabe an T3" else call.jobs.threadSummary
             val line = listOf(work.action, work.actor).filter { it.isNotBlank() }.joinToString(" · ")
             val details = listOf(line, work.title.take(100), summary, route).distinct()
                 .filter { it.isNotBlank() }.joinToString("\n")

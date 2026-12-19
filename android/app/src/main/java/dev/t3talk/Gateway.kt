@@ -174,6 +174,7 @@ internal interface TalkApi {
         detail(thread, run)
     fun dispatch(session: String, key: String, target: Selection, message: String, context: String, direct: Boolean = false): Dispatch
     fun setMain(projectId: String, threadId: String?)
+    fun regenerateTitle(thread: String): Boolean = false
     fun interrupt(job: Job): Unit
     fun revoke(): Unit
 }

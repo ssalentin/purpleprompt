@@ -82,8 +82,8 @@ internal class WorkPanel(context: Context, private val open: () -> Unit) : Linea
     }
 
     fun render(call: LiveCall?, session: ConversationJobs?, error: String?) {
-        val work = WorkStatus.current(session?.entries.orEmpty(), call?.sending == true, Talk.catalog)
-        val head = session?.let { context.summaryOf(it) }?.takeUnless { call?.sending == true && session.size == 0 }
+        val work = WorkStatus.current(session?.threads.orEmpty(), call?.sending == true, Talk.catalog)
+        val head = session?.let { context.summaryOf(it) }?.takeUnless { call?.sending == true && session.threads.isEmpty() }
             ?: context.callLabel(if (call?.sending == true) "Neuer Auftrag" else "Aufträge und Verlauf")
         if (head != summary.text) summary.text = head
         val note = error ?: if (work == null) call?.hint?.takeIf { it.isNotBlank() && it != head } else null

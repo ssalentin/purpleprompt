@@ -71,8 +71,8 @@ internal fun Context.callLabel(label: String): String {
 }
 
 internal fun Context.summaryOf(jobs: ConversationJobs): String {
-    if (!english) return jobs.summary
-    val counts = jobs.entries.groupingBy { it.phase }.eachCount()
+    if (!english) return jobs.threadSummary
+    val counts = jobs.threads.groupingBy { it.phase }.eachCount()
     val labels = mapOf(JobPhase.RUNNING to "running", JobPhase.WAITING to "waiting", JobPhase.FINISHED to "done",
         JobPhase.STOPPED to "stopped", JobPhase.FAILED to "failed", JobPhase.UNKNOWN to "unknown")
     return labels.mapNotNull { (phase, word) -> counts[phase]?.let { "$it $word" } }
