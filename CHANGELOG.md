@@ -17,7 +17,7 @@ No changes yet.
 ### Android app (APK)
 
 - For the complete camera update, install service 0.9.4 first and then install **Purple-Prompt.apk** over your current Android app. Pairing and settings stay in place. Basic camera transport requires service 0.9.2 or newer. Android voice and direct connections to T3 Code remain audio-only.
-- Switch on the camera and ask about the view. With **Check images automatically** enabled, the phone checks the first view and significant changes for as long as you share. Existing users also get this choice. The status shows when a check is ready. Tap it for a manual check or spoken updates. [#13](https://github.com/ssalentin/purpleprompt/issues/13)
+- Switch on the camera and ask about the view. With **Check images automatically** enabled, the phone checks the first view and significant changes for as long as you share. Existing users also get this choice. Questions asked during camera startup can use the first checked view. The status shows when a check is ready. Tap it for a manual check or spoken updates. [#13](https://github.com/ssalentin/purpleprompt/issues/13)
 - The preview now uses the camera before network scaling, up to 1080p on supported phones. Hardware-encoded video targets up to 720p. Noisy still images can shrink to fit the image check limit without affecting the preview. Actual quality depends on the device and connection. [#17](https://github.com/ssalentin/purpleprompt/issues/17)
 - Tap the light beside the camera switch or say “Camera light on” or “Camera light off” on supported rear cameras. Switching to the front camera or stopping video releases the light. [#17](https://github.com/ssalentin/purpleprompt/issues/17)
 

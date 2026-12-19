@@ -113,6 +113,29 @@ class ConversationTest {
         assertEquals(2, peer.video.images)
     }
 
+    @Test fun visualQuestionsDuringCameraStartupFollowOnlyTheRequestedView() {
+        begin(direct = true)
+        attachCamera(automatic = true)
+        peer.video.ready = false
+        turn("Kamera an")
+        turn("Was siehst du?", "beforeVideo")
+        assertTrue(call.camera.active && !call.camera.sending)
+        assertEquals(0, peer.video.images)
+        peer.video.callback!!.invoke(true)
+        until { call.camera.checks.status == SceneStatus.CURRENT }
+        val result = peer.outbound.last()
+        assertTrue(result.toString().contains("7248"))
+        assertEquals("speakable", result.getString("channel"))
+        turn("Kamera wechseln", "rear")
+        turn("Was halte ich in der Hand?", "anotherQuestion")
+        turn("Kamera wechseln", "front")
+        peer.video.callback!!.invoke(true)
+        until { call.camera.checks.status == SceneStatus.CURRENT }
+        assertEquals("commentary", peer.outbound.last().getString("channel"))
+        assertEquals(2, peer.video.images)
+        assertTrue(api.submitted.isEmpty())
+    }
+
     @Test fun lightRequiresARearFlashAndCannotSurviveALensChangeOrMute() {
         begin()
         attachCamera()

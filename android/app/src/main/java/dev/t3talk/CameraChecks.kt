@@ -63,9 +63,10 @@ internal class CameraChecks(
     private val continuous get() = automatic || watching
     val inspecting get() = request != null || status == SceneStatus.CHECKING
 
-    fun begin(allowAutomatic: Boolean) {
+    fun begin(allowAutomatic: Boolean, answerFirst: Boolean = false) {
         if (!canDescribe || !allowAutomatic || !visible()) return
         automatic = true
+        answer = answerFirst
         priority = true
         checkFrame()
     }
