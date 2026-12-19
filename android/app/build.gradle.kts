@@ -12,8 +12,8 @@ android {
         minSdk = 26
         targetSdk = 36
         buildConfigField("boolean", "TEST_TONE", "false")
-        versionCode = 20
-        versionName = "0.10.0-rc.6"
+        versionCode = 21
+        versionName = "0.10.0-rc.7"
         val gateway = providers.gradleProperty("talkServer").orNull.orEmpty().trimEnd('/')
         require(gateway.isEmpty() || Regex("https://[a-zA-Z0-9._:/-]+").matches(gateway))
         buildConfigField("String", "DEFAULT_SERVER", "\"$gateway\"")

@@ -468,4 +468,16 @@ class DirectApiTest {
         regenApi.revoke()
         assertFalse(regenApi.regenerateTitle("thread-1"))
     }
+
+    @Test fun refreshProjectsOnlySkipsCapabilitiesAndPreservesModelsAndAccess() {
+        val initial = api.catalog()
+        assertEquals(initial.models, api.catalog().models)
+        calls.clear()
+        projects["new-proj"] = "New Project"
+        val updated = api.refreshProjectsOnly()
+        assertEquals(listOf("t3_project_list"), calls.map { it.first })
+        assertTrue(updated.projects.any { it.id == "new-proj" && it.title == "New Project" })
+        assertEquals(initial.models, updated.models)
+        assertEquals(initial.access, updated.access)
+    }
 }

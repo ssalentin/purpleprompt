@@ -527,6 +527,7 @@ internal class OpenAiLiveClient(
             "Delegation policy:",
             if (direct) directPolicy else conversationalPolicy,
             "In T3 Code heißen die Gespräche „Threads“. Typische Begriffe sind Projekt, Thread, Agent und MCP.",
+            "Projektwechsel und Fragen zur Projektliste übernimmt die App über T3. Behaupte niemals, keine Projektliste zu haben, sondern warte auf die Rückmeldung der App.",
             nativeVideoRules.takeIf { video },
         ).joinToString("\n")
 

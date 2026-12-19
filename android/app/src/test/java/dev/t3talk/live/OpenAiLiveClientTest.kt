@@ -65,6 +65,7 @@ class OpenAiLiveClientTest {
         assertEquals("speech", payload.getJSONObject("wake_policy").getString("type"))
         assertEquals(30, payload.getInt("idle_timeout_s"))
         assertTrue(payload.getString("instructions").contains("Kameraregeln"))
+        assertTrue(payload.getString("instructions").contains("Projektliste"))
     }
 
     @Test fun validateKeyUsesReadOnlyModelEndpoint() {

@@ -421,7 +421,8 @@ internal class LiveCall(
                     }
                     // Free conversation may never delegate a navigation command. Consume
                     // the completed API fragments once, even if a handoff arrives later.
-                    if (!subscription && (awaitingProject || ProjectSwitch.requested(utterance, Talk.catalog) != null)) {
+                    if (!subscription && (awaitingProject || ProjectSwitch.requested(utterance, Talk.catalog) != null ||
+                            Talk.target == null && ProjectSwitch.asksForProjectList(utterance))) {
                         val conversation = session
                         later(COMMAND_PAUSE) {
                             if (version == signalCount && localReceipt != version && !finishing && !hangUp(utterance) &&
@@ -513,7 +514,8 @@ internal class LiveCall(
                     val waitingForTurn = subscription && now - start < 2000
                     val pause = when {
                         subscription -> 1300L
-                        awaitingProject || ProjectSwitch.requested(utterance, Talk.catalog) != null -> COMMAND_PAUSE
+                        awaitingProject || ProjectSwitch.requested(utterance, Talk.catalog) != null ||
+                            ProjectSwitch.asksForProjectList(utterance) -> COMMAND_PAUSE
                         else -> 520L
                     }
                     val stillTalking = lastSpeech > 0 && now - lastSpeech < pause
@@ -536,19 +538,27 @@ internal class LiveCall(
                         if (queued == 0 && busy == 0) feedback(e.id, "Die Bitte kam nicht vollständig an. Bitte kurz nachfragen.", true)
                         return
                     }
+                    val effectiveRequest = if (!subscription &&
+                        ProjectSwitch.requested(request, Talk.catalog) == null &&
+                        !ProjectSwitch.asksForProjectList(request) &&
+                        utterance.isNotBlank() &&
+                        (ProjectSwitch.requested(utterance, Talk.catalog) != null ||
+                            ProjectSwitch.asksForProjectList(utterance))
+                    ) utterance else request
                     // Missing finals cannot authorize a camera start. In subscription mode, any
                     // visual turn stays out of project dispatch unless addressed to T3; in API
                     // mode, actionable/task requests about what is on camera flow to T3 with context.
                     val cameraRestricted = (camera.active || visualTurn) &&
-                        !addressesT3.containsMatchIn(request) &&
-                        !awaitingProject && ProjectSwitch.requested(request, Talk.catalog) == null
-                    if (CameraCommand.parse(request) != null ||
+                        !addressesT3.containsMatchIn(effectiveRequest) &&
+                        !awaitingProject && ProjectSwitch.requested(effectiveRequest, Talk.catalog) == null &&
+                        !ProjectSwitch.asksForProjectList(effectiveRequest)
+                    if (CameraCommand.parse(effectiveRequest) != null ||
                         !subscription && CameraCommand.parse(utterance) != null ||
-                        cameraRestricted && (subscription || isPureVisualQuestion(request))) return
-                    if (hangUp(request)) { sayGoodbye(request); return }
+                        cameraRestricted && (subscription || isPureVisualQuestion(effectiveRequest))) return
+                    if (hangUp(effectiveRequest)) { sayGoodbye(effectiveRequest); return }
                     if (subscription && turnId == null) anonymousReceipt = signalCount
                     questionTarget = null
-                    submit(request, target.copy(autoSettle = Talk.autoSettle), conversation, e.id, direct)
+                    submit(effectiveRequest, target.copy(autoSettle = Talk.autoSettle), conversation, e.id, direct)
                 }
                 // ChatGPT supplies a final, correlated transcript. Wake on that exact event.
                 // Keep the quiet-window fallback for a missing final event or API fragments.
@@ -635,12 +645,43 @@ internal class LiveCall(
         modeChanged()
     }
 
+    private fun availableProjects(catalog: Catalog, subset: List<Project> = catalog.projects): String =
+        subset.sortedWith(compareBy<Project> { it.free }.thenBy { it.title.lowercase(java.util.Locale.ROOT) })
+            .joinToString(", ") { displayProject(it.title) }
+            .take(700)
+
+    private fun respondWithProjectList(delegation: String?, switching: Boolean) {
+        val ticket = Any()
+        projectLookup = ticket
+        fun answer() {
+            val catalog = Talk.catalog ?: run {
+                hint = "Keine Projektliste verfügbar."
+                feedback(delegation, "Keine Projektliste verfügbar.", true)
+                Talk.notifyUi()
+                return
+            }
+            val names = availableProjects(catalog)
+            val count = catalog.projects.size
+            hint = if (count == 1) "1 Projekt verfügbar" else "$count Projekte verfügbar"
+            val head = if (count == 1) "In T3 ist 1 Projekt verfügbar: $names."
+                else "In T3 sind $count Projekte verfügbar: $names."
+            val spoken = if (switching) "$head Zu welchem Projekt möchtest du wechseln?" else head
+            feedback(delegation, spoken, true)
+            Talk.notifyUi()
+        }
+        Talk.refreshProjects { _ ->
+            if (ended || finishing || Talk.call !== this || projectLookup !== ticket) return@refreshProjects
+            projectLookup = null
+            answer()
+        }
+    }
+
     private fun switchProject(name: String, delegation: String?) {
         awaitingProject = true
         projectLookup = null
-        fun reply(text: String) {
+        fun reply(text: String, spoken: String = text) {
             hint = text
-            feedback(delegation, text, true)
+            feedback(delegation, spoken, true)
             Talk.notifyUi()
         }
         fun resolve(refresh: Boolean) {
@@ -648,23 +689,41 @@ internal class LiveCall(
             val matches = ProjectSwitch.matches(name, catalog)
             val project = matches.singleOrNull()
             when {
-                name.isBlank() -> reply("Zu welchem Projekt möchtest du wechseln?")
+                name.isBlank() -> reply(
+                    "Zu welchem Projekt möchtest du wechseln?",
+                    "Zu welchem Projekt möchtest du wechseln? Verfügbare Projekte: ${availableProjects(catalog)}.",
+                )
                 project != null -> {
                     Talk.chooseProject(project.id)
                     pendingProjectView = true
                     reply("Gewechselt zu ${catalog.project(project.id)}.")
                 }
-                matches.isNotEmpty() -> reply("Mehrere Projekte passen. Bitte wähle das Projekt in der App.")
+                matches.isNotEmpty() -> reply(
+                    "Mehrere Projekte passen. Bitte wähle das Projekt in der App.",
+                    "Mehrere Projekte passen: ${availableProjects(catalog, matches)}. Welches meinst du?",
+                )
                 refresh -> {
                     val ticket = Any()
                     projectLookup = ticket
                     Talk.refreshProjects { ok ->
                         if (ended || finishing || Talk.call !== this || projectLookup !== ticket) return@refreshProjects
                         projectLookup = null
-                        if (ok) resolve(false) else reply("Projektliste nicht erreichbar. Bitte nenne das Projekt erneut.")
+                        if (ok) resolve(false) else {
+                            val latest = Talk.catalog ?: catalog
+                            val known = availableProjects(latest)
+                            reply(
+                                "Projektliste nicht erreichbar. Bitte nenne das Projekt erneut.",
+                                if (known.isNotEmpty())
+                                    "Projektliste gerade nicht erreichbar. Bekannte Projekte: $known. Welches meinst du?"
+                                else "Projektliste nicht erreichbar. Bitte nenne das Projekt erneut.",
+                            )
+                        }
                     }
                 }
-                else -> reply("Projekt nicht gefunden. Wie heißt es in der App?")
+                else -> reply(
+                    "Projekt nicht gefunden. Wie heißt es in der App?",
+                    "Projekt nicht gefunden. Verfügbare Projekte: ${availableProjects(catalog)}. Welches meinst du?",
+                )
             }
         }
         resolve(true)
@@ -677,13 +736,21 @@ internal class LiveCall(
         if (conversation != session) return
         val name = ProjectSwitch.requested(message, Talk.catalog)
         if (name != null || awaitingProject) {
-            if (name == null && message.trim().trimEnd('.', '!').lowercase() in setOf("abbrechen", "abbruch")) {
+            if (name == null && ProjectSwitch.cancelsSwitch(message)) {
                 awaitingProject = false
                 projectLookup = null
+                hint = "Projektwechsel abgebrochen."
                 feedback(delegation, "Projektwechsel abgebrochen.", true)
+                Talk.notifyUi()
+            } else if (name == null && ProjectSwitch.asksForProjectList(message)) {
+                respondWithProjectList(delegation, switching = true)
             } else if (name == null && projectLookup != null) {
                 feedback(delegation, "Ich suche das Projekt noch. Bitte warte auf die Bestätigung.", true)
             } else switchProject(name ?: message, delegation)
+            return
+        }
+        if (target.threadId == null && ProjectSwitch.asksForProjectList(message)) {
+            respondWithProjectList(delegation, switching = false)
             return
         }
         if (target.threadId == null && target.threadMode != "side" &&

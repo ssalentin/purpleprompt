@@ -109,6 +109,7 @@ internal class DirectMetadata(
             explicit = it.groupValues[1] + " threads laufen in t3"
         }
         val inT3 = T3_WORD.containsMatchIn(explicit)
+        val inMcp = inT3 || MCP_WORD.containsMatchIn(explicit)
         val clean = explicit
             .replaceFirst(INTRODUCTION, "")
             .replaceFirst(LEADING_T3, "")
@@ -128,7 +129,7 @@ internal class DirectMetadata(
             PROJECTS_WORD.containsMatchIn(clean) &&
             !PROJECTS_FORBIDDEN.containsMatchIn(clean) &&
             PROJECTS_REQUEST.containsMatchIn(clean) &&
-            (inT3 || PROJECTS_STANDALONE.matches(clean))
+            (inMcp || PROJECTS_STANDALONE.matches(clean))
         ) {
             return Query(Topic.PROJECTS, Filter.ALL, total, null, false)
         }
@@ -462,6 +463,7 @@ internal class DirectMetadata(
         )
         val T3_BRAND = Regex("""\b(?:t|tee|ti|tier) ?(?:3|drei|three)(?: ?(?:code|kode))?\b""")
         val T3_WORD = Regex("""\bt3\b""")
+        val MCP_WORD = Regex("""\bmcp\b""")
         val MISHEARD_STATUS = Regex("""(wie ?viele|welche) (?:threads?|threats?|treads?|threds?|treds?|triads?|triaths?|triathlons?) ?laufen (?:jetzt |gerade |grade |aktuell )*in t3""")
         val ASR_THREAD_HOMOPHONES = Regex(
             """\b(?:triads?|trets?|treds?|threds?|threats?|freads?|frets?|thrads?)\b"""
@@ -476,7 +478,7 @@ internal class DirectMetadata(
         val LEADING_QUESTION = Regex("""^(?:nach |einmal )?(?:ob |denn )?(?=wie |welche |was )""")
         val TRAILING_AUF = Regex("""^(liste .+) auf$""")
         val REQUEST = Regex(
-            """^(?:wie ?viel\w*|welche\w*|wie steht es um|wie ist (?:der )?status|wie sieht es|was|wer|sind|laufen|warten|hat|hast du|gibt es|liste|alle|eine liste|die anzahl|anzahl|zaehle|status|uebersicht|einen? ueberblick|eine uebersicht|list|how many|what|which|are|count|number of)\b"""
+            """^(?:wie ?viel\w*|welche\w*|wie steht es um|wie ist (?:der )?status|wie sieht es|was|wer|sind|laufen|warten|hat|hast du|bekommst du|kriegst du|siehst du|gibt es|liste|alle|eine liste|die (?:anzahl|projektliste|projektuebersicht)|projektliste|projektuebersicht|anzahl|zaehle|status|uebersicht|einen? ueberblick|eine uebersicht|list|how many|what|which|are|count|number of)\b"""
         )
         val TERSE_THREADS = Regex("""^(?:aktive|laufende|wartende|offene|abgeschlossene) (?:t3 )?threads?$""")
         val EXTRA_ACTION = Regex(
@@ -485,15 +487,15 @@ internal class DirectMetadata(
         val FORBIDDEN_DOMAIN = Regex(
             """\b(?:prozessor|cpu|prozess|linux|python|java|kubernetes|docker|discord|instagram|reddit|slack|twitter|email|gmail|social media|entwickeln|bauen|erstellung|verarbeiten|empfehlen)\b"""
         )
-        val PROJECTS_WORD = Regex("""\b(?:projekte\w*|projects?)\b""")
+        val PROJECTS_WORD = Regex("""\b(?:projekte\w*|projekt(?:liste|uebersicht|namen)|projects?)\b""")
         val PROJECTS_FORBIDDEN = Regex(
             """\b(?:laufen|stand|darin|inhalt|gearbeitet|git|codebasis|dateien|technologien|verwend\w*|nutzen|erledigen)\b"""
         )
         val PROJECTS_REQUEST = Regex(
-            """^(?:wie ?viele?|welche|liste|alle|die anzahl|anzahl|how many|list|what|which|gibt es|eine liste|eine uebersicht|einen ueberblick)\b"""
+            """^(?:wie ?viele?|welche|was fuer|liste|alle|die (?:anzahl|projektliste|projektuebersicht)|projektliste|projektuebersicht|anzahl|hast du|bekommst du|kriegst du|siehst du|how many|list|what|which|gibt es|eine liste|eine uebersicht|einen ueberblick)\b"""
         )
         val PROJECTS_STANDALONE = Regex(
-            """^(?:(?:wie ?viele?|welche|liste|alle|gibt es) )(?:(?:meine|alle|verfuegbaren|hinterlegten|bekannten|aktiven|die|der) )*projekte(?: (?:gibt es|habe ich|hast du|siehst du|kennst du|hier|insgesamt|aktuell|gerade|sind|da|verfuegbar|eingerichtet|angelegt|registriert|auf|bitte))*$"""
+            """^(?:(?:wie ?viele?|welche|was fuer|liste|alle|gibt es|hast du|bekommst du|kriegst du|siehst du|what|which|list|how many) )?(?:(?:meine|alle|eine|die|der|my|the|available|verfuegbaren|hinterlegten|bekannten|aktiven|vorhandenen) )*(?:projekte|projektliste|projektuebersicht|projektnamen|projects?)(?: (?:gibt es|habe ich|hast du|siehst du|kennst du|kannst du sehen|stehen zur auswahl|zur auswahl|zur verfuegung|hier|insgesamt|aktuell|gerade|denn|mal|sind|da|verfuegbar|eingerichtet|angelegt|registriert|auf|bitte|do i have|are available|available|please))*$"""
         )
         val MODELS_WORD = Regex("""\b(?:modelle|models)\b""")
         val MODELS_AVAILABILITY = Regex("""\b(?:zur verfuegung|auswaehlen|verfuegbar|installiert|nutzbar)\b""")

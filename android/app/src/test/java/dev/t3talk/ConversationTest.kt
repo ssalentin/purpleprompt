@@ -1065,4 +1065,109 @@ class ConversationTest {
         assertFalse(call.finishing)
         assertEquals(beforeNeg, ends)
     }
+
+    @Test fun failedSwitchSharesProjectListHandlesListQuestionsAndCancelsNaturally() {
+        begin(subscription = false, direct = true)
+        val extra = api.catalog().copy(
+            projects = api.catalog().projects + listOf(
+                Project("wichtel", "weihnachtswichtel"),
+                Project("kids", "kids"),
+            ),
+        )
+        Talk.catalog = extra
+        api.fetchProjects = { extra }
+        Talk.chooseProject("personal")
+
+        // 1. Failed switch shares available project names in spoken feedback.
+        call.submit("Wechsle zu Unbekannt")
+        until { call.hint.contains("nicht gefunden") }
+        val notFoundFrame = peer.outbound.last().toString()
+        assertTrue("Expected available project names in feedback: $notFoundFrame",
+            notFoundFrame.contains("Weihnachtswichtel") && notFoundFrame.contains("Webshop"))
+
+        // 2. Asking for the project list while awaiting a switch must NOT say "nicht gefunden"
+        //    and must keep awaitingProject active so naming a project next switches immediately.
+        val beforeList = peer.outbound.size
+        call.submit("Welche Projekte gibt es denn?")
+        until { peer.outbound.size > beforeList }
+        val listReply = peer.outbound.last().toString()
+        assertFalse("List query while awaiting must not fail as unknown project: $listReply",
+            listReply.contains("nicht gefunden"))
+        assertTrue("Expected project names in list reply: $listReply",
+            listReply.contains("Weihnachtswichtel") && listReply.contains("Kids"))
+
+        val beforeList2 = peer.outbound.size
+        call.submit("Hast du eine Projektliste?")
+        until { peer.outbound.size > beforeList2 }
+        assertTrue(peer.outbound.last().toString().contains("Weihnachtswichtel"))
+
+        call.submit("Weihnachtswichtel")
+        until { Talk.projectId == "wichtel" }
+        assertTrue(api.submitted.isEmpty())
+
+        // 3. Natural cancel phrases exit awaitingProject cleanly.
+        for (cancelPhrase in listOf("Lass mal", "Bleib hier")) {
+            call.submit("Wechsle zu Unbekannt")
+            until { call.hint.contains("nicht gefunden") }
+            val beforeCancel = peer.outbound.size
+            call.submit(cancelPhrase)
+            until { peer.outbound.size > beforeCancel }
+            assertTrue("Expected cancel confirmation for '$cancelPhrase'",
+                peer.outbound.last().toString().contains("abgebrochen"))
+            assertEquals("wichtel", Talk.projectId)
+            assertTrue(api.submitted.isEmpty())
+        }
+    }
+
+    @Test fun apiModeAnswersProjectListWithoutDelegateAndHandlesCompoundsSubstringsAndStalePrefix() {
+        begin(subscription = false, direct = true)
+        val extra = api.catalog().copy(
+            projects = api.catalog().projects + listOf(
+                Project("wichtel", "weihnachtswichtel"),
+                Project("kids", "kids"),
+            ),
+        )
+        Talk.catalog = extra
+        api.fetchProjects = { extra }
+        Talk.chooseProject("personal")
+
+        // Compound "...projekt", unique substring, No Project / Kein Projekt, and greetings.
+        for ((phrase, expectedId) in listOf(
+            "Wechsle zum Weihnachtswichtelprojekt" to "wichtel",
+            "Wechsle zum Kidsprojekt" to "kids",
+            "Wechsle zu Wichtel" to "wichtel",
+            "Wechsle zu No Project" to "free",
+            "Wechsle zu Kein Projekt" to "free",
+            "Switch to no project" to "free",
+            "Hallo, wechsle zu Weihnachtswichtel" to "wichtel",
+            "Gehen wir mal ins Kids Projekt rüber" to "kids",
+        )) {
+            val extracted = ProjectSwitch.requested(phrase, extra)
+            assertNotNull("Expected switch request for '$phrase'", extracted)
+            val matched = ProjectSwitch.matches(extracted!!, extra)
+            assertEquals("Expected '$expectedId' for '$phrase' (extracted='$extracted')",
+                listOf(expectedId), matched.map { it.id })
+        }
+
+        // Un-delegated API-mode project-list question responds directly without launching a task.
+        val beforeOut = peer.outbound.size
+        apiDelta("Hast du eine Projektliste?")
+        advance(1250)
+        until { peer.outbound.size > beforeOut }
+        val reply = peer.outbound.last().toString()
+        assertTrue("Expected project list in API reply: $reply",
+            reply.contains("Weihnachtswichtel") && reply.contains("Kids"))
+        assertTrue(api.submitted.isEmpty())
+
+        // Stale un-delegated "Hallo" prefix before Delegate on a project switch still switches.
+        apiDelta("Hallo")
+        advance(100)
+        apiOutputDelta("Hallo!")
+        advance(100)
+        apiDelta("Wechsle zu Weihnachtswichtel")
+        call.event("""{"type":"session.delegation.created","delegation":{"id":"d-sw","target":"client"}}""")
+        advance(1300)
+        until { Talk.projectId == "wichtel" }
+        assertTrue("Stale prefix must not dispatch a T3 task", api.submitted.isEmpty())
+    }
 }

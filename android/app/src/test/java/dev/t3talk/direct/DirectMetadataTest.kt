@@ -363,6 +363,20 @@ class DirectMetadataTest {
         val projectsCount = metadata.answer("s", "Wie viele Projekte habe ich in T3?", catalog, "personal")
         assertEquals("In T3 sind 4 Projekte verfügbar.", projectsCount)
 
+        for (q in listOf(
+            "Welche Projekte gibt es denn?",
+            "Welche Projekte stehen zur Auswahl?",
+            "Hast du eine Projektliste?",
+            "Bekommst du eine Projektliste?",
+            "Was für Projekte habe ich?",
+            "Welche Projekte liefert der MCP?",
+            "Zeig mir die Projektliste",
+            "Welche Projekte kannst du sehen?",
+            "What projects do I have?",
+        )) {
+            assertEquals("Query failed: $q", projectsList, metadata.answer("s", q, catalog, "personal"))
+        }
+
         val modelsList = metadata.answer("s", "Welche Modelle sind in T3 verfügbar?", catalog, "personal")
         assertEquals("In T3 sind 2 Modelle verfügbar. GPT-5.4, Swift", modelsList)
 

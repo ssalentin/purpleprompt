@@ -631,7 +631,7 @@ internal object Talk {
         val load = ProjectLoad(client, epoch, catalogRequest)
         projectLoad = load
         if (done != null) load.listeners.add(done)
-        async({ client.freshCatalog() }) { result ->
+        async({ if (client is DirectApi) client.refreshProjectsOnly() else client.freshCatalog() }) { result ->
             if (projectLoad === load) projectLoad = null
             val current = catalog
             val fresh = result.getOrNull()

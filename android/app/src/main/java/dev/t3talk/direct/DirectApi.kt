@@ -108,6 +108,24 @@ internal class DirectApi(
         }
     }
 
+    /** Refresh only the project list without re-running orchestrator_capabilities (~700 ms). */
+    fun refreshProjectsOnly(): Catalog = synchronized(catalogLock) {
+        ensureOpen()
+        val existing = latest ?: return@synchronized catalog()
+        val projects = records.projects()
+        val preferred = projects.firstOrNull { it.title.comparableWords() == "personal assistant" }
+            ?: projects.firstOrNull { !it.free } ?: projects.first()
+        synchronized(routing) {
+            ensureOpen()
+            restoreMains()
+            existing.copy(
+                projects = projects,
+                defaultProject = preferred.id,
+                mainThreads = mains.filterKeys { id -> projects.any { it.id == id && !it.free } },
+            ).also { latest = it }
+        }
+    }
+
     override fun threads(query: String, project: String?, cursor: Int, settled: Boolean?): JobPage {
         ensureOpen()
         return records.threads(query, project, cursor, settled)
