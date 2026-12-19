@@ -141,7 +141,7 @@ class LiveIntegrationTest {
                 }
                 post("send", text)
             }
-            override fun shutdown(closeFrame: String?) = post("close", closeFrame ?: "")
+            override fun shutdown(closeFrame: String?, onFinalEvent: ((String) -> Unit)?) = post("close", closeFrame ?: "")
         }
         val direct = when (System.getenv("TALK_TEST_DIRECT")) {
             "1" -> true

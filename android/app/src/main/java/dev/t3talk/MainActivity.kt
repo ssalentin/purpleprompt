@@ -16,16 +16,23 @@ import android.os.Bundle
 import android.os.SystemClock
 import android.provider.Settings
 import android.service.voice.VoiceInteractionService
+import android.text.InputType
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
 import android.view.WindowInsets
+import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
+import dev.t3talk.costs.AllowanceResult
+import dev.t3talk.costs.CostTracker
+import dev.t3talk.costs.showCostPanel
 import dev.t3talk.direct.T3Login
+import dev.t3talk.live.InstantStatus
+import dev.t3talk.security.OpenAiKeyStore
 import dev.t3talk.security.PairingData
 import dev.t3talk.security.PairingInput
 import java.util.Locale
@@ -234,11 +241,46 @@ class MainActivity : Activity() {
         if (hasFocus) render() else screen.camera.obscure()
     }
 
-    private fun startConversation() {
+    private fun startConversation(bypassBudget: Boolean = false) {
         if (!Talk.paired) { connect(); return }
         if (Talk.catalog == null) { pendingStart = true; Talk.refresh(); return }
         if (Talk.call != null || Talk.pairing || asking || !resumed) return
         if (Talk.starting) return
+        if (!bypassBudget && Talk.usingDirectOpenAi) {
+            when (val allowance = Talk.costs.checkStartAllowance(Talk.openAiKeyFingerprint)) {
+                AllowanceResult.Ok -> Unit
+                is AllowanceResult.Warning -> toast(allowance.reason)
+                is AllowanceResult.NeedsConfirmation -> {
+                    val p = open(ui("Budgetlimit erreicht", "Budget limit reached"))
+                    p.column.add(label(allowance.reason, 15, light))
+                    p.column.add(button(ui("Trotzdem mit GPT-Live starten", "Start GPT-Live anyway")) {
+                        p.dismiss(); startConversation(bypassBudget = true)
+                    }, top = 18)
+                    p.column.add(button(ui("Mit Android-Stimme sprechen", "Use Android voice"), false) {
+                        p.dismiss(); Talk.usePhoneVoice(true); startConversation(bypassBudget = true)
+                    }, top = 8)
+                    p.column.add(button(ui("Limits anpassen", "Adjust limits"), false) {
+                        p.dismiss(); showCostPanel()
+                    }, top = 8)
+                    p.show()
+                    return
+                }
+                is AllowanceResult.Blocked -> {
+                    val p = open(ui("GPT-Live pausiert", "GPT-Live paused"))
+                    p.column.add(label(allowance.reason, 15, pink))
+                    p.column.add(label(ui("Du kannst kostenlos mit Android-Stimme weitersprechen oder dein Limit anpassen.",
+                        "You can continue with Android voice or adjust your limit."), 14, soft), top = 10)
+                    p.column.add(button(ui("Mit Android-Stimme sprechen", "Use Android voice")) {
+                        p.dismiss(); Talk.usePhoneVoice(true); startConversation(bypassBudget = true)
+                    }, top = 18)
+                    p.column.add(button(ui("Limits anpassen", "Adjust limits"), false) {
+                        p.dismiss(); showCostPanel()
+                    }, top = 8)
+                    p.show()
+                    return
+                }
+            }
+        }
         val permissions = mutableListOf<String>()
         val firstAsk = !getSharedPreferences("onboarding", MODE_PRIVATE).getBoolean("asked", false)
         if (!granted(Manifest.permission.RECORD_AUDIO)) permissions += Manifest.permission.RECORD_AUDIO
@@ -295,6 +337,75 @@ class MainActivity : Activity() {
             .onFailure { toast("Bitte öffne die Einrichtungsseite in deinem Browser.") }
     }
 
+    private fun openAiKeyPanel(onSaved: (() -> Unit)? = null) {
+        val p = open(ui("OpenAI API-Schlüssel", "OpenAI API key"))
+        val box = p.column
+        val currentMask = Talk.openAiKeyMasked
+        if (currentMask != null) {
+            box.add(row(R.drawable.check, ui("Gespeichert", "Saved"), currentMask, green))
+        }
+        box.add(label(ui(
+            "Dein Projekt-API-Schlüssel wird verschlüsselt im Android Keystore gespeichert. Beim Speichern prüft Purple Prompt kostenlos den Zugriff auf gpt-live-1.2.",
+            "Your project API key is encrypted in Android Keystore. Saving runs a free read-only check for gpt-live-1.2.",
+        ), 14, soft), top = 6)
+        val input = EditText(this).apply {
+            hint = "sk-proj-…"
+            setHintTextColor(soft)
+            setTextColor(light)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+            typeface = resources.getFont(R.font.plex_mono)
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+            isSingleLine = true
+            background = rounded(quiet, 16, 0x22ffffff)
+            pad(14, 13)
+        }
+        box.add(input, WIDE, WRAP, top = 14)
+        val statusMsg = box.add(label("", 13, pink), top = 8)
+        statusMsg.visibility = View.GONE
+        box.add(button(ui("Aus Zwischenablage einfügen", "Paste from clipboard"), false) {
+            val clip = pastedText()
+            if (clip.isNotEmpty()) {
+                input.setText(clip)
+                statusMsg.visibility = View.GONE
+            } else {
+                statusMsg.visibility = View.VISIBLE
+                statusMsg.text = ui("Die Zwischenablage ist leer.", "Clipboard is empty.")
+            }
+        }, top = 10)
+        lateinit var saveBtn: TextView
+        saveBtn = box.add(button(ui("Prüfen & speichern", "Check & save")) {
+            val candidate = input.text?.toString().orEmpty()
+            if (!saveBtn.isEnabled) return@button
+            statusMsg.visibility = View.GONE
+            saveBtn.isEnabled = false
+            saveBtn.text = ui("Prüfe Zugriff …", "Checking access…")
+            Talk.setOpenAiKey(candidate) { result ->
+                if (!p.isShowing) return@setOpenAiKey
+                saveBtn.isEnabled = true
+                saveBtn.text = ui("Prüfen & speichern", "Check & save")
+                result.fold({ info ->
+                    input.setText("")
+                    toast(if (info.supportsLive12)
+                        ui("API-Schlüssel gespeichert · gpt-live-1.2 bereit.", "API key saved · gpt-live-1.2 ready.")
+                        else ui("API-Schlüssel gespeichert.", "API key saved."))
+                    p.dismiss()
+                    onSaved?.invoke() ?: settings()
+                }, { failure ->
+                    statusMsg.visibility = View.VISIBLE
+                    statusMsg.text = failure.display()
+                })
+            }
+        }, top = 10)
+        if (currentMask != null && Talk.call == null) {
+            box.add(button(ui("Schlüssel entfernen", "Remove key"), false) {
+                Talk.clearOpenAiKey()
+                p.dismiss()
+                settings()
+            }, top = 8)
+        }
+        p.show()
+    }
+
     private fun connect() {
         if (Talk.awaitingBrowser) { Talk.cancelLogin(); return }
         if (Talk.pairing || Talk.loading || Talk.starting) return
@@ -307,53 +418,65 @@ class MainActivity : Activity() {
         box.add(label(ui("Sprich mit den Agenten in deinen T3 Code-Projekten. Purple Prompt ist eine unabhängige, inoffizielle App.",
             "Talk to the agents in your T3 Code projects. Purple Prompt is an independent, unofficial app."), 14, soft), end = 4)
         val primary = box.add(line(false).apply { background = rounded(0xff302342.toInt(), 22); pad(17, 16) }, top = 14)
-        primary.add(label(ui("GPT-Live  ·  Empfohlen", "GPT-Live  ·  Recommended"), 17, lilac, true))
-        if (BuildConfig.DEFAULT_SERVER.isNotBlank()) {
-            primary.add(label(ui("Öffne die Einrichtungsseite in deinem privaten Netz und bestätige die Kopplung.",
-                "Open the setup page on your private network and confirm pairing."), 15, light), top = 8)
-            primary.add(button(ui("Einrichtungsseite öffnen", "Open pairing page")) { openSetup() }, top = 14)
-        } else {
-            primary.add(label(ui("Installiere den Sprachdienst auf dem Rechner mit T3 Code. Scanne dann den QR-Code mit der Handykamera.",
-                "Install the voice service on your T3 Code computer. Then scan its QR code with your phone’s camera."), 15, light), top = 8)
-            primary.add(label(ui("Tailscale für Handy und Rechner empfohlen", "Tailscale recommended on both devices"), 13, soft), top = 9)
-            primary.add(button(ui("Installationsanleitung", "View installation guide")) {
-                val guide = Uri.parse("https://github.com/ssalentin/purpleprompt#connect-your-phone")
-                runCatching { startActivity(Intent(Intent.ACTION_VIEW, guide)) }
-                    .onFailure { toast(guide.toString()) }
-            }, top = 15)
-        }
-        val error = primary.add(label("", 14, pink), top = 8)
-        error.visibility = View.GONE
-        primary.add(button(ui("Kopplungslink einfügen", "Paste pairing link"), false) {
-            runCatching { PairingInput.parse(pastedText()) }.fold(::confirmPair) {
-                error.visibility = View.VISIBLE
-                error.text = ui("Kopiere den vollständigen Link, den der Installer anzeigt.",
-                    "Copy the complete pairing link from the installer.")
-            }
-        }, top = 9)
-        box.add(label(ui("Android-Stimme", "Android voice"), 17, light, true), top = 22)
-        box.add(label(ui("Ohne Sprachdienst direkt mit T3 verbinden. Kopiere dafür die MCP-Adresse aus T3 Code.",
-            "No voice service? Copy the MCP URL from T3 Code to connect directly. Android takes turns listening and speaking."), 15, soft), top = 6)
-        val fallbackError = box.add(label("", 14, pink), top = 8)
+        primary.add(label(ui("Direkt mit T3 + OpenAI API  ·  Empfohlen", "Direct T3 + OpenAI API  ·  Recommended"), 17, lilac, true))
+        primary.add(label(ui(
+            "Kein eigener Sprachdienst nötig: Natives Live-Video, Instant Connect und Kostenkontrolle direkt auf dem Handy.",
+            "No voice service needed: native live video, Instant Connect and cost controls directly on your phone.",
+        ), 14, light), top = 7)
+        val mcpStep = ui("1. T3 MCP-Adresse einfügen", "1. Paste T3 MCP URL") +
+            if (Talk.directConnection) "  ✓" else ""
+        val fallbackError = primary.add(label("", 14, pink), top = 8)
         fallbackError.visibility = View.GONE
-        box.add(button(ui("MCP-Adresse einfügen", "Paste MCP URL"), false) {
+        primary.add(button(mcpStep, positive = !Talk.directConnection) {
             runCatching { T3Login.canonical(pastedText()) }.fold(::confirmLogin) {
                 fallbackError.visibility = View.VISIBLE
                 fallbackError.text = ui("Kopiere die vollständige HTTPS-Adresse mit /mcp am Ende.",
                     "Copy the full HTTPS URL ending in /mcp.")
             }
         }, top = 12)
+        val keyStep = ui("2. OpenAI API-Schlüssel hinterlegen", "2. Add OpenAI API key") +
+            if (Talk.hasOpenAiKey) "  ✓" else ""
+        primary.add(button(keyStep, positive = Talk.directConnection && !Talk.hasOpenAiKey) {
+            openAiKeyPanel { connect() }
+        }, top = 8)
+        primary.add(label(ui(
+            "Ohne API-Schlüssel nutzt die Direktverbindung Android-Stimme (abwechselnd sprechen und zuhören).",
+            "Without an API key, direct mode uses Android voice (turn-taking).",
+        ), 13, soft), top = 9)
+
+        val legacy = box.add(line(false).apply { background = rounded(quiet, 22); pad(17, 15) }, top = 16)
+        legacy.add(label(ui("Sprachdienst (optional · Testphase)", "Voice service (optional · legacy)"), 16, light, true))
+        if (BuildConfig.DEFAULT_SERVER.isNotBlank()) {
+            legacy.add(label(ui("Öffne die Einrichtungsseite in deinem privaten Netz und bestätige die Kopplung.",
+                "Open the setup page on your private network and confirm pairing."), 14, soft), top = 6)
+            legacy.add(button(ui("Einrichtungsseite öffnen", "Open pairing page"), false) { openSetup() }, top = 12)
+        } else {
+            legacy.add(label(ui("Verbinde einen vorhandenen Purple-Prompt-Sprachdienst per Kopplungslink.",
+                "Connect an existing Purple Prompt voice service via pairing link."), 14, soft), top = 6)
+        }
+        val error = legacy.add(label("", 14, pink), top = 8)
+        error.visibility = View.GONE
+        legacy.add(button(ui("Kopplungslink einfügen", "Paste pairing link"), false) {
+            runCatching { PairingInput.parse(pastedText()) }.fold(::confirmPair) {
+                error.visibility = View.VISIBLE
+                error.text = ui("Kopiere den vollständigen Link, den der Installer anzeigt.",
+                    "Copy the complete pairing link from the installer.")
+            }
+        }, top = 10)
         p.show()
     }
 
     private fun voiceMode() {
         val p = open(ui("Sprachmodus", "Voice mode"))
         val direct = Talk.directConnection
-        p.column.add(row(R.drawable.wave, "GPT-Live", if (direct)
-            ui("Empfohlen · Sprachdienst einrichten", "Recommended · Set up the voice service")
-            else ui("Empfohlen · Natürlich sprechen und unterbrechen", "Recommended · Talk and interrupt naturally"),
-            checked = !Talk.androidVoice) {
-            if (direct) connect() else {
+        val needsKey = direct && !Talk.hasOpenAiKey
+        p.column.add(row(R.drawable.wave, "GPT-Live", when {
+            needsKey -> ui("OpenAI API-Schlüssel hinterlegen", "Add OpenAI API key")
+            direct -> ui("OpenAI API · Natives Video & Instant Connect", "OpenAI API · Native video & Instant Connect")
+            else -> ui("Empfohlen · Natürlich sprechen und unterbrechen", "Recommended · Talk and interrupt naturally")
+        }, checked = !Talk.androidVoice) {
+            if (needsKey) openAiKeyPanel { settings() }
+            else {
                 Talk.usePhoneVoice(false)
                 settings()
             }
@@ -362,12 +485,12 @@ class MainActivity : Activity() {
             ui("Abwechselnd sprechen und zuhören. Android kann Sprache online verarbeiten.",
                 "Take turns speaking and listening. Android speech services may use the network."),
             checked = Talk.androidVoice) {
-            if (!direct) Talk.usePhoneVoice(true)
+            Talk.usePhoneVoice(true)
             settings()
         }, top = 8)
-        if (!direct) p.column.add(label(ui(
-            "Deine Kopplung und deine Threads bleiben für beide Sprachmodi erhalten. Die Wahl gilt ab dem nächsten Anruf.",
-            "Both modes keep your pairing and threads. The selection applies to your next call."), 14, soft), top = 14)
+        if (!needsKey) p.column.add(label(ui(
+            "Deine Verbindung und deine Threads bleiben für beide Sprachmodi erhalten. Die Wahl gilt ab dem nächsten Anruf.",
+            "Both modes keep your connection and threads. The selection applies to your next call."), 14, soft), top = 14)
         p.show()
     }
 
@@ -647,9 +770,33 @@ class MainActivity : Activity() {
             box.add(row(R.drawable.settle, "Auto-Settle", settleModes[Talk.autoSettle]) { autoSettle() })
             box.add(row(R.drawable.key, "T3 Code", if (c.access == "full-access") "Full Access" else c.access))
         }
+        if (Talk.directConnection || Talk.hasOpenAiKey) {
+            box.add(row(R.drawable.key, "OpenAI API-Schlüssel",
+                Talk.openAiKeyMasked ?: ui("Nicht hinterlegt", "Not configured")) { openAiKeyPanel() })
+        }
+        if (Talk.usingDirectOpenAi || Talk.costs.hasRecords()) {
+            val stats = Talk.costs.summary(if (Talk.costs.policy.currentKeyOnly) Talk.openAiKeyFingerprint else null)
+            box.add(row(R.drawable.sliders, ui("Kosten & Kontrolle", "Costs & controls"),
+                ui("Heute ${CostTracker.formatUsd(stats.todayUsd)} · Monat ${CostTracker.formatUsd(stats.monthUsd)}",
+                    "Today ${CostTracker.formatUsd(stats.todayUsd)} · Month ${CostTracker.formatUsd(stats.monthUsd)}")) {
+                showCostPanel()
+            })
+        }
+        if (Talk.usingDirectOpenAi) {
+            val instantDesc = when {
+                !Talk.instantConnectEnabled -> ui("Aus", "Off")
+                Talk.instantStatus == InstantStatus.READY -> ui("An · Ticket bereit", "On · Ticket ready")
+                Talk.instantStatus == InstantStatus.PREPARING -> ui("An · Bereitet vor …", "On · Preparing…")
+                else -> ui("An · WARP dcid=4", "On · WARP dcid=4")
+            }
+            box.add(row(R.drawable.timer, "Instant Connect", instantDesc, checked = Talk.instantConnectEnabled) {
+                Talk.setInstantConnect(!Talk.instantConnectEnabled)
+                settings()
+            })
+        }
         if (Talk.call == null) box.add(row(R.drawable.link, when {
             !Talk.paired -> ui("Purple Prompt einrichten", "Set up Purple Prompt")
-            c?.mode == "android" -> "T3 Code · MCP"
+            Talk.directConnection -> "T3 Code · MCP"
             else -> ui("GPT-Live-Sprachdienst", "GPT-Live voice service")
         }, Talk.api?.address) { connect() })
         if (Talk.paired) {
@@ -690,6 +837,9 @@ class MainActivity : Activity() {
         private var wideControls = false
         private val shrink = circle(R.drawable.minimize, "Kompakt anzeigen", 23, 48, lilac, Color.TRANSPARENT, ::minimize)
         private val projectButton = line()
+        private val costBar = line()
+        private val costText = label("", 12, soft, true).single()
+        private val costBadge = label("", 11, green, true).single()
         private var shownProject: String? = null
         private val projectGlow = LayerDrawable(arrayOf(
             rounded(0x18a574ff, 26).apply { setStroke(dp(6), 0x26b281ff) },
@@ -786,6 +936,18 @@ class MainActivity : Activity() {
             destination.maxWidth = max
             projectButton.add(image(R.drawable.down, soft), 17, 17, start = 14)
             upper.add(projectButton, WRAP, WRAP, top = if (compact) 3 else 15)
+            costBar.apply {
+                background = press(0x0cffffff, 20, 0x1bffffff)
+                pad(12, 5)
+                isFocusable = true
+                minimumHeight = dp(32)
+                contentDescription = ui("Kosten und Budgetkontrolle öffnen", "Open costs and budget controls")
+                setOnClickListener { showCostPanel() }
+                add(costText, WRAP, WRAP)
+                add(costBadge, WRAP, WRAP, start = 8)
+                visibility = View.GONE
+            }
+            upper.add(costBar, WRAP, WRAP, top = if (compact) 4 else 8)
             upper.add(camera, WIDE, 0, 1f)
             orbit.contentDescription = "Gespräch starten"
             orbit.setOnClickListener { if (Talk.call == null) startConversation() }
@@ -920,6 +1082,7 @@ class MainActivity : Activity() {
                     TimerFont(resources.getFont(R.font.plex_mono)), start, start + duration.length, 0)
                 sub.text = text
             }
+            renderCostBar(call, connected)
             orbit.mode = when {
                 call?.muted == true || call?.navigation == true -> Orbit.Mode.MUTED
                 call?.finishing == true -> Orbit.Mode.SPEAKING
@@ -928,6 +1091,43 @@ class MainActivity : Activity() {
                 call != null -> Orbit.Mode.LISTENING
                 else -> Orbit.Mode.STILL
             }
+        }
+
+        private fun renderCostBar(call: LiveCall?, connected: Boolean) {
+            val show = connected && (Talk.usingDirectOpenAi || Talk.costs.hasRecords()) && call?.camera?.active != true
+            costBar.visibility = if (show) View.VISIBLE else View.GONE
+            if (!show) return
+            val policy = Talk.costs.policy
+            val scopeKey = if (policy.currentKeyOnly) Talk.openAiKeyFingerprint else null
+            val liveSnap = call?.meterSnapshot()
+            val liveMatch = liveSnap != null && (scopeKey == null || liveSnap.keyFingerprint == scopeKey)
+            val stats = Talk.costs.summary(
+                keyFingerprint = scopeKey,
+                extraLiveUsd = if (liveMatch) liveSnap!!.costUsd else 0.0,
+                extraLiveActiveSec = if (liveMatch) liveSnap!!.activeSec else 0L,
+                extraLiveVideoSec = if (liveMatch) liveSnap!!.videoSec else 0L,
+            )
+            val summaryText = if (liveSnap != null) {
+                ui("Laufend ~${CostTracker.formatUsdPrecise(liveSnap.costUsd)} · Monat ${CostTracker.formatUsd(stats.monthUsd)}",
+                    "Live ~${CostTracker.formatUsdPrecise(liveSnap.costUsd)} · Month ${CostTracker.formatUsd(stats.monthUsd)}")
+            } else {
+                ui("Heute ${CostTracker.formatUsd(stats.todayUsd)} · Monat ${CostTracker.formatUsd(stats.monthUsd)}",
+                    "Today ${CostTracker.formatUsd(stats.todayUsd)} · Month ${CostTracker.formatUsd(stats.monthUsd)}")
+            }
+            if (costText.text.toString() != summaryText) costText.text = summaryText
+            val dailyRatio = policy.dailyLimitUsd?.let { stats.todayUsd / it } ?: 0.0
+            val monthlyRatio = policy.monthlyLimitUsd?.let { stats.monthUsd / it } ?: 0.0
+            val maxRatio = maxOf(dailyRatio, monthlyRatio)
+            val (badge, tint) = when {
+                call?.inStandby == true -> ui("Standby", "Standby") to lilac
+                maxRatio >= 1.0 -> "${(maxRatio * 100).toInt()} %" to pink
+                maxRatio >= 0.80 -> "${(maxRatio * 100).toInt()} %" to 0xffffce87.toInt()
+                Talk.usingDirectOpenAi && Talk.instantStatus == InstantStatus.READY -> ui("Bereit", "Ready") to green
+                else -> "" to green
+            }
+            costBadge.text = badge
+            costBadge.setTextColor(tint)
+            costBadge.visibility = if (badge.isEmpty()) View.GONE else View.VISIBLE
         }
 
         fun render() {

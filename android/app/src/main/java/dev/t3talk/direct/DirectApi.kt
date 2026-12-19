@@ -2,14 +2,15 @@ package dev.t3talk.direct
 
 import android.os.CancellationSignal
 import dev.t3talk.*
+import dev.t3talk.live.OpenAiLiveClient
 import dev.t3talk.security.DeviceCredentials
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ExecutionException
 import org.json.JSONArray
 import org.json.JSONObject
 
-/** Standard T3 Code outside-agent tools. The user's T3 grant and project choose the
- * access level and model. Audio stays with the phone's configured speech services. */
+/** Standard T3 Code outside-agent tools. Optionally pairs with OpenAI GPT-Live directly via
+ * a user-supplied API key, otherwise falls back to Android's speech services. */
 internal class DirectApi(
     internal val device: DeviceCredentials,
     private val store: DirectStore,
@@ -17,6 +18,10 @@ internal class DirectApi(
     private val logout: (DeviceCredentials) -> Unit = { T3Login.revoke(it) },
     private val records: T3Records = T3Records(mcp),
     private val settle: DirectSettler = DirectSettler(store, mcp, records),
+    private val openAiKey: () -> String? = { null },
+    private val liveClient: OpenAiLiveClient = OpenAiLiveClient(),
+    private val standbyIdleSec: () -> Int? = { null },
+    private val useWarpDcid: () -> Boolean = { true },
 ) : TalkApi {
     override val address get() = device.baseUrl
     private val metadata = DirectMetadata { mcp.call("t3_thread_list", it) }
@@ -63,7 +68,10 @@ internal class DirectApi(
     override fun checkAccess(): String {
         ensureOpen()
         records.projects()
-        return "android"
+        val key = openAiKey()
+        if (key.isNullOrBlank()) return "android"
+        liveClient.validateKey(key)
+        return "api"
     }
 
     /** Fetching capabilities need not delay project discovery. Only one MCP session is initialised. */
@@ -81,12 +89,22 @@ internal class DirectApi(
         }
         val preferred = projects.firstOrNull { it.title.comparableWords() == "personal assistant" }
             ?: projects.firstOrNull { !it.free } ?: projects.first()
+        val hasApiKey = !openAiKey().isNullOrBlank()
         synchronized(routing) {
             ensureOpen()
             restoreMains()
-            Catalog(projects, preferred.id, models, "android", listOf("android"), access,
-                mainThreads = mains.filterKeys { id -> projects.any { it.id == id && !it.free } })
-                .also { latest = it }
+            Catalog(
+                projects = projects,
+                defaultProject = preferred.id,
+                models = models,
+                mode = if (hasApiKey) "api" else "android",
+                voices = if (hasApiKey) OpenAiLiveClient.voiceIds else listOf("android"),
+                access = access,
+                liveModels = if (hasApiKey) OpenAiLiveClient.liveModels else emptyList(),
+                mainThreads = mains.filterKeys { id -> projects.any { it.id == id && !it.free } },
+                liveVideo = hasApiKey,
+                frameCheck = false,
+            ).also { latest = it }
         }
     }
 
@@ -253,10 +271,45 @@ internal class DirectApi(
     }
 
     override fun createSession(sdp: String, voice: String, direct: Boolean, speech: Speech): Answer =
-        throw Problem("android", "Verwende die Sprachdienste des Handys oder kopple einen GPT-Live-Sprachdienst.")
+        connect(sdp, voice, direct, speech, CancellationSignal(), null)
 
-    override fun voices(language: String, apply: String?) =
+    override fun connect(
+        sdp: String,
+        voice: String,
+        direct: Boolean,
+        speech: Speech,
+        cancel: CancellationSignal,
+        expectedMode: String?,
+    ): Answer {
+        ensureOpen()
+        val key = openAiKey()?.takeIf { it.isNotBlank() }
+            ?: throw Problem("openai_key", "Bitte hinterlege deinen OpenAI API-Schlüssel in den Einstellungen.")
+        if (expectedMode != null && expectedMode != "api") {
+            throw Problem("voice_mode", "Der Sprachzugang wurde geändert. Bitte die Verbindung aktualisieren.")
+        }
+        val hasVideo = Regex("""^m=video\s""", RegexOption.MULTILINE).containsMatchIn(sdp)
+        val idleSec = standbyIdleSec()?.takeIf { it in 5..60 }
+        val dcid = if (useWarpDcid()) OpenAiLiveClient.DEFAULT_DCID else null
+        val answer = liveClient.createSession(
+            apiKey = key,
+            sdp = sdp,
+            voice = voice,
+            direct = direct,
+            speech = speech,
+            video = hasVideo,
+            dcid = dcid,
+            standbyIdleSec = idleSec,
+            cancel = cancel,
+        )
+        return Answer(answer.sdp, subscription = false)
+    }
+
+    override fun voices(language: String, apply: String?) = if (!openAiKey().isNullOrBlank()) {
+        if (apply != null) throw Problem("invalid", "API-Stimmen werden nur auf dem Handy ausgewählt.")
+        OpenAiLiveClient.voiceList
+    } else {
         VoiceList(false, "android", listOf(SpokenVoice("android", "Android", language, null)))
+    }
 
     fun forget() {
         closed = true

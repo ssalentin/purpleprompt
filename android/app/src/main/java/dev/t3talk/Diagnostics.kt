@@ -70,6 +70,20 @@ internal fun MainActivity.diagnostics() {
             else -> ui("Optional · Freigabe beim Einschalten", "Optional · Allow when switching on")
         }
         box.add(row(R.drawable.video, ui("Kamera", "Camera"), video))
+        if (direct && catalog.mode == "api") {
+            val mask = Talk.openAiKeyMasked
+            box.add(row(R.drawable.key, "OpenAI API-Schlüssel",
+                mask ?: ui("Nicht hinterlegt", "Not configured"),
+                if (mask != null) green else pink))
+            val instantLabel = when (Talk.instantStatus) {
+                dev.t3talk.live.InstantStatus.READY -> ui("Bereit · 0 HTTP-Hops · WARP dcid=4", "Ready · 0 HTTP hops · WARP dcid=4")
+                dev.t3talk.live.InstantStatus.PREPARING -> ui("Wird vorbereitet …", "Preparing…")
+                dev.t3talk.live.InstantStatus.FAILED -> ui("Kaltstart beim nächsten Anruf", "Cold start on next call")
+                dev.t3talk.live.InstantStatus.IDLE -> if (Talk.instantConnectEnabled) ui("Aktiv · Wartet", "On · Idle") else ui("Aus", "Off")
+                dev.t3talk.live.InstantStatus.OFF -> ui("Aus", "Off")
+            }
+            box.add(row(R.drawable.timer, "Instant Connect", instantLabel))
+        }
     }
 
     if (phone) {
@@ -117,8 +131,12 @@ internal fun MainActivity.diagnostics() {
                 results.add(row(R.drawable.check, target, ui("Projektliste abgerufen", "Project list received"), green))
                 if (phone) return@access finish()
                 if (mode == "api") {
-                    results.add(row(R.drawable.speaker, "GPT-Live · OpenAI API",
-                        ui("Konfiguriert. API-Schlüssel und Audio bleiben ungeprüft.", "Configured. API key and audio have not been tested.")))
+                    if (direct) results.add(row(R.drawable.check, "GPT-Live · OpenAI API",
+                        ui("API-Schlüssel gültig (gpt-live-1.2). Audio bleibt ungeprüft.",
+                            "API key valid (gpt-live-1.2). Audio has not been tested."), green))
+                    else results.add(row(R.drawable.speaker, "GPT-Live · OpenAI API",
+                        ui("Konfiguriert. API-Schlüssel und Audio bleiben ungeprüft.",
+                            "Configured. API key and audio have not been tested.")))
                     return@access finish()
                 }
                 check.text = ui("Prüfe Stimmen …", "Checking voices…")

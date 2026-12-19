@@ -1,19 +1,42 @@
 package dev.t3talk
 
 import android.content.Context
+import dev.t3talk.costs.CostTracker
 import dev.t3talk.direct.DirectApi
 import dev.t3talk.direct.EncryptedDirectStore
 import dev.t3talk.direct.T3Login
+import dev.t3talk.live.ActivatablePeer
+import dev.t3talk.live.InstantConfig
+import dev.t3talk.live.InstantConnectManager
+import dev.t3talk.live.InstantStatus
+import dev.t3talk.live.KeyCheckResult
+import dev.t3talk.live.OpenAiLiveClient
+import dev.t3talk.live.PreparedCall
+import dev.t3talk.live.asInstantSignalling
 import dev.t3talk.security.DeviceCredentials
 import dev.t3talk.security.BootstrapCache
 import dev.t3talk.security.DeviceStore
+import dev.t3talk.security.OpenAiKeyStore
 import dev.t3talk.security.PairingData
 
-/** Only preferences, the encrypted device credential and encrypted project metadata survive process death. */
+/** Only preferences, encrypted credentials, cost ledger and encrypted project metadata survive process death. */
 internal object Talk {
     private lateinit var store: DeviceStore
+    private lateinit var keyStore: OpenAiKeyStore
     private lateinit var prefs: android.content.SharedPreferences
     private var application: Context? = null
+    private val openAiClient = OpenAiLiveClient()
+    lateinit var costs: CostTracker
+        private set
+    @Volatile private var cachedOpenAiKey: String? = null
+    val hasOpenAiKey get() = !cachedOpenAiKey.isNullOrBlank()
+    val openAiKeyMasked get() = cachedOpenAiKey?.let(OpenAiKeyStore::masked)
+    val openAiKeyFingerprint get() = cachedOpenAiKey?.let(OpenAiKeyStore::fingerprint).orEmpty()
+    var instantConnectEnabled = true
+        private set
+    val instantStatus: InstantStatus get() = instantManager?.status ?: InstantStatus.OFF
+    private var instantManager: InstantConnectManager<RtcPeer>? = null
+    private val instantTokens = mutableMapOf<Any, Runnable>()
     private var epoch = 0
     private var startTicket: Any? = null
     val starting get() = startTicket != null
@@ -49,16 +72,107 @@ internal object Talk {
     var voice = "default"
     private var phoneFallback = false
     val directConnection get() = api is DirectApi || catalog?.mode == "android"
-    val androidVoice get() = directConnection || phoneFallback
+    val androidVoice get() = (catalog?.mode == "android") || (catalog == null && directConnection && !hasOpenAiKey) || phoneFallback
+    val usingDirectOpenAi get() = directConnection && hasOpenAiKey && !phoneFallback
 
     /** Speech is independent of T3 routing. Changing it must never rotate a device secret,
      * discard the primary thread or replay an utterance in a different speech engine. */
     fun usePhoneVoice(enabled: Boolean) {
-        if (call != null || starting || pairing || catalog == null || directConnection) return
+        if (call != null || starting || pairing || catalog == null) return
+        if (catalog?.mode == "android" && !enabled) return
         phoneFallback = enabled
         prefs.edit().putBoolean("phoneFallback", enabled).apply()
         markAndroidVoice(enabled)
+        if (enabled) instantManager?.discard() else maybeWarmInstantConnect()
         error = null
+        notifyUi()
+    }
+
+    fun setInstantConnect(enabled: Boolean) {
+        instantConnectEnabled = enabled
+        prefs.edit().putBoolean("instantConnect", enabled).apply()
+        instantManager?.setEnabled(enabled)
+        if (enabled) maybeWarmInstantConnect()
+        notifyUi()
+    }
+
+    fun invalidateInstantConnect() {
+        instantManager?.discard()
+        maybeWarmInstantConnect()
+    }
+
+    private fun currentInstantConfig(): InstantConfig? {
+        val c = catalog ?: return null
+        if (!directConnection || phoneFallback || c.mode != "api") return null
+        val key = cachedOpenAiKey ?: return null
+        val model = speech.model?.takeIf { it in OpenAiLiveClient.liveModels } ?: LIVE_12
+        val standby = costs.policy.standbyIdleSec.takeIf { it in 5..60 }
+        val video = c.liveVideo && model == LIVE_12
+        val resolvedVoice = voice.takeIf { it in OpenAiLiveClient.voiceIds } ?: OpenAiLiveClient.DEFAULT_VOICE
+        return InstantConfig(
+            keyFingerprint = OpenAiKeyStore.fingerprint(key),
+            voice = resolvedVoice,
+            direct = projectConversation,
+            model = model,
+            speechSignature = speech.forSession().toString(),
+            video = video,
+            standbyIdleSec = standby,
+            dcid = OpenAiLiveClient.DEFAULT_DCID,
+        )
+    }
+
+    fun maybeWarmInstantConnect() {
+        val manager = instantManager ?: return
+        val key = cachedOpenAiKey ?: return
+        if (!foreground || call != null || starting || pairing || !instantConnectEnabled) return
+        val config = currentInstantConfig() ?: return
+        manager.warm(key, config, speech)
+    }
+
+    fun takeInstantPeer(): PreparedCall<out ActivatablePeer>? {
+        val config = currentInstantConfig() ?: return null
+        return instantManager?.takeIfReady(config)
+    }
+
+    fun setOpenAiKey(rawKey: String, done: (Result<KeyCheckResult>) -> Unit) {
+        if (call != null || starting) {
+            done(Result.failure(Problem("busy", "Beende vor der Änderung das laufende Gespräch.")))
+            return
+        }
+        val cleaned = try {
+            OpenAiKeyStore.validateKey(rawKey)
+        } catch (e: IllegalArgumentException) {
+            done(Result.failure(Problem("openai_key", e.message ?: "Ungültiger API-Schlüssel.")))
+            return
+        }
+        async({
+            val check = openAiClient.validateKey(cleaned)
+            keyStore.save(cleaned)
+            check
+        }) { result ->
+            result.onSuccess {
+                cachedOpenAiKey = cleaned
+                phoneFallback = false
+                prefs.edit().putBoolean("phoneFallback", false).apply()
+                markAndroidVoice(false)
+                if (directConnection) {
+                    refresh(fresh = true)
+                }
+                notifyUi()
+            }
+            done(result)
+        }
+    }
+
+    fun clearOpenAiKey() {
+        if (call != null || starting) return
+        instantManager?.discard()
+        runCatching { keyStore.clear() }
+        cachedOpenAiKey = null
+        if (directConnection) {
+            markAndroidVoice(true)
+            refresh(fresh = true)
+        }
         notifyUi()
     }
     fun cameraControl(mode: String?): CameraControl =
@@ -89,6 +203,12 @@ internal object Talk {
         set(value) {
             if (value == field) return
             field = value
+            if (value) {
+                instantManager?.foregrounded()
+                maybeWarmInstantConnect()
+            } else {
+                instantManager?.backgrounded()
+            }
             overlayChanged?.invoke()
             assistantChanged?.invoke()
         }
@@ -209,12 +329,32 @@ internal object Talk {
             RtcPeer.warm(app, factory = true)
         loading = true
         store = DeviceStore(app)
+        keyStore = OpenAiKeyStore(app)
+        costs = CostTracker(app)
         prefs = app.getSharedPreferences("talk", Context.MODE_PRIVATE)
+        instantConnectEnabled = prefs.getBoolean("instantConnect", true)
         boost = SpeakerBoost.fromDb(prefs.getInt("speakerBoost", 0))
         compact = prefs.getBoolean("compact", true)
         floating = prefs.getBoolean("floating", true)
+        instantManager = InstantConnectManager(
+            createPeer = { RtcPeer.createInstant(app) },
+            signalling = openAiClient.asInstantSignalling(),
+            runAsync = { block -> async(block) {} },
+            schedule = { delayMs, task ->
+                val runnable = Runnable { task() }
+                val token = Any()
+                instantTokens[token] = runnable
+                main.postDelayed(runnable, delayMs)
+                token
+            },
+            cancelScheduled = { token ->
+                instantTokens.remove(token)?.let(main::removeCallbacks)
+            },
+            onStateChanged = { notifyUi() },
+        ).also { it.setEnabled(instantConnectEnabled) }
         val token = ++epoch
         async({
+            cachedOpenAiKey = keyStore.load()
             store.load()?.let { credentials ->
                 if (credentials.direct) directClient(credentials) to null
                 else {
@@ -242,8 +382,14 @@ internal object Talk {
         bars.toList().forEach { it.render() }
     }
 
-    private fun directClient(credentials: DeviceCredentials) = DirectApi(credentials,
-        EncryptedDirectStore(checkNotNull(application).getSharedPreferences("direct", Context.MODE_PRIVATE), credentials))
+    private fun directClient(credentials: DeviceCredentials) = DirectApi(
+        device = credentials,
+        store = EncryptedDirectStore(checkNotNull(application).getSharedPreferences("direct", Context.MODE_PRIVATE), credentials),
+        openAiKey = { cachedOpenAiKey },
+        liveClient = openAiClient,
+        standbyIdleSec = { costs.policy.standbyIdleSec.takeIf { it in 5..60 } },
+        useWarpDcid = { true },
+    )
 
     private fun markAndroidVoice(active: Boolean) {
         application?.getSharedPreferences("onboarding", Context.MODE_PRIVATE)?.edit()
@@ -303,10 +449,11 @@ internal object Talk {
                     pairing = false
                     resetCatalog()
                     api = client
-                    markAndroidVoice(true)
+                    markAndroidVoice(!hasOpenAiKey)
                     useCatalog(data)
                     notifyUi()
                     refreshJobs()
+                    maybeWarmInstantConnect()
                     if (previous is DirectApi && previous.device != client.device) async({ previous.revoke() }) {}
                 }
             }
@@ -377,9 +524,10 @@ internal object Talk {
     }
 
     private fun resetCatalog() {
-        // Device audio and display choices are independent of the paired T3 server.
+        // Device audio, API key, cost history and display choices survive T3 server changes.
+        instantManager?.discard()
         prefs.edit().clear().putInt("speakerBoost", boost.db).putBoolean("compact", compact)
-            .putBoolean("floating", floating).apply()
+            .putBoolean("floating", floating).putBoolean("instantConnect", instantConnectEnabled).apply()
         clearTemporaryTarget()
         jobs = emptyList()
         previous = null
@@ -418,6 +566,10 @@ internal object Talk {
         speech = Speech.read(prefs.getString("speech", null), c.liveModels)
         autoSettle = prefs.getString("autoSettle", null)?.takeIf { it in settleModes } ?: "lookups"
         forwardAll = c.mode == "chatgpt" && prefs.getBoolean("forwardAll", false)
+        if (c.mode == "api" && directConnection && !phoneFallback) {
+            markAndroidVoice(false)
+            maybeWarmInstantConnect()
+        }
     }
 
     private class ProjectLoad(val client: TalkApi, val generation: Int, val request: Int) {
@@ -547,11 +699,13 @@ internal object Talk {
     fun chooseProject(id: String) {
         projectId = id
         selectThread(null)
+        invalidateInstantConnect()
     }
     fun selectThread(job: Job?) {
         target = job
         sideNext = false
         call?.targetChanged()
+        invalidateInstantConnect()
         notifyUi()
     }
     fun chooseAgent(value: Agent?) {
@@ -576,6 +730,7 @@ internal object Talk {
     fun chooseSpeech(value: Speech) {
         speech = value
         prefs.edit().putString("speech", value.save()).apply()
+        invalidateInstantConnect()
         notifyUi()
     }
     fun settle(value: String) {
@@ -587,6 +742,7 @@ internal object Talk {
     fun chooseVoice(value: String) {
         voice = value
         prefs.edit().putString("voice", value).apply()
+        invalidateInstantConnect()
         notifyUi()
     }
     fun forwardEveryTurn(value: Boolean) {

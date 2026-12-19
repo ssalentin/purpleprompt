@@ -4,6 +4,7 @@ import android.content.Context
 import android.media.AudioAttributes
 import android.media.MediaRecorder
 import android.os.SystemClock
+import dev.t3talk.live.ActivatablePeer
 import org.webrtc.AudioSource
 import org.webrtc.AudioTrack
 import org.webrtc.DataChannel
@@ -11,9 +12,11 @@ import org.webrtc.IceCandidate
 import org.webrtc.Logging
 import org.webrtc.MediaConstraints
 import org.webrtc.MediaStream
+import org.webrtc.MediaStreamTrack
 import org.webrtc.PeerConnection
 import org.webrtc.PeerConnectionFactory
 import org.webrtc.RtcCertificatePem
+import org.webrtc.RtpTransceiver
 import org.webrtc.SdpObserver
 import org.webrtc.SessionDescription
 import org.webrtc.audio.JavaAudioDeviceModule
@@ -29,7 +32,7 @@ internal interface VoicePeer {
     fun microphone(enabled: Boolean)
     fun playout(enabled: Boolean) = Unit
     fun gain(multiplier: Double) = Unit
-    fun shutdown(closeFrame: String?)
+    fun shutdown(closeFrame: String?, onFinalEvent: ((String) -> Unit)? = null)
 }
 
 internal interface VoiceListener {
@@ -44,14 +47,18 @@ internal interface VoiceListener {
 }
 
 /** A sole WebRTC peer. Only the data channel carries text. No recording or audio files. */
-internal class RtcPeer private constructor(context: Context) : VoicePeer {
+internal class RtcPeer private constructor(context: Context) : VoicePeer, ActivatablePeer {
     private var listener: VoiceListener? = null
     private var certificate: RtcCertificatePem? = null
     private var localSet = false
     private var remote: String? = null
+    private var audioTransceiver: RtpTransceiver? = null
+    private var finalEventCallback: ((String) -> Unit)? = null
+    private var instantActivated = false
     private val app = context.applicationContext
     override val video = RtcVideo(app, engine)
     @Volatile private var closed = false
+    var preNegotiatedDcid: Int? = null
     private var pc: PeerConnection? = null
     private var channel: DataChannel? = null
     private var factory: PeerConnectionFactory? = null
@@ -130,6 +137,7 @@ internal class RtcPeer private constructor(context: Context) : VoicePeer {
     }
 
     override fun connect() = rtc {
+        if (instantActivated) return@rtc
         VoiceTiming.mark("native")
         initialize(app)
         VoiceTiming.mark("library")
@@ -150,7 +158,7 @@ internal class RtcPeer private constructor(context: Context) : VoicePeer {
         track.setEnabled(false)
         peer.addTrack(track, listOf("t3talk"))
         video.offer(f, peer)
-        channel = peer.createDataChannel("oai-events", DataChannel.Init()).also { it.registerObserver(dataEvents) }
+        channel = createDataChannel(peer)
         peer.createOffer(object : Signals() {
             override fun onCreateSuccess(description: SessionDescription) = rtc {
                 // Send the original offer immediately, just as before gathering ICE. Applying
@@ -165,6 +173,109 @@ internal class RtcPeer private constructor(context: Context) : VoicePeer {
                 }, description)
             }
         }, MediaConstraints())
+    }
+
+    private fun createDataChannel(peer: PeerConnection): DataChannel {
+        val init = DataChannel.Init().apply {
+            val dcid = preNegotiatedDcid
+            if (dcid != null && dcid in 0..65534) {
+                negotiated = true
+                id = dcid
+            }
+        }
+        return peer.createDataChannel("oai-events", init).also { it.registerObserver(dataEvents) }
+    }
+
+    private var instantOfferDelivered = false
+    private var instantOfferCallback: ((String) -> Unit)? = null
+    private var instantErrorCallback: ((String) -> Unit)? = null
+
+    /**
+     * Prepare a PeerConnection for Instant Connect without creating an AudioSource/AudioTrack
+     * or opening the microphone or camera.
+     */
+    override fun prepareOffer(
+        videoRequested: Boolean,
+        dcid: Int?,
+        onOffer: (String) -> Unit,
+        onError: (String) -> Unit,
+    ) = rtc {
+        preNegotiatedDcid = dcid
+        instantOfferDelivered = false
+        instantOfferCallback = onOffer
+        instantErrorCallback = onError
+        initialize(app)
+        prepare()
+        val f = checkNotNull(factory)
+        val config = PeerConnection.RTCConfiguration(emptyList()).apply {
+            certificate = this@RtcPeer.certificate
+            sdpSemantics = PeerConnection.SdpSemantics.UNIFIED_PLAN
+            continualGatheringPolicy = PeerConnection.ContinualGatheringPolicy.GATHER_ONCE
+        }
+        val peer = checkNotNull(f.createPeerConnection(config, peerEvents))
+        pc = peer
+        audioTransceiver = peer.addTransceiver(
+            MediaStreamTrack.MediaType.MEDIA_TYPE_AUDIO,
+            RtpTransceiver.RtpTransceiverInit(RtpTransceiver.RtpTransceiverDirection.SEND_RECV),
+        )
+        video.requested = videoRequested
+        video.offer(f, peer)
+        channel = createDataChannel(peer)
+        peer.createOffer(object : Signals() {
+            override fun onCreateSuccess(description: SessionDescription) = rtc {
+                peer.setLocalDescription(object : Signals() {
+                    override fun onSetSuccess() = rtc {
+                        localSet = true
+                        // Wait briefly for ICE candidates so the prepared ticket activates cleanly.
+                        main.postDelayed({ deliverInstantOffer() }, 1500L)
+                        if (peer.iceGatheringState() == PeerConnection.IceGatheringState.COMPLETE) {
+                            deliverInstantOffer()
+                        }
+                    }
+                    override fun onSetFailure(reason: String) = failInstant("Die Audioverbindung konnte nicht vorbereitet werden.")
+                }, description)
+            }
+            override fun onCreateFailure(reason: String) = failInstant("Das Audioangebot konnte nicht erstellt werden.")
+        }, MediaConstraints())
+    }
+
+    private fun deliverInstantOffer() {
+        if (closed || instantOfferDelivered) return
+        val sdp = pc?.localDescription?.description ?: return
+        instantOfferDelivered = true
+        val cb = instantOfferCallback
+        instantOfferCallback = null
+        instantErrorCallback = null
+        if (cb != null) main.post { if (!closed) cb(sdp) }
+    }
+
+    private fun failInstant(message: String) {
+        if (closed || instantOfferDelivered) return
+        instantOfferDelivered = true
+        val cb = instantErrorCallback
+        instantOfferCallback = null
+        instantErrorCallback = null
+        if (cb != null) main.post { if (!closed) cb(message) }
+    }
+
+    override fun activate(listener: VoiceListener, answerSdp: String) {
+        this.listener = listener
+        instantActivated = true
+        rtc {
+            val f = factory ?: return@rtc ui { failed("Die vorbereitete Verbindung ist nicht mehr aktiv.") }
+            val audio = f.createAudioSource(MediaConstraints())
+            source = audio
+            val track = f.createAudioTrack("talk-mic", audio)
+            mic = track
+            track.setEnabled(false)
+            val tx = audioTransceiver ?: return@rtc ui { failed("Der Audiokanal fehlt.") }
+            tx.sender.setTrack(track, false)
+            if (localSet) applyAnswer(answerSdp) else remote = answerSdp
+        }
+    }
+
+    override fun discard() {
+        shutdown(null, null)
     }
 
     private fun audioError() = ui { failed("Mikrofon oder Audioausgabe ist gerade nicht verfügbar.") }
@@ -239,11 +350,14 @@ internal class RtcPeer private constructor(context: Context) : VoicePeer {
         if (!transmit(text)) ui { failed("Der Sprachkanal wurde getrennt.") }
     }
 
-    override fun shutdown(closeFrame: String?) {
+    override fun shutdown(closeFrame: String?, onFinalEvent: ((String) -> Unit)?) {
         if (closed) return
         closed = true
         video.stop()
         listener = null
+        finalEventCallback = onFinalEvent
+        instantOfferCallback = null
+        instantErrorCallback = null
         gate.discard()
         engine.execute {
             gate.discard()
@@ -253,7 +367,7 @@ internal class RtcPeer private constructor(context: Context) : VoicePeer {
             runCatching { pc?.setAudioRecording(false) }
             runCatching { pc?.setAudioPlayout(false) }
             val closing = closeFrame != null && runCatching { transmit(closeFrame) }.getOrDefault(false)
-            if (closing) main.postDelayed({ dispose() }, 1750) else dispose()
+            if (closing) main.postDelayed({ dispose() }, 2500) else dispose()
         }
     }
 
@@ -262,10 +376,12 @@ internal class RtcPeer private constructor(context: Context) : VoicePeer {
         engine.execute {
             if (disposed) return@execute
             disposed = true
+            finalEventCallback = null
             runCatching { channel?.unregisterObserver() }
             runCatching { channel?.close() }
             runCatching { channel?.dispose() }
             incoming = null
+            audioTransceiver = null
             remote = null
             certificate = null
             runCatching { pc?.dispose() }
@@ -302,7 +418,12 @@ internal class RtcPeer private constructor(context: Context) : VoicePeer {
             buffer.data.get(data)
             val payload = String(data, Charsets.UTF_8)
             if (closed) {
-                if (payload.contains("session.closed")) dispose()
+                if (payload.contains("session.closed")) {
+                    val cb = finalEventCallback
+                    finalEventCallback = null
+                    if (cb != null) main.post { cb(payload) }
+                    dispose()
+                }
             } else ui { event(payload) }
         }
     }
@@ -319,7 +440,11 @@ internal class RtcPeer private constructor(context: Context) : VoicePeer {
         override fun onSignalingChange(state: PeerConnection.SignalingState) = Unit
         override fun onIceConnectionChange(state: PeerConnection.IceConnectionState) = Unit
         override fun onIceConnectionReceivingChange(receiving: Boolean) = Unit
-        override fun onIceGatheringChange(state: PeerConnection.IceGatheringState) = Unit
+        override fun onIceGatheringChange(state: PeerConnection.IceGatheringState) {
+            if (state == PeerConnection.IceGatheringState.COMPLETE && !instantOfferDelivered && instantOfferCallback != null) {
+                rtc { deliverInstantOffer() }
+            }
+        }
         override fun onIceCandidate(candidate: IceCandidate) = Unit
         override fun onIceCandidatesRemoved(candidates: Array<out IceCandidate>) = Unit
         override fun onAddStream(stream: MediaStream) = Unit
@@ -354,16 +479,23 @@ internal class RtcPeer private constructor(context: Context) : VoicePeer {
             }, 120_000L)
         }
 
-        fun take(context: Context, listener: VoiceListener): RtcPeer {
+        fun createInstant(context: Context): RtcPeer = RtcPeer(context.applicationContext)
+
+        fun take(context: Context, listener: VoiceListener, dcid: Int? = null): RtcPeer {
             val peer = staged ?: RtcPeer(context)
             staged = null
+            peer.preNegotiatedDcid = dcid
             peer.listener = listener
             return peer
         }
 
+        private const val WARP_FIELD_TRIALS =
+            "WebRTC-ForceDtls13/Enabled/WebRTC-IceHandshakeDtls/Enabled/WebRTC-Sctp-Snap/Enabled/"
+
         private fun initialize(app: Context) {
             if (!initialized) {
                 PeerConnectionFactory.initialize(PeerConnectionFactory.InitializationOptions.builder(app)
+                    .setFieldTrials(WARP_FIELD_TRIALS)
                     .setEnableInternalTracer(false)
                     .setInjectableLogger({ _, _, _ -> }, Logging.Severity.LS_NONE)
                     .createInitializationOptions())

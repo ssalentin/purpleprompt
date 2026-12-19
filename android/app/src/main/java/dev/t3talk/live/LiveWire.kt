@@ -10,8 +10,20 @@ import java.util.concurrent.atomic.AtomicLong
  * Normalized domain events decoded from the live voice wire channel.
  */
 sealed interface LiveEvent {
-    data class Started(val model: String? = null, val eagerness: String? = null) : LiveEvent
-    data object Closed : LiveEvent
+    data class Started(val model: String? = null, val eagerness: String? = null, val sessionId: String? = null) : LiveEvent
+    data class Closed(
+        val reason: String? = null,
+        val usageSeconds: Double? = null,
+        val activeSeconds: Double? = null,
+        val pausedSeconds: Double? = null,
+    ) : LiveEvent
+    data class Usage(
+        val seconds: Double,
+        val activeSeconds: Double? = null,
+        val pausedSeconds: Double? = null,
+        val contextRatio: Double? = null,
+    ) : LiveEvent
+    data class Standby(val paused: Boolean) : LiveEvent
     data class Failed(val code: String) : LiveEvent
     data class Transcript(val user: Boolean, val delta: String) : LiveEvent
     data class Delegate(val id: String, val turnId: String? = null) : LiveEvent
@@ -94,11 +106,33 @@ class LiveWire(private val subscription: Boolean) {
                     // session payload or an arbitrary provider string in diagnostics.
                     val session = json.optJSONObject("session")
                     LiveEvent.Started(
-                        session?.stringOrNull("model")?.takeIf { LIVE_MODEL.matches(it) },
-                        session?.stringOrNull("speech_eagerness")?.takeIf { it in setOf("low", "medium", "high") },
+                        model = session?.stringOrNull("model")?.takeIf { LIVE_MODEL.matches(it) },
+                        eagerness = session?.stringOrNull("speech_eagerness")?.takeIf { it in setOf("low", "medium", "high") },
+                        sessionId = session?.stringOrNull("id")?.takeIf { it.isNotBlank() && it.length <= 128 },
                     )
                 }
-                EVENT_SESSION_CLOSED -> LiveEvent.Closed
+                EVENT_SESSION_CLOSED -> {
+                    val usage = json.optJSONObject("usage")
+                    LiveEvent.Closed(
+                        reason = json.stringOrNull("reason")?.takeIf { it.isNotBlank() && it.length <= 64 },
+                        usageSeconds = usage?.finiteNonNegative("seconds"),
+                        activeSeconds = usage?.finiteNonNegative("active_seconds"),
+                        pausedSeconds = usage?.finiteNonNegative("paused_seconds"),
+                    )
+                }
+                EVENT_SESSION_USAGE -> {
+                    val usage = json.optJSONObject("usage") ?: return null
+                    val total = usage.finiteNonNegative("seconds") ?: return null
+                    val ratio = json.optJSONObject("context_window")?.finiteNonNegative("usage_ratio")
+                    LiveEvent.Usage(
+                        seconds = total,
+                        activeSeconds = usage.finiteNonNegative("active_seconds"),
+                        pausedSeconds = usage.finiteNonNegative("paused_seconds"),
+                        contextRatio = ratio,
+                    )
+                }
+                EVENT_SESSION_PAUSED -> LiveEvent.Standby(paused = true)
+                EVENT_SESSION_RESUMED -> LiveEvent.Standby(paused = false)
                 EVENT_ERROR -> LiveEvent.Failed(extractErrorCode(json))
                 else -> if (subscription) {
                     parseSubscriptionEvent(type, json)
@@ -300,6 +334,13 @@ class LiveWire(private val subscription: Boolean) {
         return opt(key) as? String
     }
 
+    private fun JSONObject.finiteNonNegative(key: String): Double? {
+        if (!has(key) || isNull(key)) return null
+        val n = opt(key) as? Number ?: return null
+        val d = n.toDouble()
+        return d.takeIf { it.isFinite() && it >= 0.0 }
+    }
+
     companion object {
         const val MAX_FEEDBACK_CHUNK_BYTES: Int = 500
 
@@ -311,6 +352,9 @@ class LiveWire(private val subscription: Boolean) {
         private const val EVENT_SESSION_STARTED = "session.started"
         private val LIVE_MODEL = Regex("""gpt-live-\d{1,2}(?:\.\d{1,2})?(?:-codex|-quip)?(?:-\d{4}-\d{2}-\d{2})?""")
         private const val EVENT_SESSION_CLOSED = "session.closed"
+        private const val EVENT_SESSION_USAGE = "session.usage.updated"
+        private const val EVENT_SESSION_PAUSED = "session.paused"
+        private const val EVENT_SESSION_RESUMED = "session.resumed"
         private const val EVENT_ERROR = "error"
 
         private const val EVENT_SUB_INPUT_TRANSCRIPT = "input_transcript.added"

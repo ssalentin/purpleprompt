@@ -4,7 +4,21 @@ Purple Prompt ist eine inoffizielle Android-App speziell für T3 Code. Sie ist u
 
 [Zurück zur App](../README.md) · [Sicherheit](../SECURITY.md) · [Tests](testing.md)
 
-## Schnellstart mit GPT-Live
+## Schnellstart direkt mit T3 + OpenAI API (empfohlen, ohne Sprachdienst)
+
+Für das einfachste Setup brauchst du **keinen eigenen Purple-Prompt-Server**, kein Node.js und keinen Codex-Login:
+
+1. **Android-App installieren:** Lade die signierte [`Purple-Prompt.apk`](https://github.com/ssalentin/purpleprompt/releases/latest/download/Purple-Prompt.apk) herunter und installiere sie auf Android 8 oder neuer.
+2. **Direkt mit T3 Code verbinden:** Aktiviere in T3 Code unter **Settings → Sharing & access** den eingebauten MCP-Server und mache seine `/mcp`-Adresse privat per HTTPS erreichbar (z. B. über [Tailscale](https://tailscale.com/download) + Reverse Proxy oder T3 Connect — **nicht** öffentlich ins Internet). Tippe in der App auf **Purple Prompt einrichten → 1. T3 MCP-Adresse einfügen**, prüfe den Hostnamen und bestätige die Rechte im Browser (OAuth 2.1 + PKCE).
+3. **OpenAI API-Schlüssel hinterlegen (optional, BYOK):** Erstelle bei OpenAI einen **Projekt-API-Schlüssel** (`sk-proj-…`, idealerweise mit Monatslimit — **keinen** Admin-Schlüssel `sk-admin-…`). Tippe in der App auf **2. OpenAI API-Schlüssel hinterlegen** → **Prüfen & speichern**. Der Schlüssel landet verschlüsselt im Android Keystore und wird vorab kostenlos über `GET /v1/models/gpt-live-1.2` geprüft.
+
+**Kosten & eingebaute Kontrolle:**
+- Abgerechnet wird sekundengenau direkt bei OpenAI (**0,05 $/Min** aktives Audio mit 15 s Mindestbuchung zum Start, **+0,02 $/Min** nur bei aktiver Kamera, **0,02 $/Min** im optionalen Standby). Das Vorbereiten von Instant-Connect-Tickets (`/v1/live/connections`) ist **kostenlos**.
+- Auf der Startseite und unter **Einstellungen → Kosten & Kontrolle** siehst du Tages-, 7-Tage- und Monatskosten sowie Audio-/Videominuten (pro Schlüssel oder gesamt). Du kannst Limits (Warnen / Vor Anruf bestätigen / API sperren mit Android-Stimme als Fallback), Auto-Auflegen bei Stille, optionalen Standby und Kamera-Erinnerungen einstellen.
+- Hinweis zur Transparenz: OpenAI erlaubt `/v1/organization/costs` nur mit einem organisationsweiten Admin-Schlüssel (Projekt-Keys erhalten HTTP 403). Deshalb erfasst Purple Prompt aktive und pausierte Sekunden direkt aus den GPT-Live-Ereignissen (`session.usage.updated` / `session.closed`) plus lokaler Kamerazeit und bietet einen Direktlink zur OpenAI-Abrechnung.
+- **Ohne API-Schlüssel** funktioniert die Direktverbindung kostenlos mit **Android-Stimme** (abwechselnd sprechen und zuhören).
+
+## Alternative: Sprachdienst mit ChatGPT via Codex
 
 Du hast T3 Code, mindestens ein Projekt, Codex CLI und einen systemd-Benutzerdienst auf Linux? Melde dich auf diesem Rechner mit dem Linux-Konto an, unter dem T3 läuft. Aktiviere in T3 Code unter **Settings → Sharing & access** den eingebauten MCP-Zugang. **Wir empfehlen [Tailscale](https://tailscale.com/download) auf Handy und Rechner.** Verbinde beide mit demselben Tailnet. Purple Prompt kann dann eine private HTTPS-Adresse über [Tailscale Serve](https://tailscale.com/kb/1312/serve) einrichten. Der T3-MCP-Port bleibt lokal.
 

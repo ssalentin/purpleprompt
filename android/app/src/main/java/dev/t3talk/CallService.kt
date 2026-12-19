@@ -87,8 +87,10 @@ class CallService : Service() {
                 startForeground(NOTICE, notification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE or
                     ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
             } else startForeground(NOTICE, notification())
+            val prepared = if (!Talk.androidVoice && Talk.usingDirectOpenAi) Talk.takeInstantPeer() else null
+            val dcid = if (Talk.usingDirectOpenAi) dev.t3talk.live.OpenAiLiveClient.DEFAULT_DCID else null
             val session = LiveCall(gateway, Talk.voice, { listener ->
-                RtcPeer.take(applicationContext, listener).also { if (BuildConfig.TEST_TONE) probe = it }
+                RtcPeer.take(applicationContext, listener, dcid).also { if (BuildConfig.TEST_TONE) probe = it }
             }, {
                 update()
                 // A short, distinct cue avoids waiting for a visual state change in the car.
@@ -98,7 +100,10 @@ class CallService : Service() {
                     main.postDelayed({ tone.release() }, 230)
                 }
             }, ::finishCall, phoneFactory = if (Talk.androidVoice)
-                { events -> PhoneSpeech(applicationContext, Talk.speech, events) } else null)
+                { events -> PhoneSpeech(applicationContext, Talk.speech, events) } else null,
+                preparedCall = prepared,
+                keyFingerprint = Talk.openAiKeyFingerprint,
+                costTracker = Talk.costs)
             Talk.previous = null
             Talk.call = session
             Talk.notificationChanged = {
@@ -195,7 +200,10 @@ class CallService : Service() {
         if (wake?.isHeld == true) wake?.release()
         wake = null
         Talk.error = message
-        if (message == null && Talk.paired && !Talk.androidVoice) RtcPeer.warm(this, factory = true)
+        if (message == null && Talk.paired && !Talk.androidVoice) {
+            if (Talk.usingDirectOpenAi && Talk.instantConnectEnabled) Talk.maybeWarmInstantConnect()
+            else RtcPeer.warm(this, factory = true)
+        }
         Talk.notifyUi()
         Talk.refreshJobs()
         stopForeground(STOP_FOREGROUND_REMOVE)

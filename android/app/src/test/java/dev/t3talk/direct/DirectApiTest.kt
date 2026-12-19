@@ -7,6 +7,8 @@ import java.util.ArrayDeque
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.TimeUnit
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.ResponseBody.Companion.toResponseBody
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.*
@@ -297,5 +299,64 @@ class DirectApiTest {
         assertTrue(revoked)
         assertTrue(state.fields.isEmpty())
         assertThrows(Problem::class.java) { send("Etwas") }
+    }
+
+    @Test fun openAiKeyEnablesDirectGptLiveApiModeAndValidatesBothServices() {
+        var lastPath = ""
+        val fakeHttp = okhttp3.OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                val req = chain.request()
+                lastPath = req.url.encodedPath
+                val body = when (lastPath) {
+                    "/v1/models/gpt-live-1.2" -> """{"id":"gpt-live-1.2"}"""
+                    "/v1/live/sessions" -> """{"session":{"id":"live_direct"},"transport":{"type":"webrtc","sdp":"v=0\r\na=answer"}}"""
+                    else -> """{}"""
+                }
+                val status = if (lastPath == "/v1/live/sessions") 201 else 200
+                okhttp3.Response.Builder()
+                    .request(req)
+                    .protocol(okhttp3.Protocol.HTTP_1_1)
+                    .code(status)
+                    .message("OK")
+                    .body(body.toResponseBody("application/json".toMediaType()))
+                    .build()
+            }
+            .build()
+        val liveClient = dev.t3talk.live.OpenAiLiveClient("https://api.openai.test", fakeHttp)
+        val directApi = DirectApi(
+            device = device,
+            store = state,
+            mcp = mcp,
+            logout = { revoked = true },
+            settle = scheduler,
+            openAiKey = { "sk-proj-fake1234567890123456" },
+            liveClient = liveClient,
+            standbyIdleSec = { 0 },
+            useWarpDcid = { true },
+        )
+        assertEquals("api", directApi.checkAccess())
+        assertEquals("/v1/models/gpt-live-1.2", lastPath)
+
+        val cat = directApi.catalog()
+        assertEquals("api", cat.mode)
+        assertEquals(48, cat.voices.size)
+        assertTrue(cat.liveVideo)
+        assertFalse(cat.frameCheck)
+        assertEquals(listOf("gpt-live-1.2", "gpt-live-1.1", "gpt-live-1"), cat.liveModels)
+        assertEquals(48, directApi.voices("de").voices.size)
+
+        val ans = liveClient.createSession(
+            apiKey = "sk-proj-fake1234567890123456",
+            sdp = "v=0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\nm=video 9 UDP/TLS/RTP/SAVPF 96",
+            voice = "nuri",
+            direct = false,
+            speech = Speech(model = LIVE_12),
+            video = true,
+            dcid = 4,
+            standbyIdleSec = 0,
+            cancel = null,
+        )
+        assertEquals("/v1/live/sessions", lastPath)
+        assertTrue(ans.sdp.startsWith("v=0"))
     }
 }

@@ -6,7 +6,10 @@
 
 ### Android app (APK)
 
-No changes yet.
+- Add optional serverless **GPT-Live via OpenAI API (BYOK)** directly alongside T3 Code OAuth MCP (`DirectApi`), with the user's project API key encrypted in Android Keystore (`AES-256-GCM`) and validated via a free read-only `GET /v1/models/gpt-live-1.2` check. Uses native `gpt-live-1.2` H.264 live video directly over WebRTC without single-frame checks, all 48 API session voices, `speech_eagerness`, and `store=false` (#19, refs #18).
+- Add optional **Instant Connect** (`POST /v1/live/connections` with 200/201 refresh) and **WARP** pre-negotiated data channel (`transport.dcid = 4` plus DTLS 1.3 / SPED / SNAP field trials) for foreground warm startup without opening the microphone or camera early (refs #14, #19).
+- Add in-app **Costs & controls** on the Home screen and in Settings, tracking active/paused seconds directly from `session.usage.updated` and `session.closed` plus local camera uptime per key, with daily/monthly budget limits (warn / confirm / block with Android voice fallback), optional idle standby (`wake_policy`), auto-hangup on prolonged silence, and camera duration reminders (#19).
+- Update `README.md`, `docs/setup.md`, and `docs/live-1.2.md` with step-by-step direct setup instructions, transparent published pricing, and corrected Instant Connect billing notes.
 
 ### Server (Linux kit)
 

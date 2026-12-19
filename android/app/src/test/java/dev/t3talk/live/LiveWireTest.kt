@@ -28,14 +28,29 @@ class LiveWireTest {
             val wire = LiveWire(subscription = subscription)
 
             assertEquals(
-                LiveEvent.Started(),
+                LiveEvent.Started(sessionId = "live_1"),
                 wire.accept("""{"type":"session.started","event_id":"evt_start","session":{"id":"live_1"}}"""),
             )
             assertEquals(
-                LiveEvent.Closed,
+                LiveEvent.Closed(reason = "close_requested"),
                 wire.accept("""{"type":"session.closed","event_id":"evt_close","reason":"close_requested"}"""),
             )
         }
+    }
+
+    @Test
+    fun parsesUsageStandbyAndClosedMetrics() {
+        val api = LiveWire(subscription = false)
+        assertEquals(
+            LiveEvent.Usage(seconds = 15.0, activeSeconds = 15.0, pausedSeconds = 0.0, contextRatio = 0.0275),
+            api.accept("""{"type":"session.usage.updated","event_id":"u1","usage":{"seconds":15,"active_seconds":15,"paused_seconds":0},"context_window":{"usage_ratio":0.0275}}"""),
+        )
+        assertEquals(LiveEvent.Standby(paused = true), api.accept("""{"type":"session.paused","event_id":"p1"}"""))
+        assertEquals(LiveEvent.Standby(paused = false), api.accept("""{"type":"session.resumed","event_id":"r1"}"""))
+        assertEquals(
+            LiveEvent.Closed(reason = "close_requested", usageSeconds = 28.0, activeSeconds = 20.0, pausedSeconds = 8.0),
+            api.accept("""{"type":"session.closed","event_id":"c1","reason":"close_requested","usage":{"seconds":28,"active_seconds":20,"paused_seconds":8}}"""),
+        )
     }
 
     @Test
@@ -113,7 +128,6 @@ class LiveWireTest {
             assertNull(wire.accept("""{"type":""}"""))
             assertNull(wire.accept("""{"type":123}"""))
             assertNull(wire.accept("""{"type":"session.updated","session":{"id":"live_1"}}"""))
-            assertNull(wire.accept("""{"type":"session.usage.updated","usage":{"seconds":12}}"""))
             assertNull(wire.accept("""{"type":"session.commentary.appended","client_event_id":"c1"}"""))
             assertNull(wire.accept("""{"type":"session.input_audio.muted"}"""))
             assertNull(wire.accept("""{"type":"output_audio.delta","audio":"AAE="}"""))
@@ -733,7 +747,7 @@ class LiveWireTest {
         assertEquals("speakable", parsed.getString("channel"))
 
         assertNotEquals(parsed.getString("event_id"), JSONObject(wire.close()).getString("event_id"))
-        assertEquals(LiveEvent.Closed, wire.accept("""{"type":"session.closed"}"""))
+        assertEquals(LiveEvent.Closed(), wire.accept("""{"type":"session.closed"}"""))
     }
 
     private fun assertUniqueNonBlankEventIds(vararg payloads: JSONObject) {

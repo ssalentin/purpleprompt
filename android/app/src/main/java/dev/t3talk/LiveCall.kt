@@ -2,8 +2,13 @@ package dev.t3talk
 
 import android.os.SystemClock
 import android.os.CancellationSignal
+import dev.t3talk.costs.CallMeter
+import dev.t3talk.costs.CostRecord
+import dev.t3talk.costs.CostTracker
+import dev.t3talk.live.ActivatablePeer
 import dev.t3talk.live.LiveEvent
 import dev.t3talk.live.LiveWire
+import dev.t3talk.live.PreparedCall
 import dev.t3talk.live.TranscriptWindow
 import java.util.ArrayDeque
 
@@ -15,6 +20,9 @@ internal class LiveCall(
     directMode: Boolean? = null,
     private val speech: Speech = Talk.speech,
     phoneFactory: ((PhoneEvents) -> PhoneEngine)? = null,
+    private val preparedCall: PreparedCall<out ActivatablePeer>? = null,
+    private val keyFingerprint: String = "",
+    private val costTracker: CostTracker? = null,
 ) : VoiceListener {
     val initialFallback = Talk.autoDestination
     private val modeOverride = directMode
@@ -22,8 +30,30 @@ internal class LiveCall(
     private var initialDirect = false
     // Only the chosen speech path may claim the microphone. The Android mode uses
     // the same T3 routing and job state but has no SDP, RTC peer or OpenAI account.
-    private val rtc = if (phoneFactory == null) peerFactory(this) else null
+    private val rtc: VoicePeer? = when {
+        phoneFactory != null -> null
+        preparedCall != null -> preparedCall.peer as? VoicePeer ?: peerFactory(this)
+        else -> peerFactory(this)
+    }
     private val peer get() = checkNotNull(rtc)
+    val usedInstantConnect: Boolean = preparedCall != null && phoneFactory == null
+    private var lastActivityMs = 0L
+    private var videoSinceMs = 0L
+    private var cameraReminded = false
+    private var warnedBudget80 = false
+    private var warnedBudget100 = false
+    private var meterRecordedFinal = false
+    private val meter: CallMeter? = if (phoneFactory == null && Talk.catalog?.mode == "api") {
+        CallMeter(
+            id = id(),
+            startedAtMs = System.currentTimeMillis(),
+            model = speech.model ?: LIVE_12,
+            keyFingerprint = keyFingerprint,
+            instantConnect = usedInstantConnect,
+        )
+    } else null
+    fun meterSnapshot(): CostRecord? = meter?.snapshot()
+    val inStandby: Boolean get() = meter?.inStandby == true
     private var phoneListening = false
     private var phoneSpeaking = false
     private var phoneSpeechId = 0
@@ -118,7 +148,18 @@ internal class LiveCall(
     val camera = LiveCamera(rtc?.video, expectedMode, expectedMode == "chatgpt" && Talk.catalog?.frameCheck == true,
         api, { callReady && canRecord }, { words.takeRequest() }, { text ->
             if (!ended && !finishing && !disconnected) wire?.guidance(text)?.forEach(peer::send)
-        }, { text -> feedback(null, text, true) })
+        }, { text -> feedback(null, text, true) }, { sending ->
+            meter?.onVideo(sending)
+            if (sending) {
+                videoSinceMs = SystemClock.elapsedRealtime()
+                cameraReminded = false
+                lastActivityMs = videoSinceMs
+            } else {
+                videoSinceMs = 0L
+                cameraReminded = false
+            }
+            Talk.notifyUi()
+        })
 
     override fun videoReady() { if (!ended) Talk.notifyUi() }
 
@@ -144,9 +185,21 @@ internal class LiveCall(
             return
         }
         later(34000) { if (!callReady) failed("GPT-Live antwortet nicht. Bitte das Netz prüfen.") }
-        peer.video?.requested = Talk.catalog?.liveVideo == true && requestedModel == LIVE_12
-        peer.connect()
-        syncMic()
+        val instant = preparedCall
+        if (instant != null && rtc === instant.peer) {
+            VoiceTiming.mark("offer")
+            VoiceTiming.mark("answer")
+            initialDirect = directMode
+            subscription = false
+            wire = LiveWire(false)
+            peer.video?.requested = instant.config.video
+            instant.peer.activate(this, instant.ticket.sdp)
+            syncMic()
+        } else {
+            peer.video?.requested = Talk.catalog?.liveVideo == true && requestedModel == LIVE_12
+            peer.connect()
+            syncMic()
+        }
     }
 
     private fun phoneReady() {
@@ -283,6 +336,9 @@ internal class LiveCall(
                 if (e.model != null && !supportsVideo(e.model)) peer.video?.requested = false
                 callReady = true
                 began = SystemClock.elapsedRealtime()
+                lastActivityMs = began
+                meter?.markConnected()
+                if (meter != null && costTracker != null) startCostGuard()
                 if (muted) wire?.mute(true)?.let(peer::send)
                 syncMic()
                 if (navigation) peer.playout(false)
@@ -297,7 +353,19 @@ internal class LiveCall(
                 }
                 Talk.notifyUi()
             }
-            LiveEvent.Closed -> end(null)
+            is LiveEvent.Usage -> {
+                meter?.onUsage(e.seconds, e.activeSeconds, e.pausedSeconds, isFinal = false)
+                Talk.notifyUi()
+            }
+            is LiveEvent.Standby -> {
+                meter?.onStandby(e.paused)
+                Talk.notifyUi()
+            }
+            is LiveEvent.Closed -> {
+                meter?.onUsage(e.usageSeconds, e.activeSeconds, e.pausedSeconds, isFinal = true)
+                meterRecordedFinal = true
+                end(null)
+            }
             is LiveEvent.Failed -> {
                 if (!callReady) failed("GPT-Live konnte nicht starten.")
                 else {
@@ -307,6 +375,7 @@ internal class LiveCall(
             }
             is LiveEvent.Transcript -> {
                 val now = SystemClock.elapsedRealtime()
+                lastActivityMs = now
                 if (!e.user && !navigation) {
                     lastOutputText = now
                     farewell?.words(now)
@@ -755,6 +824,52 @@ internal class LiveCall(
         Talk.notifyUi()
     }
 
+    private fun startCostGuard() {
+        val tracker = costTracker ?: return
+        val m = meter ?: return
+        fun tick() {
+            if (ended || finishing) return
+            val now = SystemClock.elapsedRealtime()
+            val policy = tracker.policy
+            if (policy.autoHangupIdleMin > 0 && busy == 0 && !camera.active && lastActivityMs > 0L) {
+                val idleMs = now - lastActivityMs
+                if (idleMs >= policy.autoHangupIdleMin * 60_000L) {
+                    end("Automatisch beendet nach ${policy.autoHangupIdleMin} Min Stille.")
+                    return
+                }
+            }
+            if (policy.cameraReminderMin > 0 && camera.sending && videoSinceMs > 0L && !cameraReminded) {
+                if (now - videoSinceMs >= policy.cameraReminderMin * 60_000L) {
+                    cameraReminded = true
+                    hint = "Kamera seit ${policy.cameraReminderMin} Min aktiv (+0,02 $/Min)"
+                    feedback(null, "Kurzer Hinweis: Die Kamera läuft seit ${policy.cameraReminderMin} Minuten.", false)
+                    Talk.notifyUi()
+                }
+            }
+            val liveSnap = m.snapshot()
+            if (liveSnap != null) {
+                val scopeKey = if (policy.currentKeyOnly) keyFingerprint else null
+                val stats = tracker.summary(scopeKey, extraLiveUsd = liveSnap.costUsd,
+                    extraLiveActiveSec = liveSnap.activeSec, extraLiveVideoSec = liveSnap.videoSec)
+                val maxRatio = listOfNotNull(
+                    policy.dailyLimitUsd?.let { stats.todayUsd / it },
+                    policy.monthlyLimitUsd?.let { stats.monthUsd / it },
+                ).maxOrNull() ?: 0.0
+                if (maxRatio >= 1.0 && !warnedBudget100) {
+                    warnedBudget100 = true
+                    hint = "Budgetlimit erreicht (${CostTracker.formatUsd(stats.todayUsd)} heute)"
+                    Talk.notifyUi()
+                } else if (maxRatio >= 0.80 && !warnedBudget80) {
+                    warnedBudget80 = true
+                    hint = "Budget zu ${(maxRatio * 100).toInt()} % genutzt"
+                    Talk.notifyUi()
+                }
+            }
+            later(15_000L, ::tick)
+        }
+        later(15_000L, ::tick)
+    }
+
     override fun failed(message: String) { if (!ended) end(message) }
 
     fun close() {
@@ -772,7 +887,26 @@ internal class LiveCall(
         cameraTurns.clear()
         pendingSpeech.clear()
         phone?.close()
-        rtc?.shutdown(if (callReady) wire?.close() else null)
+        val tracker = costTracker
+        val callMeter = meter
+        callMeter?.finish()?.let { initial ->
+            tracker?.recordCall(initial)
+        }
+        val activeWire = wire
+        val expectFinal = callReady && !meterRecordedFinal && activeWire != null
+        val onFinal: ((String) -> Unit)? = if (expectFinal && tracker != null && callMeter != null) {
+            { payload ->
+                val event = activeWire.accept(payload) as? LiveEvent.Closed
+                if (event != null) {
+                    callMeter.onUsage(event.usageSeconds, event.activeSeconds, event.pausedSeconds, isFinal = true)
+                    callMeter.snapshot()?.let { finalRecord ->
+                        tracker.recordCall(finalRecord)
+                        Talk.notifyUi()
+                    }
+                }
+            }
+        } else null
+        rtc?.shutdown(if (expectFinal) activeWire?.close() else null, onFinal)
     }
 
     private companion object {

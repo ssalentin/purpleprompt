@@ -81,7 +81,7 @@ internal class DemoPeer(override val video: DemoCamera = DemoCamera()) : VoicePe
     }
     override fun microphone(enabled: Boolean) { mic = enabled }
     override fun send(text: String) { outbound += JSONObject(text) }
-    override fun shutdown(closeFrame: String?) {
+    override fun shutdown(closeFrame: String?, onFinalEvent: ((String) -> Unit)?) {
         mic = false
         closed = closeFrame
     }

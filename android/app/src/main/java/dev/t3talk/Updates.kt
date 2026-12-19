@@ -62,7 +62,7 @@ internal fun MainActivity.updates(fetch: () -> ReleaseVersion = ReleaseFeed::lat
     val panel = open("Updates")
     val box = panel.column
     val client = Talk.api?.takeUnless { Talk.directConnection }
-    val app = requireNotNull(ReleaseVersion.parse(BuildConfig.VERSION_NAME.removeSuffix("-dev")))
+    val app = requireNotNull(ReleaseVersion.parse(BuildConfig.VERSION_NAME.substringBefore('-')))
     val appLabel = if (BuildConfig.DEBUG) "Android · Debug" else "Android"
     val versions = box.add(line(false))
     versions.add(row(R.drawable.phone, appLabel, BuildConfig.VERSION_NAME))
