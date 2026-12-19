@@ -221,8 +221,8 @@ internal fun MainActivity.showCostPanel() {
 
     // Transparent explanation of OpenAI billing API limits
     box.add(label(ui(
-        "Hinweis: OpenAI erlaubt den Abruf von /v1/organization/costs nur mit einem organisationsweiten Admin-Schlüssel (Projekt-Keys erhalten HTTP 403). Purple Prompt erfasst daher aktive und pausierte Sekunden direkt aus den GPT-Live-Ereignissen (session.usage.updated / session.closed) sowie die lokale Kamerazeit — Tarife: 0,05 $/Min Audio, +0,02 $/Min Video, 0,02 $/Min Standby.",
-        "Note: OpenAI restricts /v1/organization/costs to org-wide Admin keys (project keys receive HTTP 403). Purple Prompt tracks active and paused seconds directly from GPT-Live events plus local camera uptime using published rates ($0.05/min audio, +$0.02/min video, $0.02/min standby).",
+        "Hinweis: OpenAI erlaubt den Abruf von /v1/organization/costs nur mit einem organisationsweiten Admin-Schlüssel (Projekt-Keys erhalten HTTP 403). Purple Prompt erfasst daher aktive und pausierte Sekunden direkt aus den GPT-Live-Ereignissen (session.usage.updated / session.closed) sowie die lokale Kamerazeit — Tarife: 0,05 $/Min Audio, +0,02 $/Min Video, 0,02 $/Min Standby. Zusätzlich sendet jeder delegierte T3-Auftrag im OpenAI-API-Modus eine winzige Hintergrundanfrage an gpt-5.4-mini (store=false, Zugangsdaten ausgelassen, ~0,01 Cent/Auftrag), um prägnante Aufgabentitel zu erstellen.",
+        "Note: OpenAI restricts /v1/organization/costs to org-wide Admin keys (project keys receive HTTP 403). Purple Prompt tracks active and paused seconds directly from GPT-Live events plus local camera uptime using published rates ($0.05/min audio, +$0.02/min video, $0.02/min standby). In OpenAI API mode, each delegated T3 task also sends one tiny background gpt-5.4-mini request (store=false, credentials skipped, ~$0.0001/task) to create concise task titles.",
     ), 12, soft), top = 16)
 
     box.add(button(ui("OpenAI-Abrechnung im Browser öffnen", "Open OpenAI usage in browser"), false) {

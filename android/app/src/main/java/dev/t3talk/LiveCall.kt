@@ -23,6 +23,9 @@ internal class LiveCall(
     private val preparedCall: PreparedCall<out ActivatablePeer>? = null,
     private val keyFingerprint: String = "",
     private val costTracker: CostTracker? = null,
+    private val titleRefiner: ((message: String, context: String) -> String?)? = { msg, ctx ->
+        Talk.summarizeTaskTitle(msg, ctx)
+    },
 ) : VoiceListener {
     val initialFallback = Talk.autoDestination
     private val modeOverride = directMode
@@ -91,11 +94,17 @@ internal class LiveCall(
     private val cameraTurns = linkedSetOf<String>()
     private var utterance = ""
     private var visualTurn = false
+    private var localVisualContext = false
     // Helps a question that arrives before the first result. Scene updates themselves
     // are independent of language and never require a spoken command.
     private val visualQuestion = Regex(
         """(?i)\b(siehst|sehen|erkennst|erkennen|lies|lesen|steht (da|hier|auf)|was (ist|sind) (das|hier|da)|was (halte|zeige) ich|welche (farbe|zahl|ziffern?)|wie viele|im bild|vor der kamera|can you (see|read)|what('s| is| are| am i (holding|showing)| do you see)|how many|what colou?r|in (the )?(picture|image|frame))\b"""
     )
+    private val taskOrActionIntent = Regex(
+        """(?i)\b(webseite|website|homepage|seite|url|link|internet|web|online|google|googeln|browser|aufrufen|öffnen|oeffnen|nachschauen|nachsehen|recherchier\w*|such\w*|find\w*|preis|kosten|kauf\w*|bestell\w*|auftrag|aufgabe|task|notier\w*|merk\w*|speicher\w*|erstell\w*|anlegen|schreib\w*|send\w*|schick\w*|projekt|repo|thread|kalender|termin|mail|email|t\s*(?:3|drei|three)|open|browse|search|look\s+up|research|create|save|add|check\s+online|find\s+online|buy|order)\b"""
+    )
+    private fun isPureVisualQuestion(text: String): Boolean =
+        visualQuestion.containsMatchIn(text) && !taskOrActionIntent.containsMatchIn(text)
     private var cameraEpoch = -1L
     private var localReceipt = -1
     private var latestTurn: String? = null
@@ -159,7 +168,7 @@ internal class LiveCall(
                 cameraReminded = false
             }
             Talk.notifyUi()
-        })
+        }, onCameraOpened = { words.markDispatched() })
 
     override fun videoReady() { if (!ended) Talk.notifyUi() }
 
@@ -388,6 +397,7 @@ internal class LiveCall(
                     cameraEpoch = camera.epoch
                 }
                 words.append(e.user, e.delta)
+                if (camera.active || visualTurn) localVisualContext = true
                 if (e.user) {
                     visualTurn = visualTurn || camera.active
                     if (utterance.length <= 200) utterance += e.delta.take(201)
@@ -501,7 +511,10 @@ internal class LiveCall(
                     }
                     val stillTalking = lastSpeech > 0 && now - lastSpeech < pause
                     val firstWords = lastSpeech == 0L && now - start < 2200
-                    if (complete == null && (waitingForTurn || stillTalking || firstWords)) {
+                    val waitForVisualName = !subscription && (camera.active || visualTurn) &&
+                        now - start < 1100L &&
+                        (!words.hasAssistantSinceDispatch() || (lastOutputText > 0 && now - lastOutputText < 250L))
+                    if ((complete == null && (waitingForTurn || stillTalking || firstWords)) || waitForVisualName) {
                         later(110, ::collect)
                         return
                     }
@@ -516,12 +529,15 @@ internal class LiveCall(
                         if (queued == 0 && busy == 0) feedback(e.id, "Die Bitte kam nicht vollständig an. Bitte kurz nachfragen.", true)
                         return
                     }
-                    // Missing finals cannot authorize a camera start. Any local action or
-                    // visual question stays out of project dispatch, even with a late handoff.
+                    // Missing finals cannot authorize a camera start. In subscription mode, any
+                    // visual turn stays out of project dispatch unless addressed to T3; in API
+                    // mode, actionable/task requests about what is on camera flow to T3 with context.
+                    val cameraRestricted = (camera.active || visualTurn) &&
+                        !addressesT3.containsMatchIn(request) &&
+                        !awaitingProject && ProjectSwitch.requested(request, Talk.catalog) == null
                     if (CameraCommand.parse(request) != null ||
                         !subscription && CameraCommand.parse(utterance) != null ||
-                        (camera.active || visualTurn) && !addressesT3.containsMatchIn(request) &&
-                        !awaitingProject && ProjectSwitch.requested(request, Talk.catalog) == null) return
+                        cameraRestricted && (subscription || isPureVisualQuestion(request))) return
                     if (hangUp(request)) { sayGoodbye(request); return }
                     if (subscription && turnId == null) anonymousReceipt = signalCount
                     questionTarget = null
@@ -668,7 +684,13 @@ internal class LiveCall(
         VoiceTiming.mark("dispatch")
         dispatching++
         hint = "Übergabe an T3 …"
-        val context = if (direct || camera.used || target.threadMode != null) "" else words.context()
+        val context = when {
+            localVisualContext -> words.localContext(excludeTrailingUserText = message)
+            !direct && target.threadMode == null -> words.context()
+            else -> ""
+        }
+        localVisualContext = false
+        words.markDispatched()
         if (target.threadMode == "side" && session == conversation) {
             Talk.sideNext = false
             if (Talk.free) modeChanged()
@@ -688,6 +710,17 @@ internal class LiveCall(
                     watches[run] = watch
                     poll(watch)
                     Talk.refreshJobs()
+                    val refiner = titleRefiner
+                    if (refiner != null && it.subject != "Zugangsdaten") {
+                        async({ refiner(message, context) }) { titleResult ->
+                            val refined = titleResult.getOrNull()?.takeIf { s -> s.isNotBlank() } ?: return@async
+                            if (Talk.call === this@LiveCall || Talk.previous === jobs) {
+                                if (jobs.refineSubject(it.id, watch.key.run ?: it.runId, refined)) {
+                                    Talk.notifyUi()
+                                }
+                            }
+                        }
+                    }
                 }
             }, {
                 hint = it.display()

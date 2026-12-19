@@ -68,6 +68,7 @@ GPT-Live API calls are billed directly by OpenAI to your API project, **per seco
 | **Camera sharing surcharge** | **+$0.02 / min** (only while the camera is actively sending; **$0.07 / min** total with audio) |
 | **Optional idle standby** | **$0.02 / min** (opt-in in **Costs & controls**, if supported by the session) |
 | **Instant Connect ticket prep & refresh** | **$0.00** (no voice duration charge until a call actually connects) |
+| **Concise task titles (`gpt-5.4-mini`)** | **~$0.0001 / task** (1 tiny background call per delegated T3 task, `store=false`, credentials skipped, private tokens redacted) |
 | **Android voice fallback** | **$0.00 OpenAI API cost** (uses the phone’s speech recognition and TTS) |
 
 **What Purple Prompt does to protect your budget:**

@@ -1102,19 +1102,23 @@ class MainActivity : Activity() {
                 sideSize, sideSize)
             compactButton.visibility = View.GONE
             buttons.addOnLayoutChangeListener { _, l, _, r, _, oldL, _, oldR, _ ->
-                if (r - l != oldR - oldL) spaceControls(r - l)
+                if (r - l != oldR - oldL) buttons.post { spaceControls(buttons.width) }
             }
             setContentView(back)
         }
 
         private fun spaceControls(width: Int) {
+            if (width <= 0) return
             val spare = width - power.layoutParams.width - left.layoutParams.width * 4
             val gap = if (wideControls) (spare / 4).coerceIn(0, dp(20)) else dp(22)
             for (button in listOf(cameraButton, power, compactButton)) {
                 val params = button.layoutParams as LinearLayout.LayoutParams
-                params.marginStart = gap
-                params.marginEnd = if (button === power) gap else 0
-                button.layoutParams = params
+                val end = if (button === power) gap else 0
+                if (params.marginStart != gap || params.marginEnd != end) {
+                    params.marginStart = gap
+                    params.marginEnd = end
+                    button.layoutParams = params
+                }
             }
         }
 

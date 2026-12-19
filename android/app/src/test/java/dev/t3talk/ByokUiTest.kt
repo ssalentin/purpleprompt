@@ -386,6 +386,86 @@ class ByokUiTest {
         assertEquals(View.VISIBLE, cameraButton!!.visibility)
     }
 
+    @Test fun backgroundNotifyAndActiveInstantCallShowAllControlsAndFullCostPill() {
+        val activity = start()
+        seedDemoCosts()
+        configureDemoApiCatalog()
+        // Simulate off-main-thread Instant Connect callback: must marshal safely without corrupting layout state.
+        val done = java.util.concurrent.CountDownLatch(1)
+        Thread {
+            Talk.notifyUi()
+            done.countDown()
+        }.start()
+        assertTrue(done.await(3, java.util.concurrent.TimeUnit.SECONDS))
+        advance(100)
+
+        val fakePeer = object : VoicePeer, ActivatablePeer {
+            override val video = DemoCamera()
+            override fun prepareOffer(videoRequested: Boolean, dcid: Int?, onOffer: (String) -> Unit, onError: (String) -> Unit) = Unit
+            override fun activate(listener: VoiceListener, answerSdp: String) {
+                listener.network(true)
+                listener.event("""{"type":"session.started","session":{"model":"gpt-live-1.2"}}""")
+            }
+            override fun discard() = Unit
+            override fun connect() = Unit
+            override fun answer(sdp: String) = Unit
+            override fun send(text: String) = Unit
+            override fun microphone(enabled: Boolean) = Unit
+            override fun shutdown(closeFrame: String?, onFinalEvent: ((String) -> Unit)?) = Unit
+        }
+        val prepared = PreparedCall(
+            peer = fakePeer,
+            ticket = InstantTicket("t1", 9_999_999_999L, "sample-answer"),
+            config = InstantConfig("fp", "nuri", false, LIVE_12, "{}", true, null, 4),
+        )
+        val demoApi = DemoApi(subscription = false)
+        val call = LiveCall(demoApi, "nuri", { error("Should reuse prepared peer") }, {}, {},
+            preparedCall = prepared, keyFingerprint = "fp-demo", costTracker = Talk.costs, titleRefiner = null)
+        Talk.call = call
+        call.start()
+        until { call.listening }
+        call.jobs.accepted(
+            Dispatch("t-1", "r-1", "Gestartet in Personal Assistant.", true, "personal", title = "Rothaus-Webseite", subject = "Rothaus-Webseite aufrufen"),
+            "Rothaus-Webseite",
+            Talk.current,
+        )
+        call.event("""{"type":"session.usage.updated","usage":{"seconds":16,"active_seconds":16,"paused_seconds":0}}""")
+        advance(100)
+        Talk.notifyUi()
+        advance(100)
+
+        val root = activity.content()
+        root.measure(
+            View.MeasureSpec.makeMeasureSpec(root.width.coerceAtLeast(1080), View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(root.height.coerceAtLeast(2200), View.MeasureSpec.EXACTLY),
+        )
+        root.layout(0, 0, root.measuredWidth, root.measuredHeight)
+        advance(50)
+
+        val cameraButton = root.elements().firstOrNull { it.contentDescription == "Frontkamera einschalten" }
+        val compactButton = root.elements().firstOrNull {
+            it.contentDescription == "Kompakt anzeigen" && it.parent === cameraButton?.parent
+        }
+        val topShrink = root.elements().firstOrNull {
+            it.contentDescription == "Kompakt anzeigen" && it.parent !== cameraButton?.parent
+        }
+        assertNotNull(cameraButton)
+        assertNotNull(compactButton)
+        assertEquals(View.VISIBLE, cameraButton!!.visibility)
+        assertEquals(View.VISIBLE, compactButton!!.visibility)
+        assertTrue("Camera button must have non-zero width", cameraButton.width > 0)
+        assertTrue("Compact button must have non-zero width", compactButton.width > 0)
+        assertEquals(View.GONE, topShrink?.visibility)
+
+        val costView = root.elements().filterIsInstance<TextView>().firstOrNull {
+            it.text.toString().startsWith("Laufend ~")
+        }
+        assertNotNull("Expected live cost text", costView)
+        assertTrue("Cost text must not be ellipsized: '${costView!!.text}'",
+            costView.layout == null || costView.layout.getEllipsisCount(0) == 0)
+        root.capture("active-call-rc4")
+    }
+
     @Test fun homeCostBarAndCostPanelRenderCleanlyWithSafeDemoData() {
         val activity = start()
         seedDemoCosts()

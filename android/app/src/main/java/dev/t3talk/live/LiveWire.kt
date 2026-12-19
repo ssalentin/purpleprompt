@@ -484,6 +484,8 @@ class TranscriptWindow {
     private val lock = Any()
     private val turns = ArrayDeque<Turn>()
     private var totalTurnChars = 0
+    private val undispatched = ArrayDeque<Turn>()
+    private var totalUndispatchedChars = 0
 
     private val pendingUserRequest = StringBuilder()
     private var assistantIntervenedSinceUserDelta = false
@@ -500,6 +502,7 @@ class TranscriptWindow {
 
         synchronized(lock) {
             appendToDialogueLocked(user, delta)
+            appendToUndispatchedLocked(user, delta)
             appendToPendingRequestLocked(user, delta)
         }
     }
@@ -521,18 +524,43 @@ class TranscriptWindow {
         normalized.takeIf { it.isNotEmpty() }
     }
 
+    fun markDispatched() = synchronized(lock) {
+        undispatched.clear()
+        totalUndispatchedChars = 0
+    }
+
+    fun hasAssistantSinceDispatch(): Boolean = synchronized(lock) {
+        undispatched.any { !it.user && hasVisibleContent(it.text) }
+    }
+
+    fun localContext(excludeTrailingUserText: String? = null): String = synchronized(lock) {
+        if (undispatched.isEmpty()) return ""
+        val excluded = excludeTrailingUserText?.let { normalizeWhitespace(it) }?.takeIf { it.isNotEmpty() }
+        val limit = if (excluded != null && undispatched.last().user &&
+            normalizeWhitespace(undispatched.last().text) == excluded) {
+            undispatched.size - 1
+        } else {
+            undispatched.size
+        }
+        formatTurnsLocked(undispatched, limit)
+    }
+
     /**
      * Returns a recent dialogue excerpt with simple `"User: "` / `"Assistant: "` speaker tags,
      * bounded to at most [MAX_CONTEXT_CHARS] (1400) characters and safe across Unicode code points.
      */
     fun context(): String = synchronized(lock) {
-        if (turns.isEmpty()) return ""
+        formatTurnsLocked(turns, turns.size)
+    }
+
+    private fun formatTurnsLocked(source: ArrayDeque<Turn>, count: Int): String {
+        if (count <= 0 || source.isEmpty()) return ""
 
         val selectedReversed = ArrayList<String>()
         var usedChars = 0
 
-        for (i in turns.lastIndex downTo 0) {
-            val turn = turns[i]
+        for (i in count - 1 downTo 0) {
+            val turn = source[i]
             val cleaned = normalizeWhitespace(turn.text)
             if (cleaned.isEmpty()) continue
 
@@ -561,7 +589,39 @@ class TranscriptWindow {
 
         if (selectedReversed.isEmpty()) return ""
         selectedReversed.reverse()
-        selectedReversed.joinToString("\n")
+        return selectedReversed.joinToString("\n")
+    }
+
+    private fun appendToUndispatchedLocked(user: Boolean, delta: String) {
+        val last = undispatched.lastOrNull()
+        if (last != null && last.user == user) {
+            last.text.append(delta)
+            totalUndispatchedChars += delta.length
+        } else {
+            if (!hasVisibleContent(delta)) return
+            undispatched.addLast(Turn(user = user, text = StringBuilder(delta)))
+            totalUndispatchedChars += delta.length
+        }
+
+        while (
+            undispatched.size > 1 &&
+            totalUndispatchedChars > MAX_CONTEXT_CHARS &&
+            totalUndispatchedChars - undispatched.first().text.length >= MAX_CONTEXT_CHARS
+        ) {
+            val removed = undispatched.removeFirst()
+            totalUndispatchedChars -= removed.text.length
+        }
+        val oldest = undispatched.firstOrNull()
+        if (oldest != null && totalUndispatchedChars > MAX_CONTEXT_CHARS) {
+            val excess = totalUndispatchedChars - MAX_CONTEXT_CHARS
+            val targetOldestLen = (oldest.text.length - excess).coerceAtLeast(0)
+            val before = oldest.text.length
+            trimFrontCodePointSafe(oldest.text, targetOldestLen)
+            totalUndispatchedChars -= (before - oldest.text.length)
+            if (oldest.text.isEmpty() && undispatched.size > 1) {
+                undispatched.removeFirst()
+            }
+        }
     }
 
     private fun appendToDialogueLocked(user: Boolean, delta: String) {

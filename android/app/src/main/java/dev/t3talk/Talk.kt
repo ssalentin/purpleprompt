@@ -8,6 +8,7 @@ import dev.t3talk.direct.T3Login
 import dev.t3talk.live.ActivatablePeer
 import dev.t3talk.live.InstantConfig
 import dev.t3talk.live.InstantConnectManager
+import dev.t3talk.live.InstantExecutor
 import dev.t3talk.live.InstantStatus
 import dev.t3talk.live.KeyCheckResult
 import dev.t3talk.live.OpenAiLiveClient
@@ -75,6 +76,12 @@ internal object Talk {
     val directConnection get() = api is DirectApi || catalog?.mode == "android"
     val androidVoice get() = (catalog?.mode == "android") || (catalog == null && directConnection && !hasOpenAiKey) || phoneFallback
     val usingDirectOpenAi get() = directConnection && hasOpenAiKey && !phoneFallback
+
+    fun summarizeTaskTitle(message: String, context: String = ""): String? {
+        if (!usingDirectOpenAi) return null
+        val key = cachedOpenAiKey?.takeIf { it.isNotBlank() } ?: return null
+        return openAiClient.summarizeTaskTitle(key, message, context)
+    }
 
     /** Speech is independent of T3 routing. Changing it must never rotate a device secret,
      * discard the primary thread or replay an utterance in a different speech engine. */
@@ -360,7 +367,9 @@ internal object Talk {
         instantManager = InstantConnectManager(
             createPeer = { RtcPeer.createInstant(app) },
             signalling = openAiClient.asInstantSignalling(),
-            runAsync = { block -> async(block) {} },
+            executor = object : InstantExecutor {
+                override fun <T> run(work: () -> T, done: (Result<T>) -> Unit) = async(work, done)
+            },
             schedule = { delayMs, task ->
                 val runnable = Runnable { task() }
                 val token = Any()
@@ -397,6 +406,10 @@ internal object Talk {
     var notificationChanged: (() -> Unit)? = null
 
     fun notifyUi() {
+        if (android.os.Looper.myLooper() != android.os.Looper.getMainLooper()) {
+            main.post(::notifyUi)
+            return
+        }
         notificationChanged?.invoke()
         changed?.invoke()
         assistantChanged?.invoke()

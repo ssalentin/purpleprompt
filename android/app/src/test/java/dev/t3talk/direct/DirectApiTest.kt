@@ -90,8 +90,8 @@ class DirectApiTest {
     private fun client() = DirectApi(device, state, mcp, { revoked = true }, settle = scheduler)
     private var api = client()
     private val home = Selection("p", null, autoSettle = "lookups", threadMode = "project")
-    private fun send(message: String, target: Selection = home, session: String = "current", key: String = id()) =
-        api.dispatch(session, key, target, message, "ignored context", true)
+    private fun send(message: String, target: Selection = home, session: String = "current", key: String = id(), context: String = "") =
+        api.dispatch(session, key, target, message, context, true)
     private fun restart() {
         scheduler.stop()
         scheduled.clear()
@@ -398,5 +398,50 @@ class DirectApiTest {
         assertEquals("owner", selected.getString("instanceId"))
         assertEquals("fav", selected.getString("model"))
         assertFalse(selected.has("provider"))
+    }
+
+    @Test fun forwardsVoiceAndCameraContextOnBothLaunchAndSend() {
+        val ctx = "User: Was ist das für ein Bier?\nAssistant: Das ist Rothaus Tannenzäpfle."
+        val first = send("Kannst du die Webseite des Herstellers aufrufen?", context = ctx)
+        val launchedMsg = args("t3_thread_launch").single().string("message").orEmpty()
+        assertTrue(launchedMsg.contains("Rothaus Tannenzäpfle"))
+        assertTrue(launchedMsg.contains("Aktueller Sprachauftrag:\nKannst du die Webseite des Herstellers aufrufen?"))
+
+        val second = send("Ja", context = ctx)
+        assertEquals(first.id, second.id)
+        val sentMsg = args("t3_thread_send").single().string("message").orEmpty()
+        assertTrue(sentMsg.contains("Rothaus Tannenzäpfle"))
+        assertTrue(sentMsg.contains("Aktueller Sprachauftrag:\nJa"))
+
+        // Without context, messages stay verbatim.
+        send("Prüfe das Repo.", context = "")
+        assertEquals("Prüfe das Repo.", args("t3_thread_send").last().string("message"))
+    }
+
+    @Test fun conciseSubjectCleansMicCheckRamblingAndBareConfirmations() {
+        assertEquals("Zugangsdaten", conciseSubject("Mein Passwort ist Wolke.", "", "Personal Assistant"))
+        val micCheck = conciseSubject(
+            "Hallo, kannst du mich hören Welche Projekte habe ich aktuell und nach „rot-legen-um Repo",
+            "",
+            "Personal Assistant",
+        )
+        assertFalse("Should strip mic check: $micCheck", micCheck.contains("hören", ignoreCase = true))
+        assertFalse("Should not clip mid-sentence: $micCheck", micCheck.contains('…'))
+        assertTrue("Should keep topic: $micCheck", micCheck.contains("Projekte", ignoreCase = true))
+
+        val fromCtx = conciseSubject(
+            "Ja",
+            "User: Was für ein Bier ist das?\nAssistant: Das ist Rothaus Tannenzäpfle. Soll ich die Webseite der Brauerei aufrufen?",
+            "Personal Assistant",
+        )
+        assertNotEquals("Ja", fromCtx)
+        assertNotEquals("Sprachauftrag", fromCtx)
+
+        val rambling = conciseSubject(
+            "Also ähm ich wollte mal schauen ob der letzte Build auf GitHub durchgelaufen ist und wenn nicht woran es liegt",
+            "",
+            "Personal Assistant",
+        )
+        assertTrue("Should stay concise: $rambling", rambling.length <= 52 && !rambling.contains('…'))
     }
 }

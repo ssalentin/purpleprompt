@@ -64,6 +64,23 @@ internal class ConversationJobs {
 
     fun subjectOf(job: Job): String? = byRun[Key(job.id, job.runId)]?.subject
 
+    fun refineSubject(thread: String, runId: String?, title: String): Boolean {
+        val cleaned = title.trim()
+        if (cleaned.isEmpty()) return false
+        val exactKey = Key(thread, runId)
+        val key = when {
+            byRun.containsKey(exactKey) -> exactKey
+            else -> byRun.keys.lastOrNull { it.thread == thread && (runId == null || it.run == null) }
+                ?: return false
+        }
+        val current = byRun[key] ?: return false
+        if (current.subject == "Zugangsdaten" || current.subject == cleaned) return false
+        checks.remove(key)
+        byRun[key] = current.copy(subject = cleaned)
+        revision++
+        return true
+    }
+
     fun unavailable(key: Key) {
         byRun[key]?.let { observed(key, it.copy(status = "unknown", waiting = false, blocked = false)) }
     }

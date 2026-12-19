@@ -18,14 +18,19 @@ class ConversationTest {
     private lateinit var call: LiveCall
     private var ends = 0
 
-    private fun begin(subscription: Boolean = true, direct: Boolean = false, s: Speech = Speech()) {
+    private fun begin(
+        subscription: Boolean = true,
+        direct: Boolean = false,
+        s: Speech = Speech(),
+        refiner: ((String, String) -> String?)? = null,
+    ) {
         api = DemoApi(subscription)
         withCatalog(api)
         peer = DemoPeer()
         call = LiveCall(api, api.catalog().voices.first(), { listener ->
             peer.listener = listener
             peer
-        }, {}, { call.close(); ends++ }, directMode = direct, speech = s)
+        }, {}, { call.close(); ends++ }, directMode = direct, speech = s, titleRefiner = refiner)
         Talk.call = call
         call.start()
         until { call.listening }
@@ -45,6 +50,9 @@ class ConversationTest {
     }
     private fun apiDelta(text: String) {
         call.event(JSONObject().put("type", "session.input_transcript.delta").put("delta", text).toString())
+    }
+    private fun apiOutputDelta(text: String) {
+        call.event(JSONObject().put("type", "session.output_transcript.delta").put("delta", text).toString())
     }
 
     @After fun reset() {
@@ -873,5 +881,67 @@ class ConversationTest {
         assertEquals("de", Speech.read("""{"language":"bogus"}""", emptyList()).language)
         assertFalse(s.forSession().has("salutation"))
         assertFalse(s.forSession().has("voice"))
+    }
+
+    @Test fun apiCameraDelegatesActionableRequestsAndFollowUpsWithCameraContext() {
+        begin(subscription = false, direct = true)
+        attachCamera()
+        apiDelta("Kamera an.")
+        advance(1250)
+        assertTrue(call.camera.active)
+        // Pure visual question stays local (never dispatched to T3).
+        apiDelta("Was steht auf dem Schild?")
+        call.event("""{"type":"session.delegation.created","delegation":{"id":"d_vis","target":"client","type":"delegation"}}""")
+        advance(1500)
+        assertTrue(api.submitted.isEmpty())
+
+        // Camera Q&A populates local visual context.
+        apiDelta("Was ist das für ein Bier?")
+        advance(200)
+        apiOutputDelta("Das ist Rothaus Tannenzäpfle.")
+        advance(1300)
+        // Follow-up website request WITHOUT saying "T3," must delegate with Rothaus context.
+        apiDelta("Kannst du die Webseite des Herstellers aufrufen?")
+        call.event("""{"type":"session.delegation.created","delegation":{"id":"d_web","target":"client","type":"delegation"}}""")
+        advance(1500)
+        until { api.submitted.size == 1 }
+        assertEquals("Kannst du die Webseite des Herstellers aufrufen?", api.submitted[0].second)
+        assertTrue("Expected camera context, got: ${api.contexts[0]}", api.contexts[0].contains("Rothaus Tannenzäpfle"))
+        assertFalse("Trailing user request should not duplicate in context", api.contexts[0].contains("Webseite des Herstellers"))
+
+        // Bare confirmation right after turning camera off still carries the new camera exchange.
+        apiDelta("Was für eine Flasche ist das?")
+        advance(200)
+        apiOutputDelta("Das ist eine Flasche Rothaus Tannenzäpfle.")
+        advance(1300)
+        apiDelta("Kamera aus.")
+        advance(1250)
+        assertFalse(call.camera.active)
+        apiDelta("Ja")
+        call.event("""{"type":"session.delegation.created","delegation":{"id":"d_yes","target":"client","type":"delegation"}}""")
+        advance(1500)
+        until { api.submitted.size == 2 }
+        assertEquals("Ja", api.submitted[1].second)
+        assertTrue("Expected Rothaus context after camera off, got: ${api.contexts[1]}",
+            api.contexts[1].contains("Rothaus Tannenzäpfle"))
+    }
+
+    @Test fun asyncTitleRefinerUpdatesRunTitleAndProtectsCredentials() {
+        var calls = 0
+        begin(subscription = false, direct = true, refiner = { msg, _ ->
+            calls++
+            if (msg.contains("Passwort")) "SHOULD_NOT_RUN" else "Rothaus-Webseite aufrufen"
+        })
+        api.receiptSubject = "Ja"
+        call.submit("Ja", direct = true)
+        until { call.jobs.size == 1 && call.jobs.entries.single().taskTitle == "Rothaus-Webseite aufrufen" }
+        assertEquals(1, calls)
+
+        api.receiptSubject = "Zugangsdaten"
+        call.submit("Mein Passwort ist Wolke.", target = Selection("personal", null, "two"), direct = true)
+        until { call.jobs.size == 2 }
+        advance(200)
+        assertEquals(1, calls)
+        assertEquals("Zugangsdaten", call.jobs.entries.first().taskTitle)
     }
 }

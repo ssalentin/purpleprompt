@@ -128,4 +128,55 @@ class OpenAiLiveClientTest {
         val replaced = client.refreshConnection("sk-proj-fake1234567890123456", "ticket_1", "v=0\r\noffer", "nuri", false, Speech(model = LIVE_12), false, dcid = 4)
         assertTrue(replaced is RefreshResult.Replaced && replaced.ticket.id == "ticket_2")
     }
+
+    @Test fun summarizeTaskTitleUsesFastModelRedactsPrivateDataFallsBackAndSkipsCredentials() {
+        val requests = mutableListOf<Pair<String, String>>()
+        val fallbackHttp = OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                val req = chain.request()
+                val bodyStr = req.body?.let { b -> Buffer().also { b.writeTo(it) }.readUtf8() }.orEmpty()
+                requests.add(req.url.encodedPath to bodyStr)
+                val model = runCatching { JSONObject(bodyStr).optString("model") }.getOrNull().orEmpty()
+                val (code, reply) = if (model == "gpt-5.4-mini" && bodyStr.contains("FALLBACK")) {
+                    404 to """{"error":{"code":"model_not_found"}}"""
+                } else {
+                    200 to """{"choices":[{"message":{"content":"\"Rothaus-Webseite aufrufen.\""}}]}"""
+                }
+                Response.Builder()
+                    .request(req)
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(code)
+                    .message(if (code == 200) "OK" else "Not Found")
+                    .body(reply.toResponseBody("application/json".toMediaType()))
+                    .build()
+            }
+            .build()
+        val testClient = OpenAiLiveClient("https://api.openai.test", fallbackHttp)
+
+        // Credentials never hit the network.
+        assertNull(testClient.summarizeTaskTitle("sk-proj-fake1234567890123456", "Mein Passwort ist geheim"))
+        assertTrue(requests.isEmpty())
+
+        // Primary model redacts email/URL and cleans quotes + trailing period.
+        val title = testClient.summarizeTaskTitle(
+            apiKey = "sk-proj-fake1234567890123456",
+            message = "Schreib an alice@example.org wegen https://example.org/beer",
+            context = "Assistant: Rothaus Tannenzäpfle",
+        )
+        assertEquals("Rothaus-Webseite aufrufen", title)
+        assertEquals(1, requests.size)
+        val firstPayload = JSONObject(requests[0].second)
+        assertEquals("gpt-5.4-mini", firstPayload.getString("model"))
+        assertFalse(firstPayload.getBoolean("store"))
+        assertFalse(requests[0].second.contains("alice@example.org"))
+        assertFalse(requests[0].second.contains("https://example.org/beer"))
+
+        // 404 falls back silently to gpt-4o-mini.
+        requests.clear()
+        val fallbackTitle = testClient.summarizeTaskTitle("sk-proj-fake1234567890123456", "FALLBACK test")
+        assertEquals("Rothaus-Webseite aufrufen", fallbackTitle)
+        assertEquals(2, requests.size)
+        assertEquals("gpt-5.4-mini", JSONObject(requests[0].second).getString("model"))
+        assertEquals("gpt-4o-mini", JSONObject(requests[1].second).getString("model"))
+    }
 }

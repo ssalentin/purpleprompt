@@ -84,6 +84,114 @@ internal fun provisionalCheck(message: String): VoiceCheck? {
     return spokenRequest(message).check
 }
 
+internal fun containsCredentials(text: String): Boolean =
+    credentials.containsMatchIn(text.comparableWords())
+
+internal fun redactPrivate(text: String): String =
+    safeRequest(text.replace(groupedNumber, "·"))
+
+private val micCheckAndLead = Regex(
+    """^(?:(?:ähm?|aehm?|öhm?|hallo|hey|hi|moin|guten (?:morgen|tag|abend)|okay|ok|also|ja|gut|bitte|""" +
+        """sag(?:e)? mal|hör(?:e)? mal|hoer(?:e)? mal|bist du da|hörst du mich|hoerst du mich|""" +
+        """kannst du mich (?:gut )?hören|kannst du mich verstehen|""" +
+        """ich wollte (?:mal )?(?:kurz )?(?:wissen|fragen)(?:,? ob)?)(?:[\s,.!:?]+|$))+""",
+    RegexOption.IGNORE_CASE,
+)
+private val bareConfirmationWords = setOf(
+    "ja", "okay", "ok", "genau", "richtig", "stimmt", "gerne", "gern", "klar", "gut", "super",
+    "perfekt", "alles", "mach", "mache", "das", "es", "mal", "bitte", "weiter", "danke", "jo", "jep",
+    "yes", "sure", "yep", "yeah", "please", "go", "ahead", "do", "it", "continue",
+)
+private val extraActions = mapOf(
+    "aufrufen" to Regex("(?:aufruf|oeffn|öffn)(?:e|en)?"),
+    "auflisten" to Regex("(?:auflist|anzeig|nenn)(?:e|en)?"),
+    "bestellen" to Regex("(?:bestell|kauf)(?:e|en)?"),
+    "senden" to Regex("(?:send|schick)(?:e|en)?"),
+    "löschen" to Regex("(?:loesch|lösch|entfern)(?:e|en)?"),
+    "starten" to Regex("(?:start|ausfuehr|ausführ)(?:e|en)?"),
+)
+private val extraIgnored = setOf(
+    "hoeren", "hoerst", "mich", "dich", "verstehen", "aktuell", "aktuelle", "aktuellen", "gerade",
+    "bitte", "mal", "wollte", "wollen", "nach", "noch", "schon", "etwas", "dinge", "sachen",
+    "hersteller", "dort", "davon", "dazu", "damit", "dieser", "diese", "dieses", "welches",
+)
+
+private fun isBareConfirmation(text: String): Boolean {
+    val words = text.comparableWords().split(' ').filter { it.isNotBlank() }
+    return words.isEmpty() || words.size <= 3 && words.all { it in bareConfirmationWords }
+}
+
+private fun cleanConcise(text: String): String {
+    var result = redactPrivate(text).replace(Regex("""\s+"""), " ").trim()
+    result = result.replaceFirst(micCheckAndLead, "")
+    result = result.replaceFirst(preamble, "")
+    while (leadIn.containsMatchIn(result)) result = result.replaceFirst(leadIn, "")
+    if (polite.containsMatchIn(result)) {
+        result = result.replaceFirst(polite, "").replaceFirst(Regex("""(?i)^sagen,? """), "")
+    }
+    return result.replace(Regex("""(?i),? (?:bitte|please)(?=[.?!]*$)"""), "")
+        .replace(Regex("""[.!]+$"""), "")
+        .replace(Regex("·(?: ·)*"), "…")
+        .trim()
+}
+
+private fun conciseTopic(text: String): String? {
+    val words = Regex("""\p{L}[\p{L}\d]*(?:-[\p{L}\d]+)*|[.,?!;:]""").findAll(text).map { it.value }.toList()
+    val keys = words.map { it.comparableWords() }
+    val allActions = actions + extraActions
+    val verbs = keys.mapIndexed { i, key ->
+        if (article.matches(keys.getOrNull(i - 1).orEmpty())) null
+        else allActions.entries.firstOrNull { it.value.matches(key) }?.key
+    }
+    val verbIndex = verbs.indexOfFirst { it != null }
+    val action = verbIndex.takeIf { it >= 0 }?.let { verbs[it] }.orEmpty()
+    val candidates = words.indices.filter {
+        verbs[it] == null && keys[it].length >= 3 && keys[it] !in ignored && keys[it] !in extraIgnored &&
+            keys[it] !in days && keys[it] !in periods
+    }
+    if (candidates.isEmpty()) return null
+    val nouns = candidates.filter { words[it].first().isUpperCase() }.ifEmpty { candidates }
+    val start = nouns.firstOrNull { verbIndex < 0 || it > verbIndex } ?: nouns.first()
+    val head = words[start].replaceFirstChar { it.uppercase() }
+    var end = start + 1
+    if (connector.matches(keys.getOrNull(end).orEmpty())) {
+        end++
+        if (article.matches(keys.getOrNull(end).orEmpty())) end++
+    }
+    val tail = if (end in nouns && keys[start] != keys[end])
+        " " + words.subList(start + 1, end + 1).joinToString(" ") else ""
+    val phrase = (head + tail).trim()
+    val full = if (action.isNotEmpty() && !phrase.contains(action, ignoreCase = true)) "$phrase $action" else phrase
+    return full.takeIf { it.length in 3..52 } ?: phrase.takeIf { it.length in 3..52 }
+}
+
+/** Short, readable task heading for run cards. Never clips rambling transcripts mid-sentence. */
+internal fun conciseSubject(message: String, context: String, project: String): String {
+    if (containsCredentials(message)) return "Zugangsdaten"
+    provisionalCheck(message)?.let { return it.title }
+    if (isBareConfirmation(message) && context.isNotBlank()) {
+        val lines = context.lines().map { it.trim() }.filter { it.isNotBlank() }
+        val chosen = lines.lastOrNull { it.startsWith("Assistant:") }
+            ?.removePrefix("Assistant:")?.trim()
+            ?: lines.lastOrNull { it.startsWith("User:") }
+                ?.removePrefix("User:")?.trim()
+        if (!chosen.isNullOrBlank()) {
+            val fromCtx = conciseSubject(chosen, "", project)
+            if (fromCtx.isNotBlank() && fromCtx != "Sprachauftrag" && fromCtx != "Rückfrage" &&
+                !fromCtx.startsWith("Sprachauftrag · ")) return fromCtx
+        }
+    }
+    val cleaned = cleanConcise(message)
+    if (cleaned.none(Char::isLetter)) return "Sprachauftrag"
+    val wordCount = cleaned.split(' ').count { it.isNotBlank() }
+    if (cleaned.length <= 56 && wordCount <= 10 && !cleaned.contains('…') && !cleaned.contains("...")) {
+        return cleaned.replaceFirstChar { it.uppercase() }
+    }
+    conciseTopic(cleaned)?.let { return it }
+    val fallback = taskSubject(cleaned, project)
+    return if (fallback.isNotBlank()) fallback else "Sprachauftrag"
+}
+
 /** The call card describes one run, even when the thread has a different native title. */
 internal fun callHeading(message: String): String {
     if (credentials.containsMatchIn(message.comparableWords())) return "Zugangsdaten"

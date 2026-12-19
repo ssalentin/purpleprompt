@@ -35,6 +35,10 @@ internal interface InstantCancellation {
     fun cancel()
 }
 
+internal interface InstantExecutor {
+    fun <T> run(work: () -> T, done: (Result<T>) -> Unit)
+}
+
 internal interface InstantSignalling {
     fun prepare(apiKey: String, sdp: String, config: InstantConfig, speech: Speech, registerCancel: (() -> Unit) -> Unit): InstantTicket
     fun refresh(apiKey: String, ticketId: String, sdp: String, config: InstantConfig, speech: Speech, registerCancel: (() -> Unit) -> Unit): RefreshResult
@@ -60,7 +64,7 @@ internal enum class InstantStatus {
 internal class InstantConnectManager<P : InstantPeerPort>(
     private val createPeer: () -> P,
     private val signalling: InstantSignalling,
-    private val runAsync: (() -> Unit) -> Unit,
+    private val executor: InstantExecutor,
     private val schedule: (delayMs: Long, task: () -> Unit) -> Any,
     private val cancelScheduled: (token: Any) -> Unit,
     private val nowEpochSec: () -> Long = { System.currentTimeMillis() / 1000L },
@@ -136,22 +140,24 @@ internal class InstantConnectManager<P : InstantPeerPort>(
             onOffer = { sdp ->
                 if (generation != token || staged !== entry) return@prepareOffer
                 entry.offerSdp = sdp
-                runAsync {
-                    val result = runCatching {
+                executor.run(
+                    work = {
                         signalling.prepare(apiKey, sdp, config, speech, entry::registerCancel)
-                    }
-                    if (generation != token || staged !== entry) return@runAsync
-                    result.fold({ ticket ->
-                        entry.ticket = ticket
-                        transition(InstantStatus.READY)
-                        armRefresh(token, entry, ticket)
-                    }, {
-                        if (staged === entry) {
-                            clearStaged(disposePeer = true)
-                            transition(InstantStatus.FAILED)
-                        }
-                    })
-                }
+                    },
+                    done = { result ->
+                        if (generation != token || staged !== entry) return@run
+                        result.fold({ ticket ->
+                            entry.ticket = ticket
+                            transition(InstantStatus.READY)
+                            armRefresh(token, entry, ticket)
+                        }, {
+                            if (staged === entry) {
+                                clearStaged(disposePeer = true)
+                                transition(InstantStatus.FAILED)
+                            }
+                        })
+                    },
+                )
             },
             onError = {
                 if (generation != token || staged !== entry) return@prepareOffer
@@ -206,24 +212,26 @@ internal class InstantConnectManager<P : InstantPeerPort>(
             refreshTimer = null
             val key = currentKey ?: return@schedule
             if (generation != token || staged !== entry || !enabled) return@schedule
-            runAsync {
-                val result = runCatching {
+            executor.run(
+                work = {
                     signalling.refresh(key, ticket.id, entry.offerSdp, entry.config, entry.speech, entry::registerCancel)
-                }
-                if (generation != token || staged !== entry) return@runAsync
-                result.fold({ update ->
-                    val nextTicket = when (update) {
-                        is RefreshResult.Kept -> ticket.copy(expiresAtEpochSec = update.expiresAtEpochSec)
-                        is RefreshResult.Replaced -> update.ticket
-                    }
-                    entry.ticket = nextTicket
-                    transition(InstantStatus.READY)
-                    armRefresh(token, entry, nextTicket)
-                }, {
-                    clearStaged(disposePeer = true)
-                    transition(InstantStatus.FAILED)
-                })
-            }
+                },
+                done = { result ->
+                    if (generation != token || staged !== entry) return@run
+                    result.fold({ update ->
+                        val nextTicket = when (update) {
+                            is RefreshResult.Kept -> ticket.copy(expiresAtEpochSec = update.expiresAtEpochSec)
+                            is RefreshResult.Replaced -> update.ticket
+                        }
+                        entry.ticket = nextTicket
+                        transition(InstantStatus.READY)
+                        armRefresh(token, entry, nextTicket)
+                    }, {
+                        clearStaged(disposePeer = true)
+                        transition(InstantStatus.FAILED)
+                    })
+                },
+            )
         }
     }
 

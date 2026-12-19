@@ -10,6 +10,7 @@ import java.util.concurrent.CopyOnWriteArrayList
 internal class DemoApi(val subscription: Boolean = true) : TalkApi {
     override val address = "https://talk.example.org"
     val submitted = CopyOnWriteArrayList<Pair<Selection, String>>()
+    val contexts = CopyOnWriteArrayList<String>()
     val conversations = CopyOnWriteArrayList<String>()
     val jobs = listOf(
         job("one", "Build für Android prüfen", "Purple Prompt", "Gemini Neon", "running"),
@@ -53,6 +54,7 @@ internal class DemoApi(val subscription: Boolean = true) : TalkApi {
     override fun dispatch(session: String, key: String, target: Selection, message: String, context: String, direct: Boolean): Dispatch {
         conversations += session
         submitted += target to message
+        contexts += context
         val id = target.threadId ?: "one"
         return Dispatch(id, "run-" + id, "Gestartet in Purple Prompt.", true, subject = receiptSubject)
     }
