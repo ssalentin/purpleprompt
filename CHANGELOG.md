@@ -6,25 +6,25 @@
 
 ### Android app (APK)
 
-- Fix voice project switching and project-list dead-ends during calls: share actual T3 project names with GPT-Live whenever a switch fails or is ambiguous, answer project-list questions even while awaiting a project choice (plus natural cancel phrases, compound `…projekt` names, unique substrings, `No Project`, and un-delegated API-mode project-list questions), and refresh only `t3_project_list` in `Talk.refreshProjects()` without re-running `orchestrator_capabilities` (#19).
-- Add optional serverless **GPT-Live via OpenAI API (BYOK)** directly alongside T3 Code OAuth MCP (`DirectApi`), with the user's project API key encrypted in Android Keystore (`AES-256-GCM`) and validated via a free read-only `GET /v1/models/gpt-live-1.2` check. Uses native `gpt-live-1.2` H.264 live video directly over WebRTC without single-frame checks, all 48 API session voices, `speech_eagerness`, and `store=false` (#19, refs #18).
-- Add optional **Instant Connect** (`POST /v1/live/connections` with 200/201 refresh) and **WARP** pre-negotiated data channel (`transport.dcid = 4` plus DTLS 1.3 / SPED / SNAP field trials) for foreground warm startup without opening the microphone or camera early (refs #14, #19).
-- Add in-app **Costs & controls** on the Home screen and in Settings, tracking active/paused seconds directly from `session.usage.updated` and `session.closed` plus local camera uptime per key, with daily/monthly budget limits (warn / confirm / block with Android voice fallback), optional idle standby (`wake_policy`), auto-hangup on prolonged silence, and camera duration reminders (#19).
-- Fix spoken farewell hang-up in OpenAI API mode by evaluating the current utterance after pauses or assistant replies (instead of merged `words.tail()`), normalizing German `ß` (`Tschüß`), and recognizing natural phrases such as “Danke dir, tschüss”, “Bis bald”, “Bis morgen”, “Tschö”, “Gute Nacht”, and “Purple Prompt, tschüss” (#19).
-- Deduplicate multiple runs of the same thread into a single row and count in **Tasks → This call**, the Home status card, the compact bar, and call notifications so renamed follow-up runs no longer appear as separate threads (#19).
-- Automatically request `t3_thread_update(action="regenerate_title")` when a voice run completes (skipping credentials) so evolving thread titles such as “Wechsel bestätigt” refresh in T3 and Purple Prompt (#19).
-- Improve voice project switching to strip trailing “Projekt”/“project”, recognize phrases like “umschalten”, “switchen”, and “switch to”, and apply conservative fuzzy matching for speech-recognition slips (e.g. hyphenated compound project names) (#19).
-- Pass brief prior dialogue context to the background `gpt-5.4-mini` title refiner for short follow-ups (without adding it to direct T3 prompts) and strip stray leading punctuation so split questions receive clear titles (#19).
-- Fix off-main-thread UI updates in **Instant Connect** so the camera button, compact control, and live cost pill always lay out immediately at call start without truncation (#19).
-- Allow actionable requests, web lookups, and confirmations about something shown on camera to delegate directly to T3 in **OpenAI API mode** (without requiring a spoken “T3,” prefix), passing the recent camera exchange as quoted observation data (#19).
-- Replace clipped transcript snippets in run titles with concise subjects: clean local fallback (stripping mic checks and resolving bare confirmations from context) plus optional background title refinement via OpenAI (`gpt-5.4-mini`, fallback `gpt-4o-mini`, `store=false`, credentials skipped and private tokens redacted) (#19).
-- Add automatic fallback model selection on `t3_thread_launch` when a T3 project has no default model (picking the user's favorite model or first available model from `orchestrator_capabilities`), and show a 1-tap Home and Diagnostics status banner when direct mode is still using audio-only Android voice without an OpenAI key (#19).
-- Add a visible T3 MCP URL text field with explicit **Paste** button and keyboard Go action in setup, return directly to Step 2 (OpenAI API key or Android voice) after T3 browser OAuth approval, and upgrade the in-memory catalog immediately upon saving an OpenAI API key so GPT-Live 1.2 and native live video (camera button) are available without waiting for a catalog refresh (#19).
-- Update `README.md`, `docs/setup.md`, and `docs/live-1.2.md` with step-by-step direct setup instructions, transparent published pricing, and corrected Instant Connect billing notes.
+No changes yet.
 
 ### Server (Linux kit)
 
 No changes yet.
+
+## 0.10.0 · Direct GPT-Live via OpenAI API, Instant Connect and cost controls
+
+### Android app (APK)
+
+- Install **Purple-Prompt.apk** over your existing Android app to keep settings, pairings and project history. Direct T3 Code MCP + OpenAI API users need no Linux voice service. Paired voice service users remain compatible with service 0.9.4 or newer.
+- Add optional serverless **GPT-Live 1.2 via OpenAI API (BYOK)** directly alongside T3 Code OAuth MCP (`DirectApi`), with your project API key encrypted in Android Keystore (`AES-256-GCM`) and validated via a free read-only `GET /v1/models/gpt-live-1.2` check. Uses native `gpt-live-1.2` H.264 live video directly over WebRTC without single-frame checks, all 48 API voices, `speech_eagerness`, and `store=false`. [#19](https://github.com/ssalentin/purpleprompt/issues/19) (refs [#18](https://github.com/ssalentin/purpleprompt/issues/18))
+- Add optional **Instant Connect & WARP** (`POST /v1/live/connections` with 200/201 refresh, `transport.dcid = 4`, DTLS 1.3 / SPED / SNAP) for warm foreground call startup without opening the microphone or camera early. [#19](https://github.com/ssalentin/purpleprompt/issues/19) (refs [#14](https://github.com/ssalentin/purpleprompt/issues/14))
+- Add in-app **Costs & controls** on Home and in Settings tracking active and paused OpenAI Live usage and local camera uptime per key, with daily/monthly budget limits (warn, confirm, or block with Android voice fallback), optional idle standby (`wake_policy`), auto-hangup on prolonged silence, and camera duration reminders. [#19](https://github.com/ssalentin/purpleprompt/issues/19)
+- Improve direct setup (visible T3 MCP URL input with explicit **Paste** button, return to Step 2 after T3 OAuth, immediate catalog upgrade on key save, fallback model selection on `t3_thread_launch`, and direct Android-voice status banner), camera-mode T3 task delegation with quoted visual context, concise task titles with optional background `gpt-5.4-mini` refinement (`store=false`, credentials skipped, private tokens redacted) plus automatic `t3_thread_update(action="regenerate_title")` on completion, deduplicated thread rows, reliable spoken farewell hang-ups in API mode, and smarter voice project switching & project-list replies with fast `t3_project_list`-only refreshes. [#19](https://github.com/ssalentin/purpleprompt/issues/19)
+
+### Server (Linux kit)
+
+- No changes. No update needed. Existing 0.9.4 voice services remain compatible with the 0.10.0 Android app; **Purple-Prompt-linux.tar.gz** is republished at 0.10.0 only to bundle the signed 0.10.0 APK for new installs.
 
 ## 0.9.4 · A sharper camera with automatic image checks
 
