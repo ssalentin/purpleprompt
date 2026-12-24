@@ -12,16 +12,36 @@ import android.os.PowerManager
 import android.provider.Settings
 import android.view.Display
 import android.view.Gravity
+import android.view.WindowInsets
 import android.view.WindowManager
 import android.widget.Toast
 import kotlin.math.min
 import kotlin.math.roundToInt
 
 internal const val FULL = "dev.t3talk.FULL"
+internal data class WindowArea(val width: Int, val height: Int, val bottomInset: Int)
 internal fun Context.overlayAllowed() = Settings.canDrawOverlays(this)
-internal fun Context.barWidth() = min(resources.displayMetrics.widthPixels - dp(16), dp(392))
-internal fun Context.initialBarTop(height: Int, barHeight: Int) =
-    (height - barHeight - dp(if (height < dp(500)) 18 else 99)).coerceAtLeast(dp(8))
+internal fun Context.barWidth(availableWidth: Int = resources.displayMetrics.widthPixels) =
+    min((availableWidth - dp(16)).coerceAtLeast(dp(200)), dp(392))
+internal fun Context.initialBarTop(height: Int, barHeight: Int, bottomInset: Int = 0): Int {
+    val effectiveHeight = barHeight.takeIf { it > 0 } ?: dp(114)
+    val margin = maxOf(dp(if (height < dp(500)) 18 else 99), bottomInset + dp(16))
+    return (height - effectiveHeight - margin).coerceAtLeast(dp(8))
+}
+internal fun windowArea(context: Context, wm: WindowManager? = context.getSystemService(WindowManager::class.java)): WindowArea {
+    if (Build.VERSION.SDK_INT >= 30 && wm != null) {
+        val metrics = wm.currentWindowMetrics
+        val bounds = metrics.bounds
+        if (bounds.width() > 0 && bounds.height() > 0) {
+            val bottom = metrics.windowInsets
+                .getInsetsIgnoringVisibility(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
+                .bottom
+            return WindowArea(bounds.width(), bounds.height(), bottom)
+        }
+    }
+    val dm = context.resources.displayMetrics
+    return WindowArea(dm.widthPixels, dm.heightPixels, 0)
+}
 
 /** Window for switching apps. It exists only during an active call, never on a locked screen. */
 internal class FloatingCall(private val app: CallService) {
@@ -29,12 +49,11 @@ internal class FloatingCall(private val app: CallService) {
     private var manager: WindowManager? = null
     private var xFraction = .5f
     private var yFraction: Float? = null
-    private var screenOn = app.getSystemService(PowerManager::class.java).isInteractive
+    private val power = app.getSystemService(PowerManager::class.java)
     private val lock = app.getSystemService(KeyguardManager::class.java)
     private val state = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
-            screenOn = intent.action != Intent.ACTION_SCREEN_OFF
-            sync()
+            sync(forceScreenOff = intent.action == Intent.ACTION_SCREEN_OFF)
         }
     }
 
@@ -45,11 +64,12 @@ internal class FloatingCall(private val app: CallService) {
         }
         if (Build.VERSION.SDK_INT >= 33) app.registerReceiver(state, filter, Context.RECEIVER_NOT_EXPORTED)
         else app.registerReceiver(state, filter)
-        Talk.overlayChanged = ::sync
+        Talk.overlayChanged = { sync() }
     }
 
-    fun sync() {
-        val shouldShow = screenOn && !lock.isKeyguardLocked && Talk.call != null &&
+    fun sync(forceScreenOff: Boolean = false) {
+        val interactive = !forceScreenOff && power.isInteractive
+        val shouldShow = interactive && !lock.isKeyguardLocked && Talk.call != null &&
             !Talk.foreground && !Talk.assistantVisible && Talk.floating && app.overlayAllowed()
         if (!shouldShow) remove()
         else if (window == null) {
@@ -70,17 +90,17 @@ internal class FloatingCall(private val app: CallService) {
         } else app
         val wm = context.getSystemService(WindowManager::class.java)
         manager = wm
-        val layout = WindowManager.LayoutParams(context.barWidth(), WRAP, type,
+        val area = windowArea(context, wm)
+        val layout = WindowManager.LayoutParams(context.barWidth(area.width), WRAP, type,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
                 WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED, PixelFormat.TRANSLUCENT)
         layout.gravity = Gravity.TOP or Gravity.START
         layout.setTitle("Purple Prompt")
-        val metrics = context.resources.displayMetrics
-        val maxX = (metrics.widthPixels - layout.width).coerceAtLeast(0)
-        val maxY = (metrics.heightPixels - context.dp(119)).coerceAtLeast(0)
+        val maxX = (area.width - layout.width).coerceAtLeast(0)
+        val maxY = (area.height - context.dp(119) - area.bottomInset).coerceAtLeast(0)
         layout.x = (maxX * xFraction).roundToInt()
         layout.y = yFraction?.let { (maxY * it).roundToInt() }
-            ?: context.initialBarTop(metrics.heightPixels, context.dp(114))
+            ?: context.initialBarTop(area.height, context.dp(114), area.bottomInset)
         val bar = CompactBar(context, { dx, dy ->
             window?.let { view ->
                 layout.x = (layout.x + dx).coerceIn(0, maxX)
@@ -95,6 +115,7 @@ internal class FloatingCall(private val app: CallService) {
             }
         })
         wm.addView(bar, layout)
+        bar.render()
         window = bar
         Talk.floatingVisible = true
     }

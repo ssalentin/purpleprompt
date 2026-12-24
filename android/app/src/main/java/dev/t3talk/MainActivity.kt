@@ -125,7 +125,7 @@ class MainActivity : Activity() {
             }
             isAssistantIntent(incoming) -> {
                 retriedCatalog = false
-                compactStart = Talk.compact && Talk.floating && overlayAllowed()
+                compactStart = Talk.call == null && Talk.compact && Talk.floating && overlayAllowed()
                 panel?.dismiss()
                 if (Talk.call == null) pendingStart = true
             }
@@ -141,6 +141,7 @@ class MainActivity : Activity() {
 
     override fun onStart() {
         super.onStart()
+        Talk.cancelForegroundRelease()
         Talk.foreground = true
         Talk.changed = updateUi
         Talk.meter = screen.orbit::level
@@ -151,6 +152,7 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         resumed = true
+        Talk.resumed = true
         if (returnedFromOverlaySettings) {
             returnedFromOverlaySettings = false
             if (overlayAllowed()) {
@@ -167,6 +169,7 @@ class MainActivity : Activity() {
 
     override fun onPause() {
         resumed = false
+        if (Talk.changed === updateUi) Talk.resumed = false
         screen.camera.obscure()
         super.onPause()
     }
@@ -175,15 +178,27 @@ class MainActivity : Activity() {
         screen.clearProjectCue()
         screen.camera.detach()
         if (Talk.changed === updateUi) {
-            if (!isChangingConfigurations) Talk.foreground = false
+            Talk.resumed = false
             Talk.changed = null
             Talk.meter = null
+            if (!isChangingConfigurations) Talk.foreground = false
+            else Talk.releaseForegroundIfUnclaimed()
         }
         main.removeCallbacks(tick)
         super.onStop()
     }
 
-    override fun onDestroy() { panel?.dismiss(); super.onDestroy() }
+    override fun onDestroy() {
+        if (Talk.changed === updateUi) {
+            Talk.resumed = false
+            Talk.changed = null
+            Talk.meter = null
+            if (!isChangingConfigurations) Talk.foreground = false
+            else Talk.releaseForegroundIfUnclaimed()
+        }
+        panel?.dismiss()
+        super.onDestroy()
+    }
 
     private val tick = object : Runnable {
         override fun run() {
@@ -226,10 +241,12 @@ class MainActivity : Activity() {
                 return
             }
         }
-        if (compactStart && Talk.call != null && overlayAllowed()) {
+        if (compactStart && Talk.call != null) {
             compactStart = false
-            moveTaskToBack(true)
-            return
+            if (overlayAllowed() && Talk.overlayChanged != null) {
+                moveTaskToBack(true)
+                return
+            }
         }
         if (pendingStart && !asking && !getSystemService(KeyguardManager::class.java).isKeyguardLocked) {
             if (Talk.paired && Talk.catalog == null && !retriedCatalog) {

@@ -6,10 +6,23 @@
 
 ### Android app (APK)
 
+No changes yet.
+
+### Server (Linux kit)
+
+No changes yet.
+
+## 0.10.1 · Reliable Android assistant launch & default-model thinking effort
+
+### Android app (APK)
+
+- Install **Purple-Prompt.apk** over your existing Android app to keep settings, pairings and project history. Direct T3 Code MCP + OpenAI API users need only the APK. For default-model thinking effort on paired voice services, update the Linux service to 0.10.1 as well; paired phones remain compatible with service 0.9.4 or newer.
+- Make the Android digital-assistant side-button launch reliable across Android 14–16: keep the assistant surface visible until `MainActivity` actually resumes (falling back to `VoiceInteractionSession.startAssistantActivity` when Background Activity Launch blocks `AppTask`/`Context.startActivity`), ignore transient startup `onCloseSystemDialogs` signals, distinguish resumed foreground state from paused/stale `onStart` state, retry a missing catalog in place in compact mode, and guard `FloatingCall` positioning and handoff against missing overlays or stale screen state. [#21](https://github.com/ssalentin/purpleprompt/issues/21)
 - Configure the thinking effort for the **Default** model (`Standard` under **Model for new threads**), defaulting to **Lowest level** (`Niedrigste Stufe`) for fast voice dictation while keeping each project's default model. Tapping **Default** opens a thinking-effort picker with **Lowest level**, **Project default**, and concrete levels across available models. Direct T3 Code connections resolve each project's `defaultModelSelection` against `orchestrator_capabilities` (preserving other model options, leaving models without thinking levels unchanged, and applying the setting to fallback launches); paired phones send `defaultEffort` to updated voice services while remaining compatible with older services. [#20](https://github.com/ssalentin/purpleprompt/issues/20)
 
 ### Server (Linux kit)
 
+- Run `./install.sh` from **Purple-Prompt-linux.tar.gz** between calls, then update the Android APK. Older 0.9.4–0.10.0 Android clients remain compatible.
 - Read each project's `defaultModelSelection` from `t3_project_list`, advertise default-model effort support on `/v1/bootstrap`, and resolve incoming `defaultEffort` (or optional `T3_EFFORT` environment default) against `orchestrator_capabilities` when launching new threads on the server or project default model without affecting explicit model overrides or models without thinking levels. [#20](https://github.com/ssalentin/purpleprompt/issues/20)
 
 ## 0.10.0 · Direct GPT-Live via OpenAI API, Instant Connect and cost controls

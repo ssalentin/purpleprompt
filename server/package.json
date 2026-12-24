@@ -3,7 +3,7 @@
   "description": "A private voice bridge from Purple Prompt to T3 Code",
   "private": true,
   "type": "module",
-  "version": "0.10.0",
+  "version": "0.10.1",
   "engines": {
     "node": ">=22.18"
   },

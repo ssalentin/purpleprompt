@@ -229,19 +229,48 @@ internal object Talk {
     var changed: (() -> Unit)? = null
     var meter: ((Float, Boolean) -> Unit)? = null
     val bars = mutableSetOf<CompactBar>()
+    private var foregroundRelease: Runnable? = null
     var foreground = false
         set(value) {
+            if (value) cancelForegroundRelease()
             if (value == field) return
             field = value
             if (value) {
                 instantManager?.foregrounded()
                 maybeWarmInstantConnect()
             } else {
+                resumed = false
                 instantManager?.backgrounded()
             }
             overlayChanged?.invoke()
             assistantChanged?.invoke()
         }
+    var resumed = false
+        set(value) {
+            if (value == field) return
+            field = value
+            assistantChanged?.invoke()
+        }
+    val screenVisible get() = foreground && resumed
+
+    fun cancelForegroundRelease() {
+        foregroundRelease?.let(main::removeCallbacks)
+        foregroundRelease = null
+    }
+
+    /** Avoid a stale foreground flag if a configuration-change stop is never followed by a new onStart(). */
+    fun releaseForegroundIfUnclaimed() {
+        cancelForegroundRelease()
+        val task = Runnable {
+            foregroundRelease = null
+            if (changed == null) {
+                resumed = false
+                foreground = false
+            }
+        }
+        foregroundRelease = task
+        main.postDelayed(task, 1200)
+    }
     var assistantVisible = false
         set(value) { field = value; overlayChanged?.invoke() }
     var floatingVisible = false

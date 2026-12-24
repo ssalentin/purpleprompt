@@ -125,9 +125,9 @@ class CallService : Service() {
             audio?.start()
             if (closing) return
             VoiceTiming.mark("audioFocus")
+            overlay = runCatching { FloatingCall(this) }.getOrNull()
             session.start()
             launching = false
-            overlay = runCatching { FloatingCall(this) }.getOrNull()
             overlay?.sync()
             Talk.notifyUi()
             wake = getSystemService(PowerManager::class.java)
