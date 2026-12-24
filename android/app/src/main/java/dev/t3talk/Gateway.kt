@@ -48,7 +48,7 @@ internal fun Throwable?.display(): String = when (this) {
 }
 
 internal class Problem(val code: String, message: String) : IOException(message)
-internal data class Project(val id: String, val title: String) {
+internal data class Project(val id: String, val title: String, val defaultModel: DefaultModel? = null) {
     val free get() = title.trim().equals("No project", ignoreCase = true)
 }
 internal data class Agent(
@@ -69,9 +69,14 @@ internal data class Catalog(
     val mainThreads: Map<String, String>? = null,
     val liveVideo: Boolean = false,
     val frameCheck: Boolean = false,
+    val defaultEffort: Boolean = false,
+    val serverModel: DefaultModel? = null,
 ) {
     fun project(id: String) = if (id == "auto") "Automatisch" else
         projects.firstOrNull { it.id == id }?.title?.let(::displayProject) ?: "Projekt wählen"
+
+    fun effectiveDefaultModel(projectId: String): DefaultModel? =
+        serverModel ?: projects.firstOrNull { it.id == projectId }?.defaultModel
 
     fun isFree(id: String) = projects.any { it.id == id && it.free }
     val source get() = when (mode) {
@@ -138,7 +143,8 @@ internal data class Answer(val sdp: String, val subscription: Boolean) {
     override fun toString() = "Answer(subscription=$subscription)"
 }
 internal data class Selection(val projectId: String, val agent: Agent?, val threadId: String? = null,
-    val autoSettle: String = "off", val threadMode: String? = null, val fallbackProjectId: String? = null)
+    val autoSettle: String = "off", val threadMode: String? = null, val fallbackProjectId: String? = null,
+    val defaultEffort: String? = null)
 internal fun id() = UUID.randomUUID().toString()
 
 private fun JSONObject.cursor(key: String) = optInt(key, -1).takeIf { it > 0 }
@@ -203,7 +209,7 @@ internal class Gateway(internal val device: DeviceCredentials, private val cache
         val data = get("bootstrap", options)
         val catalog = parseCatalog(data)
         cache?.store(JSONObject(data, arrayOf("projects", "defaultProjectId", "models", "mode", "voices",
-            "access", "liveModels", "liveVideo", "frameCheck", "mainThreads")).toString())
+            "access", "liveModels", "liveVideo", "frameCheck", "mainThreads", "defaultEffort", "defaultModel")).toString())
         return catalog
     }
 
@@ -212,7 +218,9 @@ internal class Gateway(internal val device: DeviceCredentials, private val cache
             throw Problem("voice_mode", "Dieser Server stellt keinen GPT-Live-Zugang bereit.")
         val voices = r.getJSONArray("voices")
         return Catalog(
-            r.getJSONArray("projects").items { Project(it.getString("id"), it.getString("title")) },
+            r.getJSONArray("projects").items {
+                Project(it.getString("id"), it.getString("title"), parseDefaultModel(it.optJSONObject("defaultModel")))
+            },
             r.getString("defaultProjectId"),
             r.optJSONArray("models").items {
                 val option = it.optJSONArray("options")?.optJSONObject(0)
@@ -225,6 +233,8 @@ internal class Gateway(internal val device: DeviceCredentials, private val cache
             r.optJSONArray("liveModels")?.let { values -> List(values.length()) { values.getString(it) } }.orEmpty(),
             r.optJSONArray("mainThreads")?.items { it.getString("projectId") to it.getString("threadId") }?.toMap(),
             r.optString("liveVideo") == "h264", r.optBoolean("frameCheck"),
+            defaultEffort = r.optBoolean("defaultEffort"),
+            serverModel = parseDefaultModel(r.optJSONObject("defaultModel")),
         )
     }
 
@@ -284,7 +294,9 @@ internal class Gateway(internal val device: DeviceCredentials, private val cache
             .put("threadId", target.threadId).put("message", message).put("context", context.takeIf(String::isNotBlank))
             .put("provider", target.agent?.provider).put("model", target.agent?.model)
             .put("threadMode", target.threadMode).put("fallbackProjectId", target.fallbackProjectId)
-            .put("effort", target.agent?.effort).put("direct", direct).put("autoSettle", target.autoSettle)
+            .put("effort", target.agent?.effort)
+            .put("defaultEffort", target.defaultEffort.takeIf { target.agent == null })
+            .put("direct", direct).put("autoSettle", target.autoSettle)
         val r = request(address, "dispatch", device.token, payload)
         return Dispatch(r.str("threadId"), r.str("runId"), r.getString("text"), r.getBoolean("watching"),
             r.str("projectId"), r.optBoolean("autoSettle"), r.str("source"), r.optBoolean("main"), r.str("title"), r.str("subject"))

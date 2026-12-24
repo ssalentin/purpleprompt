@@ -115,6 +115,7 @@ internal fun withCatalog(api: DemoApi) {
     Talk.catalog = api.catalog()
     Talk.projectId = "personal"
     Talk.agent = null
+    Talk.defaultEffort = DEFAULT_EFFORT_LOWEST
     Talk.target = null
     Talk.sideNext = false
     Talk.jobs = api.jobs

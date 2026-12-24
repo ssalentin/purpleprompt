@@ -6,11 +6,11 @@
 
 ### Android app (APK)
 
-No changes yet.
+- Configure the thinking effort for the **Default** model (`Standard` under **Model for new threads**), defaulting to **Lowest level** (`Niedrigste Stufe`) for fast voice dictation while keeping each project's default model. Tapping **Default** opens a thinking-effort picker with **Lowest level**, **Project default**, and concrete levels across available models. Direct T3 Code connections resolve each project's `defaultModelSelection` against `orchestrator_capabilities` (preserving other model options, leaving models without thinking levels unchanged, and applying the setting to fallback launches); paired phones send `defaultEffort` to updated voice services while remaining compatible with older services. [#20](https://github.com/ssalentin/purpleprompt/issues/20)
 
 ### Server (Linux kit)
 
-No changes yet.
+- Read each project's `defaultModelSelection` from `t3_project_list`, advertise default-model effort support on `/v1/bootstrap`, and resolve incoming `defaultEffort` (or optional `T3_EFFORT` environment default) against `orchestrator_capabilities` when launching new threads on the server or project default model without affecting explicit model overrides or models without thinking levels. [#20](https://github.com/ssalentin/purpleprompt/issues/20)
 
 ## 0.10.0 · Direct GPT-Live via OpenAI API, Instant Connect and cost controls
 

@@ -31,6 +31,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env) {
   if (mode !== "chatgpt" && mode !== "api") throw Error("Invalid TALK_VOICE");
   const live: LiveConfig = { mode, codex: env.CODEX_BIN || "codex", apiKey: mode === "api" ? env.OPENAI_API_KEY : undefined };
   const stateDir = resolve(env.TALK_STATE || join(homedir(), ".local", "state", "t3talk"));
+  const rawEffort = env.T3_EFFORT?.trim() || undefined;
+  if (rawEffort && (rawEffort.length > 64 || /\s|[\x00-\x1f\x7f]/.test(rawEffort))) throw Error("Invalid T3_EFFORT");
   return {
     port, baseUrl, stateDir, live,
     mcp: { url: env.T3_MCP_URL || "http://127.0.0.1:3773/mcp", token: env.T3_MCP_TOKEN || undefined,
@@ -41,6 +43,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env) {
     handsetProof: env.TALK_HANDSET_PROOF || "verified",
     apk: env.TALK_APK,
     model: env.T3_MODEL, provider: env.T3_PROVIDER,
+    effort: rawEffort,
   };
 }
 export type Config = ReturnType<typeof loadConfig>;

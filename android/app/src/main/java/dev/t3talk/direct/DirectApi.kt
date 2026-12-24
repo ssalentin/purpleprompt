@@ -35,6 +35,7 @@ internal class DirectApi(
     private data class Focus(val project: String, val thread: String)
     private val focus = linkedMapOf<String, Focus>()
     private val receipts = linkedMapOf<String, Dispatch>()
+    private val modelLookup = linkedMapOf<Pair<String, String>, Agent?>()
 
     init { require(device.direct) }
 
@@ -93,6 +94,7 @@ internal class DirectApi(
         synchronized(routing) {
             ensureOpen()
             restoreMains()
+            modelLookup.clear()
             Catalog(
                 projects = projects,
                 defaultProject = preferred.id,
@@ -104,6 +106,7 @@ internal class DirectApi(
                 mainThreads = mains.filterKeys { id -> projects.any { it.id == id && !it.free } },
                 liveVideo = hasApiKey,
                 frameCheck = false,
+                defaultEffort = true,
             ).also { latest = it }
         }
     }
@@ -260,6 +263,7 @@ internal class DirectApi(
                 main = isMain, title = label, subject = heading)
         }
         val model = target.agent?.let { modelPayload(it, c) }
+            ?: resolveDefaultModelPayload(project, target.defaultEffort, c)
         val rawTitle = taskSubject(message, displayProject(project.title))
         val title = if (rawTitle.startsWith("Sprachauftrag · ") && heading != "Sprachauftrag") heading else rawTitle
         val outgoing = formatMessageWithContext(message, context)
@@ -273,7 +277,8 @@ internal class DirectApi(
         } catch (e: Problem) {
             if (e.code != "t3_model_required") throw e
             val fallback = c.models.firstOrNull { it.favorite } ?: c.models.firstOrNull() ?: throw e
-            launch(modelPayload(fallback, c))
+            val fallbackEffort = resolveDefaultEffort(target.defaultEffort, fallback.levels)
+            launch(modelPayload(fallback.copy(effort = fallbackEffort), c))
         }
         val thread = result.string("threadId") ?: throw Problem("invalid", "T3 hat keine Thread-ID übermittelt.")
         val run = result.string("runId")
@@ -283,6 +288,30 @@ internal class DirectApi(
         return Dispatch(thread, run, if (saved) "Gestartet in " + displayProject(project.title) + "."
             else "Der Auftrag läuft. Android konnte den Hauptthread für den nächsten Anruf nicht speichern.",
             true, project.id, scheduled, main = persistent, title = title, subject = heading)
+    }
+
+    private fun resolveDefaultModelPayload(project: Project, policy: String?, catalog: Catalog): JSONObject? {
+        if (policy.isNullOrBlank() || policy.equals(DEFAULT_EFFORT_PROJECT, ignoreCase = true)) return null
+        val base = project.defaultModel ?: return null
+        val known = catalog.models.firstOrNull { it.provider == base.provider && it.model == base.model }
+            ?: lookupModelCached(base.provider, base.model)
+            ?: return null
+        val field = known.effortId ?: return null
+        val resolved = resolveDefaultEffort(policy, known.levels) ?: return null
+        return obj(
+            "instanceId" to base.provider,
+            "model" to base.model,
+            "options" to mergeEffortOptions(base.options, field, resolved),
+        )
+    }
+
+    private fun lookupModelCached(provider: String, model: String): Agent? {
+        val key = provider to model
+        if (key in modelLookup) return modelLookup[key]
+        val found = runCatching { records.lookupModel(provider, model) }.getOrNull()
+        if (modelLookup.size >= 64) modelLookup.remove(modelLookup.keys.first())
+        modelLookup[key] = found
+        return found
     }
 
     private fun modelPayload(agent: Agent, catalog: Catalog): JSONObject {

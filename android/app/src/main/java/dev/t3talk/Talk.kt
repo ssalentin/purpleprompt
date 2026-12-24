@@ -71,6 +71,8 @@ internal object Talk {
     }.orEmpty()
     val fallbackProject get() = call?.initialFallback ?: autoDestination
     var agent: Agent? = null
+    var defaultEffort: String = DEFAULT_EFFORT_LOWEST
+        internal set
     var voice = "default"
     private var phoneFallback = false
     val directConnection get() = api is DirectApi || catalog?.mode == "android"
@@ -273,7 +275,8 @@ internal object Talk {
             !hasMainSupport -> null
             sideNext -> "side"
             else -> "project"
-        }, fallbackProject.takeIf { destinationProject == "auto" && it.isNotBlank() && it != catalog?.defaultProject })
+        }, fallbackProject.takeIf { destinationProject == "auto" && it.isNotBlank() && it != catalog?.defaultProject },
+        defaultEffort.takeIf { agent == null })
     fun rememberMain(project: String, thread: String?) {
         val c = catalog ?: return
         val ids = c.mainThreads ?: return
@@ -574,6 +577,7 @@ internal object Talk {
         preferredProject = null
         autoRoute = false
         agent = null
+        defaultEffort = DEFAULT_EFFORT_LOWEST
         voice = "default"
         speech = Speech()
         voiceName = null
@@ -600,6 +604,7 @@ internal object Talk {
         }?.let { model ->
             model.copy(effort = prefs.getString("effort", null)?.takeIf { it in model.levels })
         }
+        defaultEffort = prefs.getString("defaultEffort", null)?.trim()?.takeIf(String::isNotEmpty) ?: DEFAULT_EFFORT_LOWEST
         voice = prefs.getString("voice", null)?.takeIf { it in c.voices } ?: c.voices.first()
         speech = Speech.read(prefs.getString("speech", null), c.liveModels)
         autoSettle = prefs.getString("autoSettle", null)?.takeIf { it in settleModes } ?: "lookups"
@@ -750,6 +755,14 @@ internal object Talk {
         agent = value
         prefs.edit().putString("model", value?.model).putString("provider", value?.provider)
             .putString("effort", value?.effort).apply()
+        notifyUi()
+    }
+    fun chooseDefaultEffort(value: String) {
+        val normalized = value.trim().ifEmpty { DEFAULT_EFFORT_LOWEST }
+        agent = null
+        defaultEffort = normalized
+        prefs.edit().remove("model").remove("provider").remove("effort")
+            .putString("defaultEffort", normalized).apply()
         notifyUi()
     }
     fun layout(small: Boolean = compact, acrossApps: Boolean = floating) {

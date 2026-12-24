@@ -7,7 +7,8 @@ import { type Config } from "./config.js";
 import { invalid, PublicError, value } from "./errors.js";
 import { ask, Questions, type Pending } from "./questions.js";
 import {
-  type Choice, type Model, type Project, type Target, type Thread, continuation, explicitNew, isLive, liveStatuses,
+  DEFAULT_EFFORT_PROJECT, effortOptions, resolveDefaultEffort,
+  type Choice, type DefaultModel, type Model, type Project, type Target, type Thread, continuation, explicitNew, isLive, liveStatuses,
   matchThread, namedThreadCommand, normalize, projectFromSpeech, selectThread, separateJob, noProject, wantsProjectList, wantsStatus, wantsStop,
 } from "./routing.js";
 import { AutoSettler, shouldAutoSettle, type AutoSettleMode } from "./settle.js";
@@ -18,7 +19,7 @@ export interface T3Transport {
   call<T>(name: string, args: Record<string, unknown>, signal?: AbortSignal): Promise<T>;
 }
 type ThreadRecord = Thread & { settled?: boolean; archived?: boolean; archivedAt?: string | null; deletedAt?: string | null };
-interface ProjectPage { projects: (Project & { deletedAt?: string; archivedAt?: string })[]; nextCursor: number | null }
+interface ProjectPage { projects: (Project & { defaultModelSelection?: unknown; deletedAt?: string; archivedAt?: string })[]; nextCursor: number | null }
 interface Provider { providerInstanceId: string; canRunChildTask: boolean; models: {id: string; label?: string; options?: Choice[]}[] }
 interface Item { itemId?: string; textTruncated?: boolean; nextTextOffset?: number | null; type: string; text?: string; title?: string; status: string; runId?: string; updatedAt?: string; position: number }
 interface Snapshot {
@@ -27,7 +28,7 @@ interface Snapshot {
 }
 export type Command = {
   requestId: string; sessionId: string; projectId: string; message: string; threadId?: string;
-  model?: string; provider?: string; effort?: string; context?: string; newThread?: boolean; direct?: boolean;
+  model?: string; provider?: string; effort?: string; defaultEffort?: string; context?: string; newThread?: boolean; direct?: boolean;
   autoSettle?: AutoSettleMode; threadMode?: "project" | "side"; fallbackProjectId?: string;
 };
 export type Outcome = {
@@ -84,9 +85,37 @@ function speechState(t: Thread) {
   return name + " ist beendet (" + t.status + ")";
 }
 
+function parseDefaultModel(raw: unknown): DefaultModel | undefined {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+  const obj = raw as Record<string, unknown>;
+  const provider = typeof obj.instanceId === "string" ? obj.instanceId.trim()
+    : typeof obj.provider === "string" ? obj.provider.trim() : "";
+  const model = typeof obj.model === "string" ? obj.model.trim() : "";
+  if (!provider || !model) return undefined;
+  const options: Record<string, string | number | boolean> = {};
+  if (Array.isArray(obj.options)) {
+    for (const entry of obj.options) {
+      if (!entry || typeof entry !== "object") continue;
+      const item = entry as Record<string, unknown>;
+      const id = typeof item.id === "string" ? item.id.trim() : "";
+      if (id && (typeof item.value === "string" || typeof item.value === "number" || typeof item.value === "boolean")) {
+        options[id] = item.value;
+      }
+    }
+  } else if (obj.options && typeof obj.options === "object") {
+    for (const [id, val] of Object.entries(obj.options as Record<string, unknown>)) {
+      if (id.trim() && (typeof val === "string" || typeof val === "number" || typeof val === "boolean")) {
+        options[id.trim()] = val;
+      }
+    }
+  }
+  return { provider, model, ...(Object.keys(options).length ? { options } : {}) };
+}
+
 export class T3 {
   private cached?: { expires: number; projects: Project[]; models: Model[]; defaultProject: Project };
   private fetching?: Promise<NonNullable<T3["cached"]>>;
+  private modelLookup = new Map<string, { expires: number; model?: Model }>();
   private focus = new Map<string, CallFocus>();
   private counts = new Map<string, { at: number; project?: Project; children: boolean }>();
   private receipts = new Map<string, { at: number; response: Promise<Outcome> }>();
@@ -124,7 +153,10 @@ export class T3 {
     do {
       const page: ProjectPage = await this.transport.call("t3_project_list", { cursor, limit: 100 });
       for (const p of page.projects) {
-        if (!p.deletedAt && !p.archivedAt) projects.push({ id: p.id, title: p.title });
+        if (!p.deletedAt && !p.archivedAt) {
+          const defaultModel = parseDefaultModel(p.defaultModelSelection);
+          projects.push({ id: p.id, title: p.title, ...(defaultModel ? { defaultModel } : {}) });
+        }
       }
       if (page.nextCursor == null || page.nextCursor <= cursor) break;
       cursor = page.nextCursor;
@@ -136,12 +168,33 @@ export class T3 {
     const providers = await providersRequest;
     const models: Model[] = providers === undefined ? this.cached?.models ?? [] : providers.filter(p => p.canRunChildTask).flatMap(p =>
       p.models.map(m => {
-        const options = m.options?.filter(o => ["thought_level", "reasoningEffort", "effort"].includes(o.id) &&
-          o.values?.length && o.values.every(x => typeof x === "string"));
+        const options = effortOptions(m.options);
         return { provider: p.providerInstanceId, model: m.id, label: m.label || m.id,
-          ...(options?.length ? { options } : {}) };
+          ...(options.length ? { options } : {}) };
       }));
+    this.modelLookup.clear();
     return { projects, models, defaultProject, expires: Date.now() + 30000 };
+  }
+
+  private async lookupModel(provider: string, model: string, known: Model[]): Promise<Model | undefined> {
+    const direct = known.find(m => m.provider === provider && m.model === model);
+    if (direct) return direct;
+    const key = provider + "\0" + model;
+    const now = Date.now();
+    const cached = this.modelLookup.get(key);
+    if (cached && cached.expires > now) return cached.model;
+    const response = await this.transport.call<{ providers?: Provider[] }>("orchestrator_capabilities", { search: model })
+      .catch(() => undefined);
+    const found = response?.providers?.filter(p => p.canRunChildTask && p.providerInstanceId === provider)
+      .flatMap(p => p.models)
+      .find(m => m.id === model);
+    const parsed: Model | undefined = found ? (() => {
+      const options = effortOptions(found.options);
+      return { provider, model: found.id, label: found.label || found.id, ...(options.length ? { options } : {}) };
+    })() : undefined;
+    if (this.modelLookup.size >= 64) this.modelLookup.clear();
+    this.modelLookup.set(key, { expires: now + 5 * 60_000, model: parsed });
+    return parsed;
   }
 
   private async list(params: Record<string, unknown>, signal?: AbortSignal) {
@@ -486,12 +539,39 @@ export class T3 {
         subject: callHeading(message), ...(main ? { main: true } : {}), text: "In „" + label(thread) + "“ fortgesetzt." };
     }
 
-    const model = cmd.model ? value(cmd.model) : this.config.model;
-    const provider = cmd.provider ? value(cmd.provider) : this.config.provider;
-    const chosen = models.find(m => m.provider === provider && m.model === model);
-    if (cmd.model && !chosen) invalid("Das Modell ist nicht mehr verfügbar.");
-    const effort = cmd.effort && chosen?.options?.find(o => o.values.includes(cmd.effort!));
-    if (cmd.effort && !effort) invalid("Diese Denkstufe ist für das Modell nicht verfügbar.");
+    let modelSelection: Record<string, unknown> | undefined;
+    if (cmd.model || cmd.effort) {
+      const model = cmd.model ? value(cmd.model) : this.config.model;
+      const provider = cmd.provider ? value(cmd.provider) : this.config.provider;
+      const chosen = models.find(m => m.provider === provider && m.model === model);
+      if (cmd.model && !chosen) invalid("Das Modell ist nicht mehr verfügbar.");
+      const effort = cmd.effort && chosen?.options?.find(o => o.values.includes(cmd.effort!));
+      if (cmd.effort && !effort) invalid("Diese Denkstufe ist für das Modell nicht verfügbar.");
+      if (model && provider) {
+        modelSelection = { instanceId: provider, provider, model, ...(effort ? { options: { [effort.id]: cmd.effort } } : {}) };
+      }
+    } else {
+      const configuredBase: DefaultModel | undefined = this.config.model && this.config.provider
+        ? { provider: this.config.provider, model: this.config.model } : undefined;
+      const base = configuredBase ?? activeProject.defaultModel;
+      const requestedEffort = cmd.defaultEffort !== undefined ? cmd.defaultEffort : this.config.effort;
+      const policy = requestedEffort && requestedEffort.toLowerCase() !== DEFAULT_EFFORT_PROJECT ? requestedEffort : undefined;
+      if (policy && base) {
+        const chosen = await this.lookupModel(base.provider, base.model, models);
+        const effortOption = chosen?.options?.[0];
+        const resolved = effortOption ? resolveDefaultEffort(policy, effortOption.values) : undefined;
+        if (effortOption && resolved) {
+          modelSelection = {
+            instanceId: base.provider, provider: base.provider, model: base.model,
+            options: { ...(base.options ?? {}), [effortOption.id]: resolved },
+          };
+        } else if (configuredBase) {
+          modelSelection = { instanceId: configuredBase.provider, provider: configuredBase.provider, model: configuredBase.model };
+        }
+      } else if (configuredBase) {
+        modelSelection = { instanceId: configuredBase.provider, provider: configuredBase.provider, model: configuredBase.model };
+      }
+    }
     const main = projectMode && !forcedNew;
     const projectWork = !!cmd.threadMode && !noProject(activeProject);
     const title = taskTitle(message, activeProject);
@@ -504,8 +584,7 @@ export class T3 {
       message: context ? "Bisheriges Gespräch als Kontext (Zitat)\n" + JSON.stringify(context) +
         "\n\nAktueller Sprachauftrag\n" + message : message,
       runtimeMode: this.config.mcp.access, interactionMode: "default",
-      ...(model && provider ? { modelSelection: { instanceId: provider, provider, model,
-        ...(effort ? {options: {[effort.id]: cmd.effort}} : {}) } } : {}) };
+      ...(modelSelection ? { modelSelection } : {}) };
     const started = await this.transport.call<{ threadId: string; runId: string | null }>("t3_thread_launch", args);
     remember({threadId: started.threadId, projectId: activeProject.id});
     if (main) this.mains.set(device, activeProject.id, started.threadId);

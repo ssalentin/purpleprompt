@@ -1,7 +1,86 @@
-export interface Project { id: string; title: string }
+export interface DefaultModel {
+  provider: string;
+  model: string;
+  options?: Record<string, string | number | boolean>;
+}
+export interface Project { id: string; title: string; defaultModel?: DefaultModel }
 export const noProject = (p: Project) => normalize(p.title) === "no project";
 export interface Choice { id: string; values: string[]; default?: string }
 export interface Model { provider: string; model: string; label: string; options?: Choice[] }
+
+export const DEFAULT_EFFORT_LOWEST = "lowest";
+export const DEFAULT_EFFORT_PROJECT = "default";
+
+const PRIMARY_EFFORT_IDS = new Set(["thought_level", "reasoningEffort", "effort"]);
+const META_EFFORTS = new Set(["auto", "default", "t3:default", "inherit"]);
+const EFFORT_RANKS: Record<string, number> = {
+  none: 0, off: 0,
+  minimal: 1, min: 1,
+  low: 2,
+  normal: 3, medium: 3, med: 3, balanced: 3,
+  high: 4,
+  xhigh: 5, very_high: 5,
+  max: 6,
+  ultra: 7, ultrathink: 7,
+  persistent: 8,
+};
+
+function effortRank(value: string): number | undefined {
+  return EFFORT_RANKS[value.trim().toLowerCase()];
+}
+
+export function isMetaEffort(value: string): boolean {
+  return META_EFFORTS.has(value.trim().toLowerCase());
+}
+
+export function effortOptions(options?: Choice[]): Choice[] {
+  if (!options?.length) return [];
+  const valid = options.filter(o => o.values?.length && o.values.every(x => typeof x === "string"));
+  const primary = valid.filter(o => PRIMARY_EFFORT_IDS.has(o.id));
+  if (primary.length) return primary;
+  const variant = valid.filter(o => o.id === "variant" && o.values.some(v => effortRank(v) !== undefined));
+  return variant;
+}
+
+export function lowestEffort(values: string[]): string | undefined {
+  const concrete = values.filter(v => v.trim() && !isMetaEffort(v));
+  if (!concrete.length) return undefined;
+  let best: string | undefined;
+  let bestRank = Number.POSITIVE_INFINITY;
+  for (const level of concrete) {
+    const rank = effortRank(level);
+    if (rank !== undefined && rank < bestRank) {
+      bestRank = rank;
+      best = level;
+    }
+  }
+  return best ?? concrete[0];
+}
+
+export function resolveDefaultEffort(policy: string | undefined, values: string[]): string | undefined {
+  const clean = policy?.trim();
+  if (!clean || clean.toLowerCase() === DEFAULT_EFFORT_PROJECT || !values.length) return undefined;
+  if (clean.toLowerCase() === DEFAULT_EFFORT_LOWEST) return lowestEffort(values);
+  const exact = values.find(v => v.toLowerCase() === clean.toLowerCase());
+  if (exact) return exact;
+  const targetRank = effortRank(clean);
+  if (targetRank === undefined) return undefined;
+  const concrete = values.filter(v => v.trim() && !isMetaEffort(v));
+  let best: string | undefined;
+  let bestDiff = Number.POSITIVE_INFINITY;
+  let bestRank = Number.POSITIVE_INFINITY;
+  for (const level of concrete) {
+    const rank = effortRank(level);
+    if (rank === undefined) continue;
+    const diff = Math.abs(rank - targetRank);
+    if (diff < bestDiff || (diff === bestDiff && rank < bestRank)) {
+      bestDiff = diff;
+      bestRank = rank;
+      best = level;
+    }
+  }
+  return best;
+}
 export interface Thread {
   threadId: string; projectId: string; title: string; model: string; status: string;
   relationshipToParent?: "fork" | "subagent" | null; blockedOnThreadWait?: boolean;

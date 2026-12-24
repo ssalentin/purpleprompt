@@ -703,9 +703,11 @@ class MainActivity : Activity() {
     }
 
     private fun agents(c: Catalog) {
-        val p = open("Modell für neue Threads")
-        p.column.add(row(R.drawable.auto, "Standard", "Vorgabe des Servers oder Projekts", checked = Talk.agent == null) {
-            Talk.chooseAgent(null); p.dismiss()
+        val p = open(ui("Modell für neue Threads", "Model for new threads"))
+        val standardSub = ui("Vorgabe von T3", "T3 default") +
+            " · " + defaultEffortShortLabel(Talk.defaultEffort, english)
+        p.column.add(row(R.drawable.auto, ui("Standard", "Default"), standardSub, checked = Talk.agent == null) {
+            defaultAgentLevels(c)
         })
         c.models.forEach { agent ->
             val selected = Talk.agent?.let { it.model == agent.model && it.provider == agent.provider } == true
@@ -714,9 +716,9 @@ class MainActivity : Activity() {
                     Talk.chooseAgent(agent)
                     p.dismiss()
                 } else {
-                    val levels = open("Denkstufe")
+                    val levels = open(ui("Denkstufe", "Thinking effort"))
                     levels.column.add(label(agent.label, 16, lilac, true))
-                    levels.column.add(row(R.drawable.auto, "Standard", agent.defaultLevel, checked = !selected || Talk.agent?.effort == null) {
+                    levels.column.add(row(R.drawable.auto, ui("Standard", "Default"), agent.defaultLevel, checked = !selected || Talk.agent?.effort == null) {
                         Talk.chooseAgent(agent)
                         levels.dismiss()
                     })
@@ -731,6 +733,67 @@ class MainActivity : Activity() {
             })
         }
         p.show()
+    }
+
+    private fun defaultAgentLevels(c: Catalog) {
+        val levels = open(ui("Denkstufe", "Thinking effort"))
+        val box = levels.column
+        box.add(label(ui("Standardmodell", "Default model"), 16, lilac, true))
+        val activeProjectId = Talk.destinationProject.takeUnless { it == "auto" } ?: Talk.configuredProject
+        val activeDefault = c.effectiveDefaultModel(activeProjectId)
+        val activeInfo = if (activeDefault != null) {
+            val known = c.models.firstOrNull { it.provider == activeDefault.provider && it.model == activeDefault.model }
+            val name = known?.label ?: activeDefault.model
+            val low = known?.levels?.let(::lowestEffort)
+            when {
+                low != null -> ui("Aktuelles Projekt: $name (niedrigste: $low)", "Current project: $name (lowest: $low)")
+                known != null -> ui("Aktuelles Projekt: $name · ohne Denkstufen", "Current project: $name · no thinking levels")
+                else -> ui("Aktuelles Projekt: $name", "Current project: $name")
+            }
+        } else {
+            ui("Gilt für das Standardmodell des Servers oder Projekts.", "Applies to the server or project default model.")
+        }
+        box.add(label(activeInfo, 14, soft), top = 4)
+        if (!c.defaultEffort) {
+            box.add(label(ui(
+                "Für Denkstufen am Standardmodell bitte den Sprachdienst aktualisieren.",
+                "Update the voice service to apply thinking effort to the default model.",
+            ), 13, lilac), top = 8)
+        }
+        val usingDefault = Talk.agent == null
+        box.add(row(
+            R.drawable.auto,
+            ui("Niedrigste Stufe", "Lowest level"),
+            ui("Standard für Spracheingaben · niedrigste Stufe des Modells", "Default for voice dictation · lowest level supported"),
+            checked = usingDefault && Talk.defaultEffort.equals(DEFAULT_EFFORT_LOWEST, ignoreCase = true),
+        ) {
+            Talk.chooseDefaultEffort(DEFAULT_EFFORT_LOWEST)
+            levels.dismiss()
+        }, top = 10)
+        box.add(row(
+            R.drawable.refresh,
+            ui("Projektvorgabe", "Project default"),
+            ui("Denkstufe unverändert von T3 übernehmen", "Keep T3’s configured thinking level"),
+            checked = usingDefault && Talk.defaultEffort.equals(DEFAULT_EFFORT_PROJECT, ignoreCase = true),
+        ) {
+            Talk.chooseDefaultEffort(DEFAULT_EFFORT_PROJECT)
+            levels.dismiss()
+        })
+        availableEfforts(c.models).forEach { effort ->
+            box.add(row(
+                R.drawable.wave,
+                effort,
+                checked = usingDefault && Talk.defaultEffort.equals(effort, ignoreCase = true),
+            ) {
+                Talk.chooseDefaultEffort(effort)
+                levels.dismiss()
+            })
+        }
+        box.add(label(ui(
+            "Modelle ohne Denkstufen bleiben unverändert. Fehlt eine feste Stufe bei einem Modell, wählt Purple Prompt die nächstliegende.",
+            "Models without thinking levels stay unchanged. If a model lacks a fixed level, Purple Prompt picks the closest supported one.",
+        ), 13, soft), top = 12)
+        levels.show()
     }
 
     private fun minimize() {
@@ -852,7 +915,8 @@ class MainActivity : Activity() {
             }, top = 8)
         }
         if (c != null) {
-            box.add(row(R.drawable.auto, "Modell für neue Threads", Talk.agent?.display ?: "Standard") { agents(c) })
+            box.add(row(R.drawable.auto, ui("Modell für neue Threads", "Model for new threads"),
+                Talk.agent?.display ?: defaultEffortDisplay(Talk.defaultEffort, english)) { agents(c) })
             if (!Talk.hasMainSupport && c.mode == "chatgpt") {
                 box.add(row(R.drawable.thread, "Übergabe an T3",
                     if (Talk.forwardAll) "Jeden Redebeitrag direkt senden" else "Im Gespräch bei Bedarf") {

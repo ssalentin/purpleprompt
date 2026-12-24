@@ -36,7 +36,11 @@ internal class T3Records(private val mcp: DirectTransport) {
             for (record in p.rows("projects")) {
                 if (record.string("deletedAt") != null || record.string("archivedAt") != null) continue
                 val id = record.string("id") ?: continue
-                projects[id] = Project(id, record.string("title") ?: continue)
+                projects[id] = Project(
+                    id,
+                    record.string("title") ?: continue,
+                    parseDefaultModel(record.optJSONObject("defaultModelSelection")),
+                )
             }
             cursor = p.next("nextCursor", cursor) ?: break
         } while (cursor < 50000)
@@ -44,22 +48,29 @@ internal class T3Records(private val mcp: DirectTransport) {
         return projects.values.toList().also { known = it }
     }
 
-    fun capabilities(): Pair<List<Agent>, String> {
-        val caps = mcp.call("orchestrator_capabilities", obj())
+    private fun parseProviders(caps: JSONObject): List<Agent> {
         val choices = mutableListOf<Agent>()
         for (provider in caps.rows("providers")) {
             if (!provider.optBoolean("canRunChildTask")) continue
             val instance = provider.string("providerInstanceId") ?: continue
             for (model in provider.rows("models")) {
                 val name = model.string("id") ?: continue
-                val level = model.rows("options").firstOrNull {
-                    it.string("id") in setOf("thought_level", "reasoningEffort", "effort") && it.texts("values").isNotEmpty()
-                }
+                val level = selectEffortOption(model.rows("options"))
                 choices += Agent(instance, name, model.string("label") ?: name, level?.texts("values").orEmpty(),
                     level?.string("default"), effortId = level?.string("id"), favorite = model.optBoolean("favorite"))
             }
         }
-        return choices to (caps.string("runtimeMode") ?: "T3-Standard")
+        return choices
+    }
+
+    fun capabilities(): Pair<List<Agent>, String> {
+        val caps = mcp.call("orchestrator_capabilities", obj())
+        return parseProviders(caps) to (caps.string("runtimeMode") ?: "T3-Standard")
+    }
+
+    fun lookupModel(provider: String, model: String): Agent? {
+        val caps = mcp.call("orchestrator_capabilities", obj("search" to model))
+        return parseProviders(caps).firstOrNull { it.provider == provider && it.model == model }
     }
 
     fun read(thread: String, view: String = "messages", limit: Int = 1, chars: Int = 180,

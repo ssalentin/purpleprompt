@@ -148,7 +148,10 @@ export function gateway(config: Config, t3 = new T3(new McpClient(config.mcp), c
       return json(res, { projects, models, defaultProjectId: defaultProject.id,
         mainThreads: t3.mainThreads(device.id).filter(m => projects.some(p => p.id === m.projectId)),
         mode: config.live.mode, liveModels: liveModels[config.live.mode], liveVideo: "h264", frameCheck: config.live.mode === "chatgpt",
-        voices: voices[config.live.mode], access: config.mcp.access, version: 1 });
+        voices: voices[config.live.mode], access: config.mcp.access, defaultEffort: true,
+        ...(config.model && config.provider ? { defaultModel: { provider: config.provider, model: config.model } } : {}),
+        ...(config.effort ? { serverEffort: config.effort } : {}),
+        version: 1 });
     }
     if (route === "GET /v1/voices") {
       throttle.check("voices:" + device.id, 30);
@@ -242,6 +245,7 @@ export function gateway(config: Config, t3 = new T3(new McpClient(config.mcp), c
       if (data.fallbackProjectId) cmd.fallbackProjectId = value(data.fallbackProjectId, 512);
       if (data.model) { cmd.model = value(data.model); cmd.provider = value(data.provider); }
       if (data.effort) cmd.effort = value(data.effort, 64);
+      if (data.defaultEffort !== undefined && data.defaultEffort !== null) cmd.defaultEffort = value(data.defaultEffort, 64);
       if (data.context) cmd.context = value(data.context, 2400);
       return json(res, await t3.dispatch(device.id, cmd));
     }

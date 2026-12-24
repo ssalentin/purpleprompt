@@ -418,6 +418,133 @@ class DirectApiTest {
         assertEquals("Prüfe das Repo.", args("t3_thread_send").last().string("message"))
     }
 
+    @Test fun appliesDefaultEffortToProjectDefaultModelsOmittedModelsAndFallbackLaunches() {
+        val launched = mutableListOf<JSONObject>()
+        var searchCalls = 0
+        val rawModelRequired = JSONObject(
+            """{"_tag":"OrchestratorMcpFailure","code":"invalid_request","message":"Pass modelSelection: the project has no default model. orchestrator_capabilities lists providers and models."}""",
+        )
+        val modelRequired = T3Transport.parseUpstreamProblem(rawModelRequired)
+        val effortMcp = object : DirectTransport {
+            override fun call(name: String, args: JSONObject, cancel: CancellationSignal?): JSONObject = when (name) {
+                "t3_project_list" -> JSONObject(
+                    """{"projects":[
+                      {"id":"p-neon","title":"Personal Assistant","defaultModelSelection":{
+                        "instanceId":"antigravity","model":"gemini-4-neon",
+                        "options":[{"id":"thought_level","value":"medium"},{"id":"extra","value":true}]
+                      }},
+                      {"id":"p-orch","title":"Webshop","defaultModelSelection":{
+                        "instanceId":"antigravity","model":"gemini-pro-orchestrator-neon"
+                      }},
+                      {"id":"p-omitted","title":"Infra","defaultModelSelection":{
+                        "instanceId":"codex","model":"gpt-6.2-astra",
+                        "options":[{"id":"reasoningEffort","value":"high"},{"id":"serviceTier","value":"priority"}]
+                      }},
+                      {"id":"p-unset","title":"Sandbox"}
+                    ],"nextCursor":null}""",
+                )
+                "orchestrator_capabilities" -> {
+                    if (args.optString("search") == "gpt-6.2-astra") {
+                        searchCalls++
+                        JSONObject(
+                            """{"runtimeMode":"full-access","providers":[
+                              {"canRunChildTask":true,"providerInstanceId":"codex","models":[
+                                {"id":"gpt-6.2-astra","label":"GPT-6.2 Astra","options":[
+                                  {"id":"reasoningEffort","values":["low","medium","high","xhigh"],"default":"low"}
+                                ]}
+                              ]}
+                            ]}""",
+                        )
+                    } else {
+                        JSONObject(
+                            """{"runtimeMode":"full-access","providers":[
+                              {"canRunChildTask":true,"providerInstanceId":"antigravity","models":[
+                                {"id":"gemini-4-neon","label":"Gemini Neon","favorite":true,"options":[
+                                  {"id":"thought_level","values":["low","medium","high","xhigh"],"default":"high"}
+                                ]},
+                                {"id":"gemini-pro-orchestrator-neon","label":"Orchestrator (Neon)"}
+                              ]}
+                            ]}""",
+                        )
+                    }
+                }
+                "t3_thread_launch" -> {
+                    launched.add(JSONObject(args.toString()))
+                    if (args.optString("projectId") == "p-unset" && args.optJSONObject("modelSelection") == null) {
+                        throw modelRequired
+                    }
+                    obj("threadId" to "t-${launched.size}", "runId" to "r-${launched.size}")
+                }
+                else -> throw AssertionError("Unexpected MCP call: $name")
+            }
+        }
+
+        val effortApi = DirectApi(device, state, effortMcp, { revoked = true }, settle = scheduler)
+        val cat = effortApi.catalog()
+        assertTrue(cat.defaultEffort)
+        assertEquals("gemini-4-neon", cat.effectiveDefaultModel("p-neon")?.model)
+        assertTrue(effortApi.refreshProjectsOnly().defaultEffort)
+
+        // 1. Project with defaultModelSelection + lowest overrides only effort and preserves extra options.
+        effortApi.dispatch(
+            "s-eff", "k-1",
+            Selection("p-neon", null, threadMode = "side", defaultEffort = DEFAULT_EFFORT_LOWEST),
+            "Kurze Notiz", "", true,
+        )
+        val sel1 = launched.last().getJSONObject("modelSelection")
+        assertEquals("antigravity", sel1.getString("instanceId"))
+        assertEquals("gemini-4-neon", sel1.getString("model"))
+        assertFalse(sel1.has("provider"))
+        assertEquals("low", sel1.getJSONObject("options").getString("thought_level"))
+        assertTrue(sel1.getJSONObject("options").getBoolean("extra"))
+
+        // 2. Project default ("default") leaves modelSelection unset so T3 keeps project configuration.
+        effortApi.dispatch(
+            "s-eff", "k-2",
+            Selection("p-neon", null, threadMode = "side", defaultEffort = DEFAULT_EFFORT_PROJECT),
+            "Standard belassen", "", true,
+        )
+        assertNull(launched.last().optJSONObject("modelSelection"))
+
+        // 3. Model without thinking levels omits modelSelection cleanly without failing.
+        effortApi.dispatch(
+            "s-eff", "k-3",
+            Selection("p-orch", null, threadMode = "side", defaultEffort = DEFAULT_EFFORT_LOWEST),
+            "Status prüfen", "", true,
+        )
+        assertNull(launched.last().optJSONObject("modelSelection"))
+
+        // 4. Omitted model is looked up once via search and cached across launches.
+        effortApi.dispatch(
+            "s-eff", "k-4",
+            Selection("p-omitted", null, threadMode = "side", defaultEffort = DEFAULT_EFFORT_LOWEST),
+            "Logs prüfen", "", true,
+        )
+        val sel4 = launched.last().getJSONObject("modelSelection")
+        assertEquals("codex", sel4.getString("instanceId"))
+        assertEquals("gpt-6.2-astra", sel4.getString("model"))
+        assertEquals("low", sel4.getJSONObject("options").getString("reasoningEffort"))
+        assertEquals("priority", sel4.getJSONObject("options").getString("serviceTier"))
+        effortApi.dispatch(
+            "s-eff", "k-4b",
+            Selection("p-omitted", null, threadMode = "side", defaultEffort = "high"),
+            "Nochmals prüfen", "", true,
+        )
+        assertEquals(1, searchCalls)
+        assertEquals("high", launched.last().getJSONObject("modelSelection").getJSONObject("options").getString("reasoningEffort"))
+
+        // 5. Fallback launch on t3_model_required also applies defaultEffort="lowest" to the favorite model.
+        effortApi.dispatch(
+            "s-eff", "k-5",
+            Selection("p-unset", null, threadMode = "side", defaultEffort = DEFAULT_EFFORT_LOWEST),
+            "Neu anlegen", "", true,
+        )
+        val sel5 = launched.last().getJSONObject("modelSelection")
+        assertEquals("antigravity", sel5.getString("instanceId"))
+        assertEquals("gemini-4-neon", sel5.getString("model"))
+        assertEquals("low", sel5.getJSONObject("options").getString("thought_level"))
+    }
+
     @Test fun conciseSubjectCleansMicCheckRamblingAndBareConfirmations() {
         assertEquals("Zugangsdaten", conciseSubject("Mein Passwort ist Wolke.", "", "Personal Assistant"))
         val micCheck = conciseSubject(

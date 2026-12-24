@@ -309,6 +309,7 @@ describe("loadConfig", () => {
       T3_PROJECT: "t3talk",
       T3_MODEL: "gpt-5.4",
       T3_PROVIDER: "openai",
+      T3_EFFORT: "lowest",
     });
     assert.equal(httpsCfg.port, 9443);
     assert.equal(httpsCfg.baseUrl, "https://talk.example.test");
@@ -319,6 +320,7 @@ describe("loadConfig", () => {
     assert.equal(httpsCfg.defaultProject, "t3talk");
     assert.equal(httpsCfg.model, "gpt-5.4");
     assert.equal(httpsCfg.provider, "openai");
+    assert.equal(httpsCfg.effort, "lowest");
   });
 
   it("drops OPENAI_API_KEY in chatgpt mode and only enables handsetClaim for exact '1'", async () => {
@@ -361,6 +363,8 @@ describe("loadConfig", () => {
     }
     assert.throws(() => loadConfig({ TALK_STATE: stateDir, T3_ACCESS: "root" }), /T3_ACCESS/);
     assert.throws(() => loadConfig({ TALK_STATE: stateDir, TALK_VOICE: "invalid" }), /TALK_VOICE/);
+    assert.throws(() => loadConfig({ TALK_STATE: stateDir, T3_EFFORT: "low high" }), /T3_EFFORT/);
+    assert.throws(() => loadConfig({ TALK_STATE: stateDir, T3_EFFORT: "x".repeat(65) }), /T3_EFFORT/);
   });
 });
 
@@ -1809,5 +1813,84 @@ describe("Reading and observing a voice job", () => {
     assert.equal(result.status, 409);
     assert.equal(result.json().error, "voice_mode");
     assert.equal(gw.liveCalls.length, 0);
+  });
+
+  it("exposes defaultEffort & project defaultModel on /v1/bootstrap and forwards defaultEffort on /v1/dispatch", async () => {
+    const transport = new FakeT3Transport();
+    transport.on("t3_project_list", () => ({
+      projects: [{
+        id: "proj-1",
+        title: "Personal Assistant",
+        defaultModelSelection: {
+          instanceId: "antigravity",
+          model: "gemini-4-neon",
+          options: [{ id: "thought_level", value: "medium" }],
+        },
+      }],
+      nextCursor: null,
+    }));
+    transport.on("orchestrator_capabilities", () => ({
+      providers: [{
+        providerInstanceId: "antigravity",
+        canRunChildTask: true,
+        models: [{
+          id: "gemini-4-neon",
+          label: "Gemini Neon",
+          options: [{ id: "thought_level", values: ["low", "medium", "high", "xhigh"], default: "high" }],
+        }],
+      }],
+    }));
+
+    const gw = await startGateway({ transport, env: { T3_EFFORT: "lowest" } });
+    const { token } = await gw.pairAdmin();
+    const headers = { Authorization: `Bearer ${token}` };
+
+    const boot = await httpRequest(gw.listenUrl, "GET", "/v1/bootstrap", { headers });
+    assert.equal(boot.status, 200);
+    const bootData = boot.json<{
+      defaultEffort: boolean;
+      serverEffort: string;
+      projects: Array<{ id: string; defaultModel?: { provider: string; model: string; options?: Record<string, unknown> } }>;
+    }>();
+    assert.equal(bootData.defaultEffort, true);
+    assert.equal(bootData.serverEffort, "lowest");
+    assert.deepEqual(bootData.projects[0].defaultModel, {
+      provider: "antigravity",
+      model: "gemini-4-neon",
+      options: { thought_level: "medium" },
+    });
+
+    const dispatched = await httpRequest(gw.listenUrl, "POST", "/v1/dispatch", {
+      headers,
+      json: {
+        sessionId: "sess-effort",
+        requestId: "req-effort-1",
+        projectId: "proj-1",
+        message: "Notiere bitte Milch auf der Einkaufsliste.",
+        defaultEffort: "lowest",
+        threadMode: "side",
+      },
+    });
+    assert.equal(dispatched.status, 200);
+    const launch = transport.calls.find(c => c.name === "t3_thread_launch")!;
+    assert.deepEqual(launch.args.modelSelection, {
+      instanceId: "antigravity",
+      provider: "antigravity",
+      model: "gemini-4-neon",
+      options: { thought_level: "low" },
+    });
+
+    const bad = await httpRequest(gw.listenUrl, "POST", "/v1/dispatch", {
+      headers,
+      json: {
+        sessionId: "sess-effort",
+        requestId: "req-effort-bad",
+        projectId: "proj-1",
+        message: "Test",
+        defaultEffort: 123,
+      },
+    });
+    assert.equal(bad.status, 400);
+    assert.equal(bad.json().error, "bad_input");
   });
 });

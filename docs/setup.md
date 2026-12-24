@@ -122,6 +122,7 @@ T3_PROJECT_HINTS='{"infra":["Server","Deployment"],"web-shop":["Checkout","Websh
 | `T3_PROJECT` | Name oder ID des Standardprojekts. Ohne Angabe sucht der Dienst nach `personal-assistant`. Gibt es keinen Treffer, nimmt er das erste reguläre Projekt. Das Handy kann eine eigene Vorgabe speichern. |
 | `T3_PROJECT_HINTS` | Optionale JSON-Zuordnung von Projektnamen zu gebräuchlichen Begriffen. Im Modus „Automatisch“ zählt der eindeutige Treffer. |
 | `T3_MODEL` und `T3_PROVIDER` | Expliziter Standard für neue Threads. Ohne Vorgabe greift T3. In der App gewählte Modelle haben Vorrang. |
+| `T3_EFFORT` | Optionale Denkstufe für das Standardmodell neuer Threads (`lowest`, `default` oder eine konkrete Stufe wie `low`). Die App-Auswahl hat Vorrang. |
 | `T3_ACCESS` | `full-access`, `auto` oder `approval-required`. Die Vorlage nutzt `full-access`. Fehlt die Variable vollständig, gilt `auto`. |
 | `T3_BIN` und `CODEX_BIN` | Absolute Programmpfade, falls die Programme nur über das interaktive Shell-Profil verfügbar sind. |
 | `T3_MCP_URL` und `T3_MCP_TOKEN` | Am lokalen Standardendpunkt werden die OAuth-Zugangsdaten automatisch ausgehandelt. Ein anderer Endpunkt muss HTTPS und ein passendes Bearer-Token verwenden. |
