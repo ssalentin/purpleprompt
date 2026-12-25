@@ -37,6 +37,7 @@ internal open class AssistantWindow(
     private val listener: () -> Unit = { main.post { advance() } }
 
     override fun onCreateContentView(): View {
+        AssistantTrace.record(context, "vis.createView")
         runCatching { window?.window }.getOrNull()?.apply {
             setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
             clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
@@ -130,35 +131,59 @@ internal open class AssistantWindow(
             }
         }
         Talk.initialize(context)
+        AssistantTrace.record(
+            context,
+            "vis.onShow flags=0x${showFlags.toString(16)} compact=${Talk.compact} paired=${Talk.paired} cat=${Talk.catalog != null} call=${Talk.call != null} fg=${Talk.foreground}/${Talk.resumed}",
+        )
         Talk.assistantChanged = listener
-        val alreadyFloating = Talk.call != null && Talk.floatingVisible &&
-            Talk.compact && Talk.floating && context.overlayAllowed() && !Talk.screenVisible
-        if (!alreadyFloating) Talk.assistantVisible = true
+        // Keep the trusted TYPE_VOICE_INTERACTION surface visible on assistant launch.
+        // FloatingCall (TYPE_APPLICATION_OVERLAY) takes over automatically in onHide()
+        // when the user switches apps, preventing OEMs (e.g. HyperOS) from hiding a
+        // background overlay immediately after the side button is pressed.
+        Talk.assistantVisible = true
         listener()
     }
 
     override fun onCloseSystemDialogs() {
+        val elapsed = SystemClock.elapsedRealtime() - shownAtMs
         // Android / OEMs can emit closeSystemDialogs as part of the power-button assist
         // invocation itself. Ignore that transient startup broadcast so the compact card
         // does not vanish while the call connects in the background.
-        if (shown && SystemClock.elapsedRealtime() - shownAtMs < CLOSE_DIALOGS_GRACE_MS) return
+        if (shown && elapsed < CLOSE_DIALOGS_GRACE_MS) {
+            AssistantTrace.record(context, "vis.closeDialogs ignored(+${elapsed}ms)")
+            return
+        }
+        AssistantTrace.record(context, "vis.closeDialogs hide(+${elapsed}ms)")
         super.onCloseSystemDialogs()
+    }
+
+    override fun onLockscreenShown() {
+        AssistantTrace.record(context, "vis.lockscreen")
+        super.onLockscreenShown()
+    }
+
+    override fun onBackPressed() {
+        AssistantTrace.record(context, "vis.backPressed")
+        super.onBackPressed()
     }
 
     private fun advance() {
         if (!shown) return
         if (opening) {
             if (Talk.screenVisible) {
+                AssistantTrace.record(context, "vis.openDone fg")
                 cancelOpenTimeout()
                 hide()
             }
             return
         }
         if (connected && Talk.call == null) {
+            AssistantTrace.record(context, "vis.callEnded finish")
             finish()
             return
         }
         if (context.getSystemService(KeyguardManager::class.java).isKeyguardLocked) {
+            AssistantTrace.record(context, "vis.keyguard -> open")
             open(requestStart = Talk.call == null)
             return
         }
@@ -166,25 +191,33 @@ internal open class AssistantWindow(
         val hasMic = context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
         if (Talk.compact && Talk.paired && Talk.catalog == null && Talk.call == null && !retriedCatalog && hasMic) {
             retriedCatalog = true
+            AssistantTrace.record(context, "vis.refreshCatalog")
             Talk.refresh()
             return
         }
         if (!Talk.compact || !Talk.paired || Talk.catalog == null || !hasMic) {
+            AssistantTrace.record(context, "vis.open compact=${Talk.compact} paired=${Talk.paired} cat=${Talk.catalog != null} mic=$hasMic")
             open(requestStart = Talk.call == null)
             return
         }
         when {
             Talk.call != null -> {
+                val firstConnect = !connected
                 connected = true
-                // With permission the service can keep the card visible across task switches.
                 if (Talk.screenVisible) {
                     // The open Talk activity already owns the controls. Avoid showing a
                     // second surface over the same call on repeated assistant gestures.
+                    AssistantTrace.record(context, "vis.callActive fg -> hide")
                     hide()
-                } else if (Talk.floating && context.overlayAllowed()) {
-                    Talk.assistantVisible = false
-                    if (Talk.floatingVisible) hide() else Talk.assistantVisible = true
                 } else {
+                    if (firstConnect) {
+                        val root = container
+                        val bar = card
+                        AssistantTrace.record(
+                            context,
+                            "vis.callActive card root=${root?.width ?: 0}x${root?.height ?: 0} bar=${bar?.width ?: 0}x${bar?.height ?: 0}",
+                        )
+                    }
                     Talk.assistantVisible = true
                     card?.render()
                 }
@@ -193,9 +226,16 @@ internal open class AssistantWindow(
                 requested = true
                 Talk.error = null
                 runCatching { Talk.start(context) }
-                    .onFailure { open(requestStart = true) }
+                    .onSuccess { AssistantTrace.record(context, "vis.startCall ok") }
+                    .onFailure {
+                        AssistantTrace.record(context, "vis.startCall fail=${it.javaClass.simpleName}")
+                        open(requestStart = true)
+                    }
             }
-            Talk.error != null -> open(requestStart = Talk.blockedStart)
+            Talk.error != null -> {
+                AssistantTrace.record(context, "vis.callErr blocked=${Talk.blockedStart}")
+                open(requestStart = Talk.blockedStart)
+            }
         }
     }
 
@@ -215,6 +255,7 @@ internal open class AssistantWindow(
         // starts without throwing. Wait until MainActivity actually resumes, and fall back
         // to VoiceInteractionSession.startAssistantActivity (trusted BAL token) if needed.
         val started = bringToFront(context, intent)
+        AssistantTrace.record(context, "vis.bringToFront start=$requestStart ok=$started fg=${Talk.screenVisible}")
         if (Talk.screenVisible) {
             hide()
             return
@@ -229,6 +270,7 @@ internal open class AssistantWindow(
             if (Talk.screenVisible) {
                 hide()
             } else {
+                AssistantTrace.record(context, "vis.bringToFront timeout -> fallback")
                 fallbackAssistantActivity(intent)
             }
         }
@@ -240,16 +282,22 @@ internal open class AssistantWindow(
         if (!shown) return
         if (!usedAssistantActivity) {
             usedAssistantActivity = true
-            val launched = runCatching {
+            val launchResult = runCatching {
                 startAssistantActivity(Intent(intent))
-            }.isSuccess
-            if (launched) {
+            }
+            AssistantTrace.record(
+                context,
+                if (launchResult.isSuccess) "vis.startAssistAct ok"
+                else "vis.startAssistAct fail=${launchResult.exceptionOrNull()?.javaClass?.simpleName}",
+            )
+            if (launchResult.isSuccess) {
                 val verify = Runnable {
                     openTimeout = null
                     if (!shown || !opening) return@Runnable
                     if (Talk.screenVisible) {
                         hide()
                     } else {
+                        AssistantTrace.record(context, "vis.startAssistAct timeout keepCard")
                         // Still not foregrounded (e.g. secure keyguard). Keep the compact
                         // surface visible instead of hiding into an invisible state.
                         opening = false
@@ -280,8 +328,19 @@ internal open class AssistantWindow(
         }
     }
 
-    override fun onHide() { detach(); super.onHide() }
-    override fun onDestroy() { detach(); card = null; container = null; super.onDestroy() }
+    override fun onHide() {
+        AssistantTrace.record(context, "vis.onHide call=${Talk.call != null}")
+        detach()
+        super.onHide()
+    }
+
+    override fun onDestroy() {
+        AssistantTrace.record(context, "vis.onDestroy")
+        detach()
+        card = null
+        container = null
+        super.onDestroy()
+    }
 
     companion object {
         internal const val OPEN_VERIFY_MS = 450L

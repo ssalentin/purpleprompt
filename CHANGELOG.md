@@ -12,6 +12,18 @@ No changes yet.
 
 No changes yet.
 
+## 0.10.2 · HyperOS-safe compact assistant & on-device assistant diagnostics
+
+### Android app (APK)
+
+- Install **Purple-Prompt.apk** over your existing Android app to keep settings, pairings and project history. Direct T3 Code MCP + OpenAI API users need only the APK. Paired phones remain compatible with service 0.9.4 or newer (service 0.10.1+ for default-model thinking effort).
+- Keep the compact assistant card in Android's trusted `VoiceInteractionSession` window during side-button launches instead of prematurely handing off to `TYPE_APPLICATION_OVERLAY` before an app switch (`onHide`), preventing Xiaomi HyperOS / MIUI from silently hiding the bar when background pop-up windows are restricted. (refs [#21](https://github.com/ssalentin/purpleprompt/issues/21))
+- Add **Assistant & side button** diagnostics to **Settings → Diagnostics** with assistant role, overlay, battery-optimization, and Xiaomi HyperOS/MIUI background-window status, a local-only ring buffer of recent assistant lifecycle events (no prompts, keys, or URLs), a one-tap **Copy diagnostics** button, and a direct HyperOS/MIUI permissions shortcut in **Compact view** and **Diagnostics**. (refs [#21](https://github.com/ssalentin/purpleprompt/issues/21))
+
+### Server (Linux kit)
+
+- No changes. No update needed. Existing 0.10.1 voice services remain compatible with the 0.10.2 Android app; **Purple-Prompt-linux.tar.gz** is republished at 0.10.2 only to bundle the signed 0.10.2 APK for new installs.
+
 ## 0.10.1 · Reliable Android assistant launch & default-model thinking effort
 
 ### Android app (APK)

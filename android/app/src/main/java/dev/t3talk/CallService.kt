@@ -130,14 +130,17 @@ class CallService : Service() {
             launching = false
             overlay?.sync()
             Talk.notifyUi()
+            AssistantTrace.record(this, "svc.begin ok overlay=${overlay != null}")
             wake = getSystemService(PowerManager::class.java)
                 .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "PurplePrompt:Conversation")
                 .apply { setReferenceCounted(false) }
             renew.run()
-        } catch (_: SecurityException) {
+        } catch (e: SecurityException) {
+            AssistantTrace.record(this, "svc.begin sec=${e.javaClass.simpleName}")
             Talk.blockedStart = true
             finishCall("Android hat den Mikrofonstart blockiert. Starte das Gespräch bei geöffneter App.")
-        } catch (_: RuntimeException) {
+        } catch (e: RuntimeException) {
+            AssistantTrace.record(this, "svc.begin err=${e.javaClass.simpleName}")
             Talk.blockedStart = Talk.call == null
             finishCall("Der Anruf konnte nicht gestartet werden. Bitte erneut versuchen.")
         }

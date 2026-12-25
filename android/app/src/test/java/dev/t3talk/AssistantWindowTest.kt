@@ -250,29 +250,69 @@ class AssistantWindowTest {
     }
 
     @Test
-    fun overlayHandoffKeepsAssistantCardVisibleIfFloatingOverlayFailsToShow() {
+    fun trustedAssistantCardStaysVisibleUntilHideThenHandsOffToFloatingOverlay() {
         ShadowSettings.setCanDrawOverlays(true)
         Talk.layout(small = true, acrossApps = true)
         val live = DemoPeer().newCall(api)
         Talk.call = live
+        Talk.overlayChanged = {
+            Talk.floatingVisible = !Talk.assistantVisible && Talk.call != null && !Talk.foreground
+        }
 
         val session = TestAssistantWindow(app)
         session.onCreateContentView()
         session.onShow(Bundle(), 0)
         advance(50)
 
-        // FloatingCall did not attach (floatingVisible remains false): AssistantWindow must stay visible.
+        // Stay in the trusted TYPE_VOICE_INTERACTION surface on side-button launch rather than
+        // prematurely hiding into TYPE_APPLICATION_OVERLAY (which HyperOS can silently suppress).
         assertEquals(0, session.hides)
         assertTrue(Talk.assistantVisible)
+        assertFalse(Talk.floatingVisible)
 
-        // Once FloatingCall actually shows, AssistantWindow hands off and hides cleanly.
-        Talk.overlayChanged = {
-            if (!Talk.assistantVisible) Talk.floatingVisible = true
-        }
-        Talk.notifyUi()
-        advance(50)
+        // When the user leaves the assistant (e.g. Home / app switch -> onHide), FloatingCall takes over.
+        session.onHide()
+        assertFalse(Talk.assistantVisible)
         assertTrue(Talk.floatingVisible)
-        assertEquals(1, session.hides)
+    }
+
+    @Test
+    fun assistantTraceRecordsBoundedLocalEventsAndRendersInDiagnostics() {
+        AssistantTrace.clear(app)
+        val session = TestAssistantWindow(app)
+        session.onCreateContentView()
+        session.onShow(Bundle(), 0)
+        advance(50)
+
+        val lines = AssistantTrace.lines(app)
+        assertTrue("Expected assistant trace lines", lines.any { "vis.onShow" in it })
+        assertTrue(lines.any { "vis.startCall ok" in it })
+
+        val report = AssistantTrace.report(app, isDefaultAssistant = true)
+        assertTrue("Report should include version and role", "Role=assistant" in report)
+        assertTrue("Report should include trace entries", "vis.onShow" in report)
+        assertFalse("Report must never include server URLs", "example.org" in report)
+
+        val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
+        try {
+            val activity = controller.get()
+            activity.diagnostics()
+            val dialog = org.robolectric.shadows.ShadowDialog.getLatestDialog()
+            assertNotNull(dialog)
+            val root = dialog.window!!.decorView
+            val texts = mutableListOf<String>()
+            fun walk(v: View) {
+                if (v is android.widget.TextView) texts += v.text.toString()
+                if (v is android.view.ViewGroup) for (i in 0 until v.childCount) walk(v.getChildAt(i))
+            }
+            walk(root)
+            assertTrue(texts.any { it.contains("Assistent & Seitentaste") })
+            assertTrue(texts.any { it.contains("Diagnose kopieren") })
+            assertTrue(texts.any { it.contains("vis.onShow") })
+        } finally {
+            controller.pause().stop().destroy()
+            AssistantTrace.clear(app)
+        }
     }
 
     @Test

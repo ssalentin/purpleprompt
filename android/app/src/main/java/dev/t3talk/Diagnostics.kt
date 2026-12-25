@@ -1,12 +1,15 @@
 package dev.t3talk
 
 import android.Manifest
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.provider.Settings
 import android.speech.tts.TextToSpeech
+import android.util.TypedValue
 import javax.net.ssl.SSLException
 
 // Never surface raw provider or proxy errors here. The panel should be safe to screenshot.
@@ -165,5 +168,84 @@ internal fun MainActivity.diagnostics() {
             }
         }, top = 12)
     }
+
+    val assistantDefault = isDefault()
+    box.add(label(ui("Assistent & Seitentaste", "Assistant & side button"), 15, lilac, true), top = 18)
+    box.add(row(
+        if (assistantDefault) R.drawable.check else R.drawable.phone,
+        ui("Digitaler Assistent", "Digital assistant"),
+        if (assistantDefault) ui("Purple Prompt ist als Standard gewählt", "Purple Prompt is the default assistant")
+        else ui("Nicht als Standard gewählt · Tippen zum Einstellen", "Not set as default · Tap to configure"),
+        if (assistantDefault) green else pink,
+    ) {
+        panel.dismiss()
+        assistantSettings()
+    })
+    val overlayOk = overlayAllowed()
+    val layoutSummary = listOf(
+        if (Talk.compact) ui("Start: Kompakt", "Launch: Compact") else ui("Start: Vollbild", "Launch: Full screen"),
+        if (overlayOk && Talk.floating) ui("Appwechsel: An", "Across apps: On")
+        else if (overlayOk) ui("Appwechsel: Aus", "Across apps: Off")
+        else ui("Overlay nicht erlaubt", "Overlay not allowed"),
+    ).joinToString(" · ")
+    box.add(row(
+        if (overlayOk) R.drawable.check else R.drawable.overlay,
+        ui("Kompaktansicht", "Compact view"),
+        layoutSummary,
+        if (overlayOk) green else soft,
+    ))
+    val batteryOk = AssistantTrace.isBatteryUnrestricted(this)
+    box.add(row(
+        if (batteryOk) R.drawable.check else R.drawable.sliders,
+        ui("Akku-Optimierung", "Battery optimization"),
+        if (batteryOk) ui("Keine Beschränkungen", "Unrestricted")
+        else ui("Optimiert · Kann Hintergrund-Start bremsen", "Optimized · May block background launch"),
+        if (batteryOk) green else lilac,
+    ) { AssistantTrace.openAppDetails(this) })
+    if (AssistantTrace.isXiaomiFamily(this)) {
+        val bgPopup = AssistantTrace.xiaomiBackgroundPopupAllowed(this)
+        box.add(row(
+            if (bgPopup == true) R.drawable.check else R.drawable.sliders,
+            ui("HyperOS / MIUI · Hintergrundfenster", "HyperOS / MIUI · Background windows"),
+            when (bgPopup) {
+                true -> ui("Erlaubt · Auch Autostart prüfen", "Allowed · Also check Autostart")
+                false -> ui("Blockiert · In „Weitere Berechtigungen“ erlauben", "Blocked · Allow in Other permissions")
+                null -> ui("Prüfe „Pop-up-Fenster im Hintergrund“ & Autostart", "Check background pop-ups & Autostart")
+            },
+            if (bgPopup == true) green else pink,
+        ) { AssistantTrace.openXiaomiPermissions(this) })
+    }
+    val traceLines = AssistantTrace.lines(this)
+    val traceBox = box.add(line(false).apply {
+        background = rounded(quiet, 16, 0x1bffffff)
+        pad(12, 10)
+    }, top = 8)
+    traceBox.add(label(ui("Letzte Assistenten-Ereignisse (lokal)", "Recent assistant events (local)"), 12, soft, true))
+    val traceText = traceBox.add(label(
+        if (traceLines.isEmpty()) ui("Noch keine Ereignisse erfasst. Drücke die Seitentaste und öffne Diagnose danach erneut.",
+            "No events recorded yet. Press the side button, then reopen Diagnostics.")
+        else traceLines.joinToString("\n"),
+        11,
+        light,
+    ).apply {
+        typeface = resources.getFont(R.font.plex_mono)
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+    }, top = 6)
+    val traceActions = box.add(line(), WIDE, WRAP, top = 8)
+    traceActions.add(button(ui("Diagnose kopieren", "Copy diagnostics"), positive = false) {
+        val report = AssistantTrace.report(this, assistantDefault)
+        runCatching {
+            getSystemService(ClipboardManager::class.java)
+                .setPrimaryClip(ClipData.newPlainText("Purple Prompt Assistant Diagnostics", report))
+            toast(ui("Assistenten-Diagnose in die Zwischenablage kopiert.", "Assistant diagnostics copied to clipboard."))
+        }.onFailure {
+            toast(ui("Kopieren fehlgeschlagen.", "Copy failed."))
+        }
+    }, 0, WRAP, weight = 1f, end = 8)
+    traceActions.add(button(ui("Leeren", "Clear"), positive = false) {
+        AssistantTrace.clear(this)
+        traceText.text = ui("Protokoll geleert.", "Log cleared.")
+    }, WRAP, WRAP)
+
     panel.show()
 }

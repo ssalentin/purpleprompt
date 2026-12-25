@@ -124,6 +124,7 @@ class MainActivity : Activity() {
                 panel?.dismiss()
             }
             isAssistantIntent(incoming) -> {
+                AssistantTrace.record(this, "act.assist action=${incoming.action?.substringAfterLast('.')} call=${Talk.call != null}")
                 retriedCatalog = false
                 compactStart = Talk.call == null && Talk.compact && Talk.floating && overlayAllowed()
                 panel?.dismiss()
@@ -658,11 +659,11 @@ class MainActivity : Activity() {
         ui("Freies Gespräch · Kein Hauptthread", "Open conversation · No main thread")
         else ui("Freies Gespräch mit GPT-Live", "Talk freely with GPT-Live")
 
-    private fun isDefault(): Boolean = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q)
+    internal fun isDefault(): Boolean = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q)
         getSystemService(RoleManager::class.java).isRoleHeld(RoleManager.ROLE_ASSISTANT)
     else VoiceInteractionService.isActiveService(this, ComponentName(this, TalkAssistant::class.java))
 
-    private fun assistantSettings() {
+    internal fun assistantSettings() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             val roles = getSystemService(RoleManager::class.java)
             if (roles.isRoleAvailable(RoleManager.ROLE_ASSISTANT) && !isDefault()) {
@@ -845,6 +846,23 @@ class MainActivity : Activity() {
             box.add(button("Android-Freigabe öffnen") { requestOverlay(p, minimize) }, top = 18)
         } else if (Talk.call != null) {
             box.add(button("Kompakt anzeigen") { p.dismiss(); minimize() }, top = 18)
+        }
+        if (AssistantTrace.isXiaomiFamily(this)) {
+            val bgAllowed = AssistantTrace.xiaomiBackgroundPopupAllowed(this)
+            val detail = when (bgAllowed) {
+                true -> ui("Pop-up-Fenster im Hintergrund erlaubt · Prüfe auch Autostart & Akku",
+                    "Background pop-ups allowed · Also check Autostart & Battery")
+                false -> ui("„Pop-up-Fenster im Hintergrund anzeigen“ ist aus · Tippen zum Öffnen",
+                    "“Display pop-up windows in background” is off · Tap to open")
+                null -> ui("Prüfe „Pop-up-Fenster im Hintergrund“, Autostart & Akku",
+                    "Check “Display pop-up windows in background”, Autostart & Battery")
+            }
+            box.add(row(
+                if (bgAllowed == true) R.drawable.check else R.drawable.sliders,
+                ui("HyperOS / MIUI · Hintergrundfenster", "HyperOS / MIUI · Background windows"),
+                detail,
+                if (bgAllowed == true) green else lilac,
+            ) { AssistantTrace.openXiaomiPermissions(this) }, top = 14)
         }
         p.show()
     }

@@ -16,18 +16,23 @@ import android.speech.SpeechRecognizer
 class TalkAssistant : VoiceInteractionService() {
     override fun onReady() {
         super.onReady()
+        AssistantTrace.record(this, "vis.ready")
         RtcPeer.warm(this)
         setDisabledShowContext(VoiceInteractionSession.SHOW_WITH_ASSIST or VoiceInteractionSession.SHOW_WITH_SCREENSHOT)
     }
 
     override fun onLaunchVoiceAssistFromKeyguard() {
+        AssistantTrace.record(this, "vis.keyguardLaunch")
         // Start through the ordinary keyguard. Never dismiss or bypass a secure lock screen.
         showSession(Bundle(), VoiceInteractionSession.SHOW_SOURCE_ASSIST_GESTURE)
     }
 }
 
 class TalkSessions : VoiceInteractionSessionService() {
-    override fun onNewSession(args: Bundle?): VoiceInteractionSession = AssistantWindow(this)
+    override fun onNewSession(args: Bundle?): VoiceInteractionSession {
+        AssistantTrace.record(this, "vis.newSession")
+        return AssistantWindow(this)
+    }
 }
 
 /**

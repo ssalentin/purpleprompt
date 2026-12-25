@@ -75,7 +75,9 @@ internal class FloatingCall(private val app: CallService) {
         else if (window == null) {
             try {
                 show()
-            } catch (_: RuntimeException) {
+                AssistantTrace.record(app, "float.show ok")
+            } catch (e: RuntimeException) {
+                AssistantTrace.record(app, "float.show fail=${e.javaClass.simpleName}")
                 remove()
                 Toast.makeText(app, "Kompaktansicht nicht verfügbar. Das Gespräch läuft weiter.", Toast.LENGTH_SHORT).show()
             }
